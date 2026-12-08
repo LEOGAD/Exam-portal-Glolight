@@ -204,11 +204,11 @@ export const StaffPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto min-h-[220px]">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-y border-slate-200 bg-slate-50/70 text-[11.5px] font-semibold text-slate-600">
-                      <th className="py-3 px-3">Staff Name</th>
+                      <th className="py-3 px-3">Staff Name &amp; Login ID</th>
                       <th className="py-3 px-3">Status</th>
                       <th className="py-3 px-3">Group</th>
                       <th className="py-3 px-3">Age</th>
@@ -227,18 +227,32 @@ export const StaffPage: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      filteredStaff.slice(0, pageSize).map((stf) => {
+                      filteredStaff.slice(0, pageSize).map((stf, idx, arr) => {
                         const allocCount = db.subjectAllocations.filter(
                           (a) => a.staffId === stf.id
                         ).length;
+                        const isNearBottom = arr.length > 2 && idx >= arr.length - 2;
 
                         return (
                           <tr key={stf.id} className="hover:bg-slate-50/70">
                             <td className="py-3 px-3">
                               <p className="font-medium text-slate-700">{stf.fullName}</p>
-                              <p className="font-mono text-[10.5px] text-slate-400">
-                                {stf.staffCode} · {stf.username}
-                              </p>
+                              <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-slate-500">
+                                <span>{stf.staffCode}</span>
+                                <span>·</span>
+                                <button
+                                  type="button"
+                                  title="Copy Staff Login Username"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(stf.username);
+                                    showToast(`Copied username: ${stf.username}`);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-slate-700 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                                >
+                                  <span>{stf.username}</span>
+                                  <Copy className="h-2.5 w-2.5" />
+                                </button>
+                              </div>
                             </td>
                             <td className="py-3 px-3 text-blue-600 underline decoration-dashed underline-offset-4">
                               {stf.status}
@@ -263,6 +277,7 @@ export const StaffPage: React.FC = () => {
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
+                                  title="View or Edit Custom Password"
                                   onClick={() => {
                                     setCredModalStaff(stf);
                                     setNewCustomPwd(stf.password);
@@ -275,12 +290,10 @@ export const StaffPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  title="Copy Staff Login Username & Password"
+                                  title="Copy Password Only"
                                   onClick={() => {
-                                    navigator.clipboard?.writeText(
-                                      `Username: ${stf.username}\nPassword: ${stf.password}`
-                                    );
-                                    showToast(`Copied login details for ${stf.fullName}`);
+                                    navigator.clipboard?.writeText(stf.password);
+                                    showToast(`Copied password for ${stf.fullName}`);
                                   }}
                                   className="rounded border border-slate-200 p-1 text-slate-500 hover:bg-slate-50 hover:text-teal-700 cursor-pointer"
                                 >
@@ -316,7 +329,11 @@ export const StaffPage: React.FC = () => {
                                     className="fixed inset-0 z-20"
                                     onClick={() => setOpenMenuId(null)}
                                   />
-                                  <div className="absolute right-3 z-30 mt-1 w-48 rounded-lg border border-slate-200 bg-white py-1 text-left text-xs shadow-lg">
+                                  <div
+                                    className={`absolute right-3 z-30 w-52 rounded-lg border border-slate-200 bg-white py-1 text-left text-xs shadow-lg ${
+                                      isNearBottom ? 'bottom-full mb-1' : 'mt-1'
+                                    }`}
+                                  >
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -338,7 +355,20 @@ export const StaffPage: React.FC = () => {
                                       }}
                                       className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                                     >
-                                      Credentials & Password
+                                      Credentials &amp; Password
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        navigator.clipboard?.writeText(
+                                          `Username: ${stf.username}\nPassword: ${stf.password}`
+                                        );
+                                        showToast(`Copied login summary for ${stf.fullName}`);
+                                      }}
+                                      className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                                    >
+                                      Copy Username &amp; Password
                                     </button>
                                     <button
                                       type="button"

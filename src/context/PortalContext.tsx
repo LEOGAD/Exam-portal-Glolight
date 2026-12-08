@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_PORTAL_DATA } from '../data/seedData';
 import {
   AdmissionInquiry,
@@ -54,9 +54,10 @@ interface PortalContextValue {
   toasts: ToastItem[];
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 
-  // Auth
-  loginAsAdmin: (username: string, password: string) => { ok: boolean; error?: string };
-  loginAsStaff: (identifier: string, password: string) => { ok: boolean; error?: string };
+  // Auth & Sync
+  loginAsAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  loginAsStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  refreshFromServer: () => Promise<PortalDatabase>;
   switchToStaffView: (staffId: string) => void;
   switchBackToAdmin: () => void;
   logout: () => void;
@@ -170,6 +171,39 @@ interface PortalContextValue {
 
 const PortalContext = createContext<PortalContextValue | null>(null);
 
+function hydrateDatabase(
+  parsed: Partial<PortalDatabase> & { subscription?: { smsUnits?: number } }
+): PortalDatabase {
+  const { subscription, ...rest } = parsed;
+  const migratedSmsUnits =
+    typeof rest.smsUnits === 'number'
+      ? rest.smsUnits
+      : typeof subscription?.smsUnits === 'number' && subscription.smsUnits > 0
+        ? subscription.smsUnits
+        : INITIAL_PORTAL_DATA.smsUnits;
+
+  return {
+    ...INITIAL_PORTAL_DATA,
+    ...rest,
+    adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
+    smsUnits: migratedSmsUnits,
+  };
+}
+
+function hasCustomPortalData(d: PortalDatabase): boolean {
+  return (
+    d.staff.length > 0 ||
+    d.classes.length > 0 ||
+    d.students.length > 0 ||
+    d.subjects.length > 0 ||
+    d.parents.length > 0 ||
+    Object.keys(d.scoreSheets || {}).length > 0 ||
+    Boolean(d.schoolInfo.stampUrl) ||
+    Boolean(d.schoolInfo.logoUrl) ||
+    d.adminPassword !== INITIAL_PORTAL_DATA.adminPassword
+  );
+}
+
 function loadInitialDb(): PortalDatabase {
   try {
     localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
@@ -179,19 +213,7 @@ function loadInitialDb(): PortalDatabase {
         subscription?: { smsUnits?: number };
       };
       if (parsed && parsed.schoolInfo && Array.isArray(parsed.classes)) {
-        const { subscription, ...rest } = parsed;
-        const migratedSmsUnits =
-          typeof rest.smsUnits === 'number'
-            ? rest.smsUnits
-            : typeof subscription?.smsUnits === 'number' && subscription.smsUnits > 0
-              ? subscription.smsUnits
-              : INITIAL_PORTAL_DATA.smsUnits;
-        return {
-          ...INITIAL_PORTAL_DATA,
-          ...rest,
-          adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
-          smsUnits: migratedSmsUnits,
-        };
+        return hydrateDatabase(parsed);
       }
     }
   } catch {
@@ -213,6 +235,18 @@ function loadInitialSession(): AuthSession | null {
   return null;
 }
 
+async function pushDbToServer(data: PortalDatabase): Promise<void> {
+  try {
+    await fetch('/api/portal-db', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ db: data }),
+    });
+  } catch {
+    // Offline or static preview; localStorage remains active
+  }
+}
+
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<PortalDatabase>(loadInitialDb);
   const [session, setSession] = useState<AuthSession | null>(loadInitialSession);
@@ -221,12 +255,87 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const dbRef = useRef(db);
+  dbRef.current = db;
+  const serverReadyRef = useRef(false);
+  const skipNextServerPushRef = useRef(false);
+
+  const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch('/api/portal-db', { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) return dbRef.current;
+
+      const data = (await res.json()) as {
+        exists?: boolean;
+        db?: Partial<PortalDatabase> | null;
+      };
+
+      if (data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
+        const serverDb = hydrateDatabase(data.db);
+        if (!hasCustomPortalData(serverDb) && hasCustomPortalData(dbRef.current)) {
+          await pushDbToServer(dbRef.current);
+          return dbRef.current;
+        }
+        skipNextServerPushRef.current = true;
+        setDb(serverDb);
+        dbRef.current = serverDb;
+        return serverDb;
+      }
+
+      if (!data.exists && hasCustomPortalData(dbRef.current)) {
+        await pushDbToServer(dbRef.current);
+      }
+    } catch {
+      // Static preview or offline fallback
+    }
+    return dbRef.current;
+  }, []);
+
+  // Hydrate from shared server DB on startup
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await refreshFromServer();
+      if (active) {
+        serverReadyRef.current = true;
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshFromServer]);
+
+  // Refresh latest staff/school DB when returning to Login tab
+  useEffect(() => {
+    if (session) return;
+    const onFocus = () => {
+      void refreshFromServer();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [session, refreshFromServer]);
+
   useEffect(() => {
     try {
       localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(db));
     } catch {
       // Handle storage quota gracefully
     }
+
+    if (!serverReadyRef.current) return;
+    if (skipNextServerPushRef.current) {
+      skipNextServerPushRef.current = false;
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void pushDbToServer(db);
+    }, 150);
+
+    return () => clearTimeout(timer);
   }, [db]);
 
   useEffect(() => {
@@ -267,14 +376,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : null;
 
   // Auth
-  const loginAsAdmin = (username: string, password: string): { ok: boolean; error?: string } => {
+  const loginAsAdmin = async (
+    username: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const latestDb = await refreshFromServer();
     const cleanUser = username.trim().toLowerCase();
-    const expectedUser = (db.adminUsername || 'admin').toLowerCase();
-    const schoolEmail = (db.schoolInfo.email || '').trim().toLowerCase();
+    const expectedUser = (latestDb.adminUsername || 'admin').toLowerCase();
+    const schoolEmail = (latestDb.schoolInfo.email || '').trim().toLowerCase();
     if (!cleanUser || (cleanUser !== expectedUser && (!schoolEmail || cleanUser !== schoolEmail))) {
       return { ok: false, error: 'Invalid Administrator username.' };
     }
-    if (password !== db.adminPassword) {
+    if (password !== latestDb.adminPassword) {
       return { ok: false, error: 'Invalid Administrator password.' };
     }
     setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
@@ -283,34 +396,80 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { ok: true };
   };
 
-  const loginAsStaff = (identifier: string, password: string): { ok: boolean; error?: string } => {
-    const clean = identifier.trim().toLowerCase();
-    const cleanPwd = password.trim();
+  const loginAsStaff = async (
+    identifier: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const latestDb = await refreshFromServer();
+    const clean = identifier
+      .replace(/^(username|login|staff code|code|name)\s*:\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+    const cleanPwd = password.replace(/^password\s*:\s*/i, '').trim();
+
     if (!clean) {
       return { ok: false, error: 'Please enter your Staff Username, Staff Code, Email, or Full Name.' };
     }
-    const staffMember = db.staff.find(
-      (s) =>
-        (s.username || '').trim().toLowerCase() === clean ||
-        (s.staffCode || '').trim().toLowerCase() === clean ||
-        (s.email || '').trim().toLowerCase() === clean ||
-        (s.fullName || '').trim().toLowerCase() === clean
-    );
+
+    const cleanAlphaNum = clean.replace(/[^a-z0-9]/g, '');
+
+    let staffMember = latestDb.staff.find((s) => {
+      const uname = (s.username || '').trim().toLowerCase();
+      const scode = (s.staffCode || '').trim().toLowerCase();
+      const scodeAlpha = scode.replace(/[^a-z0-9]/g, '');
+      const semail = (s.email || '').trim().toLowerCase();
+      const sname = (s.fullName || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+      return (
+        uname === clean ||
+        scode === clean ||
+        (cleanAlphaNum.length >= 3 && scodeAlpha === cleanAlphaNum) ||
+        (semail && semail === clean) ||
+        sname === clean
+      );
+    });
+
+    // Fallback: unique first-name / last-name match when unambiguous
+    if (!staffMember) {
+      const tokenMatches = latestDb.staff.filter((s) =>
+        (s.fullName || '')
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)
+          .some((part) => part === clean)
+      );
+      if (tokenMatches.length === 1) {
+        staffMember = tokenMatches[0];
+      }
+    }
+
     if (!staffMember) {
       return {
         ok: false,
         error:
-          db.staff.length === 0
+          latestDb.staff.length === 0
             ? 'No staff accounts exist yet. Sign in as Administrator and employ staff under Admin Panel → Staff.'
             : 'Staff account not found. Check your Username, Staff Code, Email, or Full Name.',
       };
     }
-    if (staffMember.mode !== 'Active') {
-      return { ok: false, error: 'This staff account is currently inactive.' };
+
+    if ((staffMember.mode || 'Active').toLowerCase() !== 'active') {
+      return { ok: false, error: 'This staff account is currently inactive. Ask Admin to activate it.' };
     }
-    if ((staffMember.password || '').trim() !== cleanPwd) {
+
+    const storedPwd = (staffMember.password || '').trim();
+    if (!storedPwd) {
+      return {
+        ok: false,
+        error: 'This staff account has no password set. Ask Admin to set one under Staff → Credentials & Password.',
+      };
+    }
+
+    if (storedPwd !== cleanPwd) {
       return { ok: false, error: 'Incorrect custom staff password.' };
     }
+
     setSession({
       role: 'staff',
       staffId: staffMember.id,
@@ -1224,7 +1383,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const resetDemoData = () => {
+    skipNextServerPushRef.current = true;
     setDb(INITIAL_PORTAL_DATA);
+    void pushDbToServer(INITIAL_PORTAL_DATA);
     showToast('All portal data cleared', 'info');
   };
 
@@ -1243,6 +1404,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast,
         loginAsAdmin,
         loginAsStaff,
+        refreshFromServer,
         switchToStaffView,
         switchBackToAdmin,
         logout,

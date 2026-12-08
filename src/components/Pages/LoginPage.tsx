@@ -3,30 +3,41 @@ import { Eye, EyeOff, GraduationCap, KeyRound, Lock, ShieldCheck, UserCheck } fr
 import { usePortal } from '../../context/PortalContext';
 
 export const LoginPage: React.FC = () => {
-  const { db, loginAsAdmin, loginAsStaff } = usePortal();
+  const { db, loginAsAdmin, loginAsStaff, refreshFromServer } = usePortal();
   const [mode, setMode] = useState<'admin' | 'staff'>('admin');
   const [adminUser, setAdminUser] = useState('');
   const [adminPwd, setAdminPwd] = useState('');
   const [staffUser, setStaffUser] = useState('');
   const [staffPwd, setStaffPwd] = useState('');
   const [showPwd, setShowPwd] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleAdminSubmit = (e: React.FormEvent) => {
+  const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = loginAsAdmin(adminUser, adminPwd);
-    if (!res.ok) {
-      setError(res.error || 'Invalid Administrator credentials.');
+    setSubmitting(true);
+    try {
+      const res = await loginAsAdmin(adminUser, adminPwd);
+      if (!res.ok) {
+        setError(res.error || 'Invalid Administrator credentials.');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleStaffSubmit = (e: React.FormEvent) => {
+  const handleStaffSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = loginAsStaff(staffUser, staffPwd);
-    if (!res.ok) {
-      setError(res.error || 'Unable to sign in.');
+    setSubmitting(true);
+    try {
+      const res = await loginAsStaff(staffUser, staffPwd);
+      if (!res.ok) {
+        setError(res.error || 'Unable to sign in.');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -100,6 +111,7 @@ export const LoginPage: React.FC = () => {
               onClick={() => {
                 setMode('staff');
                 setError('');
+                void refreshFromServer();
               }}
               className={`flex-1 flex items-center justify-center gap-2 rounded-md py-2 text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'staff'
@@ -169,9 +181,10 @@ export const LoginPage: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] transition-colors cursor-pointer"
+                disabled={submitting}
+                className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Sign In as Administrator
+                {submitting ? 'Signing In...' : 'Sign In as Administrator'}
               </button>
 
               <p className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
@@ -189,9 +202,13 @@ export const LoginPage: React.FC = () => {
                 </p>
               </div>
 
-              {db.staff.length === 0 && (
+              {db.staff.length === 0 ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
                   No staff accounts have been created yet. Sign in as Administrator first, then add staff and their custom passwords under <strong>Admin Panel → Staff</strong>.
+                </div>
+              ) : (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-800">
+                  <strong>{db.staff.filter((s) => (s.mode || 'Active').toLowerCase() === 'active').length}</strong> active staff account(s) ready for login.
                 </div>
               )}
 
@@ -235,9 +252,10 @@ export const LoginPage: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] transition-colors cursor-pointer"
+                disabled={submitting}
+                className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Sign In to Staff Workspace
+                {submitting ? 'Signing In...' : 'Sign In to Staff Workspace'}
               </button>
 
               <p className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">

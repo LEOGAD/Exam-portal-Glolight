@@ -29,6 +29,15 @@ export const EmployStaffModal: React.FC<EmployStaffModalProps> = ({
   const [dateOfBirth, setDateOfBirth] = useState('1992-01-01');
   const [qualification, setQualification] = useState('B.Ed');
 
+  const createUnambiguousStaffPassword = () => {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    let token = '';
+    for (let i = 0; i < 6; i++) {
+      token += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return `glo-${token}`;
+  };
+
   useEffect(() => {
     if (!open) return;
     if (editingStaff) {
@@ -47,7 +56,7 @@ export const EmployStaffModal: React.FC<EmployStaffModalProps> = ({
       setFullName('');
       setStaffCode('');
       setUsername('');
-      setPassword(`glo-${Math.random().toString(36).slice(2, 8)}`);
+      setPassword(createUnambiguousStaffPassword());
       setEmail('');
       setPhone('');
       setStatus('ACADEMIC STAFF');
@@ -73,9 +82,7 @@ export const EmployStaffModal: React.FC<EmployStaffModalProps> = ({
   };
 
   const generatePassword = () => {
-    const token = Math.random().toString(36).slice(2, 6);
-    const num = Math.floor(10 + Math.random() * 89);
-    setPassword(`glo-${token}${num}`);
+    setPassword(createUnambiguousStaffPassword());
   };
 
   const handleSubmit = (e: React.FormEvent) => {

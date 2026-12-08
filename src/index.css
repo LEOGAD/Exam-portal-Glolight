@@ -46,19 +46,23 @@
     size: A4 portrait;
     margin: 10mm;
   }
-  body {
+  html,
+  body,
+  #root {
     background: #ffffff !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-  .no-print {
+  .no-print,
+  .fixed.inset-0 {
     display: none !important;
   }
   .print-only {
     display: block !important;
   }
   .print-container {
+    background: #ffffff !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
@@ -67,6 +71,9 @@
     max-width: none !important;
   }
   .report-sheet-page {
+    background: #ffffff !important;
+    color: #000000 !important;
+    opacity: 1 !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;

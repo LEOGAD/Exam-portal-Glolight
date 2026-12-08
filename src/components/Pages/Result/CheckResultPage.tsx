@@ -190,10 +190,6 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 
   const totalTableCols = 1 + enabledComponents.length + 7;
 
-  const daysOpened = behaviour?.daysOpened || 0;
-  const daysPresent = behaviour?.daysPresent || 0;
-  const daysAbsent = daysOpened > 0 ? Math.max(0, daysOpened - daysPresent) : 0;
-
   return (
     <div className="report-sheet-page mx-auto max-w-[880px] rounded-xl border-2 border-slate-800 bg-white p-6 sm:p-7 shadow-sm text-black font-sans">
       {/* Header: Crest Left, School Title + Address + Motto + Banner Center, Passport Right */}
@@ -288,46 +284,6 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           </tr>
         </tbody>
       </table>
-
-      {/* Performance & Attendance Strip */}
-      <div className="mt-2 grid grid-cols-4 border border-black text-[9.5px] tabular-nums bg-slate-50">
-        <div className="border-r border-black px-2 py-1">
-          <span className="font-bold uppercase">OVERALL GRADE: </span>
-          <span className={`font-bold ${gradeColorCls(studentResult.subjectsWithScores > 0 ? studentResult.overallGrade.grade : '-')}`}>
-            {studentResult.subjectsWithScores > 0
-              ? `${studentResult.overallGrade.grade} (${studentResult.overallGrade.remark})`
-              : '—'}
-          </span>
-        </div>
-        <div className="border-r border-black px-2 py-1">
-          <span className="font-bold uppercase">CLASS AVG: </span>
-          <span className="font-semibold">{classSummary.classAverage.toFixed(2)}%</span>
-        </div>
-        <div className="border-r border-black px-2 py-1">
-          <span className="font-bold uppercase">ATTENDANCE: </span>
-          <span className="font-semibold">
-            {daysOpened > 0 ? `${daysPresent} / ${daysOpened} DAYS (${daysAbsent} ABS)` : '—'}
-          </span>
-        </div>
-        <div className="px-2 py-1">
-          <span className="font-bold uppercase">VERDICT: </span>
-          <span
-            className={`font-bold ${
-              studentResult.subjectsWithScores === 0
-                ? 'text-slate-500'
-                : studentResult.passed
-                  ? 'text-emerald-700'
-                  : 'text-rose-700'
-            }`}
-          >
-            {studentResult.subjectsWithScores === 0
-              ? 'PENDING'
-              : studentResult.passed
-                ? 'PASSED'
-                : 'BELOW PASS MARK'}
-          </span>
-        </div>
-      </div>
 
       {/* Academic Subjects Table */}
       <div className="mt-2.5 overflow-x-auto">

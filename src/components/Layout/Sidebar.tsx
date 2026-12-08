@@ -74,7 +74,7 @@ export const Sidebar: React.FC = () => {
     <>
       {/* Mobile backdrop */}
       <div
-        className="fixed inset-0 z-20 bg-slate-900/30 lg:hidden"
+        className="no-print fixed inset-0 z-20 bg-slate-900/30 lg:hidden"
         onClick={() => setSidebarOpen(false)}
       />
       <aside className="no-print fixed lg:sticky top-14 left-0 z-30 flex h-[calc(100vh-3.5rem)] w-[248px] shrink-0 flex-col border-r border-slate-200 bg-white overflow-y-auto">

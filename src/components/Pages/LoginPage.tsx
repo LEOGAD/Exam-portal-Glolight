@@ -1,17 +1,35 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, GraduationCap, KeyRound, Lock, ShieldCheck, UserCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff, GraduationCap, KeyRound, Lock, RefreshCw, ShieldCheck, Upload, UserCheck } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
+import { PortalDatabase } from '../../types/portal';
 
 export const LoginPage: React.FC = () => {
-  const { db, loginAsAdmin, loginAsStaff, refreshFromServer } = usePortal();
-  const [mode, setMode] = useState<'admin' | 'staff'>('admin');
+  const {
+    db,
+    loginAsAdmin,
+    loginAsStaff,
+    refreshFromServer,
+    pendingInviteStaff,
+    importDatabase,
+    showToast,
+  } = usePortal();
+  const [mode, setMode] = useState<'admin' | 'staff'>(pendingInviteStaff ? 'staff' : 'admin');
   const [adminUser, setAdminUser] = useState('');
   const [adminPwd, setAdminPwd] = useState('');
-  const [staffUser, setStaffUser] = useState('');
+  const [staffUser, setStaffUser] = useState(pendingInviteStaff?.username || '');
   const [staffPwd, setStaffPwd] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (pendingInviteStaff) {
+      setMode('staff');
+      setStaffUser(pendingInviteStaff.username);
+      setError('');
+    }
+  }, [pendingInviteStaff]);
 
   const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,13 +220,82 @@ export const LoginPage: React.FC = () => {
                 </p>
               </div>
 
+              {pendingInviteStaff && (
+                <div className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-800">
+                  Staff account synced for <strong>{pendingInviteStaff.fullName}</strong>. Enter your Custom Staff Password below to sign in.
+                </div>
+              )}
+
               {db.staff.length === 0 ? (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
-                  No staff accounts have been created yet. Sign in as Administrator first, then add staff and their custom passwords under <strong>Admin Panel → Staff</strong>.
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 space-y-2.5 text-xs text-amber-900">
+                  <p>
+                    No staff accounts are synced to this browser yet. If you created staff in another browser or URL, open the <strong>Staff Portal Link</strong> from <strong>Admin Panel → Staff</strong>, refresh from server, or load a Portal Backup file below:
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={async () => {
+                        setSyncing(true);
+                        await refreshFromServer();
+                        setSyncing(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                      {syncing ? 'Checking Server...' : 'Sync from Server'}
+                    </button>
+
+                    <label className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer">
+                      <Upload className="h-3 w-3" />
+                      Load Portal Backup (.json)
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            try {
+                              const parsed = JSON.parse(String(reader.result)) as PortalDatabase;
+                              if (parsed && parsed.schoolInfo && Array.isArray(parsed.classes)) {
+                                importDatabase(parsed);
+                                setError('');
+                              } else {
+                                setError('Invalid portal backup file.');
+                              }
+                            } catch {
+                              setError('Could not read backup JSON file.');
+                            }
+                          };
+                          reader.readAsText(file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
               ) : (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-800">
-                  <strong>{db.staff.filter((s) => (s.mode || 'Active').toLowerCase() === 'active').length}</strong> active staff account(s) ready for login.
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-800">
+                  <span>
+                    <strong>{db.staff.filter((s) => (s.mode || 'Active').toLowerCase() === 'active').length}</strong> active staff account(s) ready for login.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={async () => {
+                      setSyncing(true);
+                      await refreshFromServer();
+                      setSyncing(false);
+                      showToast('Checked server for latest staff accounts', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
                 </div>
               )}
 

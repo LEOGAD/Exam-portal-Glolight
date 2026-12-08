@@ -96,6 +96,7 @@ export interface Staff {
   fullName: string;
   username: string;
   password: string; // Custom password created by Admin and accessible to Admin
+  passwordHash?: string; // SHA-256 digest used for secure cross-browser staff invite links
   email: string;
   phone: string;
   status: 'ACADEMIC STAFF' | 'NON-ACADEMIC STAFF';
@@ -327,6 +328,7 @@ export interface AuthSession {
 }
 
 export interface PortalDatabase {
+  metaUpdatedAt?: number;
   adminUsername: string;
   adminPassword: string;
   schoolInfo: SchoolInfo;

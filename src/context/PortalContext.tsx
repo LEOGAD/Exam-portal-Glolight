@@ -31,6 +31,7 @@ import {
   makeSheetKey,
   makeStudentTermKey,
 } from '../utils/examEngine';
+import { hashPasswordSha256, parseStaffInviteHash } from '../utils/portalSync';
 
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
@@ -58,6 +59,8 @@ interface PortalContextValue {
   loginAsAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginAsStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   refreshFromServer: () => Promise<PortalDatabase>;
+  pendingInviteStaff: { username: string; fullName: string } | null;
+  clearPendingInviteStaff: () => void;
   switchToStaffView: (staffId: string) => void;
   switchBackToAdmin: () => void;
   logout: () => void;
@@ -248,17 +251,31 @@ async function pushDbToServer(data: PortalDatabase): Promise<void> {
 }
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [db, setDb] = useState<PortalDatabase>(loadInitialDb);
+  const [db, setDbRaw] = useState<PortalDatabase>(loadInitialDb);
   const [session, setSession] = useState<AuthSession | null>(loadInitialSession);
   const [activePage, setActivePage] = useState<PortalPageId>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [pendingInviteStaff, setPendingInviteStaff] = useState<{
+    username: string;
+    fullName: string;
+  } | null>(null);
 
   const dbRef = useRef(db);
   dbRef.current = db;
   const serverReadyRef = useRef(false);
   const skipNextServerPushRef = useRef(false);
+
+  const setDb: React.Dispatch<React.SetStateAction<PortalDatabase>> = useCallback((updater) => {
+    setDbRaw((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      return {
+        ...next,
+        metaUpdatedAt: Date.now(),
+      };
+    });
+  }, []);
 
   const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
     try {
@@ -273,20 +290,41 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         db?: Partial<PortalDatabase> | null;
       };
 
+      const localDb = dbRef.current;
+      const localHasData = hasCustomPortalData(localDb);
+      const localTime = localDb.metaUpdatedAt || 0;
+
       if (data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
         const serverDb = hydrateDatabase(data.db);
-        if (!hasCustomPortalData(serverDb) && hasCustomPortalData(dbRef.current)) {
-          await pushDbToServer(dbRef.current);
-          return dbRef.current;
+        const serverHasData = hasCustomPortalData(serverDb);
+        const serverTime = serverDb.metaUpdatedAt || 0;
+
+        if (!serverHasData && localHasData) {
+          await pushDbToServer(localDb);
+          return localDb;
         }
-        skipNextServerPushRef.current = true;
-        setDb(serverDb);
-        dbRef.current = serverDb;
-        return serverDb;
+
+        // Never overwrite local staff accounts with an empty staff list unless server was explicitly updated later
+        if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= serverTime) {
+          await pushDbToServer(localDb);
+          return localDb;
+        }
+
+        if (localHasData && localTime > serverTime) {
+          await pushDbToServer(localDb);
+          return localDb;
+        }
+
+        if (serverHasData || !localHasData) {
+          skipNextServerPushRef.current = true;
+          setDbRaw(serverDb);
+          dbRef.current = serverDb;
+          return serverDb;
+        }
       }
 
-      if (!data.exists && hasCustomPortalData(dbRef.current)) {
-        await pushDbToServer(dbRef.current);
+      if (!data.exists && localHasData) {
+        await pushDbToServer(localDb);
       }
     } catch {
       // Static preview or offline fallback
@@ -294,10 +332,85 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return dbRef.current;
   }, []);
 
-  // Hydrate from shared server DB on startup
+  // Process portable #staff-invite=... URL links & hydrate from shared server DB on startup
   useEffect(() => {
     let active = true;
     (async () => {
+      const invite =
+        typeof window !== 'undefined' ? parseStaffInviteHash(window.location.hash) : null;
+
+      if (invite) {
+        setDbRaw((prev) => {
+          const existingIdx = prev.staff.findIndex(
+            (s) =>
+              s.id === invite.staff.id ||
+              (s.username &&
+                s.username.toLowerCase() === invite.staff.username.toLowerCase())
+          );
+          const mergedStaff =
+            existingIdx >= 0
+              ? prev.staff.map((s, idx) =>
+                  idx === existingIdx
+                    ? {
+                        ...s,
+                        ...invite.staff,
+                        password: s.password || invite.staff.password,
+                        passwordHash: invite.staff.passwordHash || s.passwordHash,
+                      }
+                    : s
+                )
+              : [invite.staff, ...prev.staff];
+
+          const next: PortalDatabase = {
+            ...prev,
+            metaUpdatedAt: Date.now(),
+            schoolInfo: {
+              ...invite.schoolInfo,
+              logoUrl: prev.schoolInfo.logoUrl || invite.schoolInfo.logoUrl,
+              stampUrl: prev.schoolInfo.stampUrl || invite.schoolInfo.stampUrl,
+            },
+            classes: invite.classes.length > 0 ? invite.classes : prev.classes,
+            subjects: invite.subjects.length > 0 ? invite.subjects : prev.subjects,
+            students: invite.students.length > 0 ? invite.students : prev.students,
+            subjectAllocations:
+              invite.subjectAllocations.length > 0
+                ? invite.subjectAllocations
+                : prev.subjectAllocations,
+            classTeacherAllocations:
+              invite.classTeacherAllocations.length > 0
+                ? invite.classTeacherAllocations
+                : prev.classTeacherAllocations,
+            scoreSettings: invite.scoreSettings || prev.scoreSettings,
+            gradeSettings: invite.gradeSettings || prev.gradeSettings,
+            staffSettings: invite.staffSettings || prev.staffSettings,
+            headSettings: invite.headSettings || prev.headSettings,
+            scoreSheets:
+              invite.scoreSheets && Object.keys(invite.scoreSheets).length > 0
+                ? { ...prev.scoreSheets, ...invite.scoreSheets }
+                : prev.scoreSheets,
+            staff: mergedStaff,
+          };
+          dbRef.current = next;
+          void pushDbToServer(next);
+          return next;
+        });
+
+        setSession(null);
+        setPendingInviteStaff({
+          username: invite.staff.username,
+          fullName: invite.staff.fullName,
+        });
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search
+        );
+        if (active) {
+          serverReadyRef.current = true;
+        }
+        return;
+      }
+
       await refreshFromServer();
       if (active) {
         serverReadyRef.current = true;
@@ -459,17 +572,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const storedPwd = (staffMember.password || '').trim();
-    if (!storedPwd) {
+    const storedHash = (staffMember.passwordHash || '').trim();
+
+    if (!storedPwd && !storedHash) {
       return {
         ok: false,
         error: 'This staff account has no password set. Ask Admin to set one under Staff → Credentials & Password.',
       };
     }
 
-    if (storedPwd !== cleanPwd) {
+    let passwordMatches = Boolean(storedPwd && storedPwd === cleanPwd);
+    if (!passwordMatches && storedHash) {
+      const candidateHash = await hashPasswordSha256(cleanPwd);
+      passwordMatches = candidateHash === storedHash;
+    }
+
+    if (!passwordMatches) {
       return { ok: false, error: 'Incorrect custom staff password.' };
     }
 
+    setPendingInviteStaff(null);
     setSession({
       role: 'staff',
       staffId: staffMember.id,
@@ -1378,14 +1500,25 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const importDatabase = (data: PortalDatabase) => {
-    setDb(data);
+    const hydrated = {
+      ...hydrateDatabase(data),
+      metaUpdatedAt: Date.now(),
+    };
+    setDbRaw(hydrated);
+    dbRef.current = hydrated;
+    void pushDbToServer(hydrated);
     showToast('Portal database restored from backup');
   };
 
   const resetDemoData = () => {
+    const fresh: PortalDatabase = {
+      ...INITIAL_PORTAL_DATA,
+      metaUpdatedAt: Date.now(),
+    };
     skipNextServerPushRef.current = true;
-    setDb(INITIAL_PORTAL_DATA);
-    void pushDbToServer(INITIAL_PORTAL_DATA);
+    setDbRaw(fresh);
+    dbRef.current = fresh;
+    void pushDbToServer(fresh);
     showToast('All portal data cleared', 'info');
   };
 
@@ -1405,6 +1538,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         loginAsAdmin,
         loginAsStaff,
         refreshFromServer,
+        pendingInviteStaff,
+        clearPendingInviteStaff: () => setPendingInviteStaff(null),
         switchToStaffView,
         switchBackToAdmin,
         logout,

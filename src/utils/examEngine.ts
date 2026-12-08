@@ -162,6 +162,16 @@ export interface ComputedStudentResult {
   passed: boolean;
 }
 
+export interface SubjectCompletionItem {
+  subjectId: string;
+  subjectName: string;
+  shortForm: string;
+  status: 'Not Submitted' | 'Draft' | 'Submitted';
+  offeringCount: number;
+  scoredCount: number;
+  missingStudents: number;
+}
+
 export interface ComputedClassSummary {
   schoolClass: SchoolClass;
   totalStudents: number;
@@ -178,7 +188,10 @@ export interface ComputedClassSummary {
   completedSubjects: number;
   totalSubjects: number;
   hasAttendance: boolean;
+  isComplete: boolean;
   isGenerated: boolean;
+  incompleteReasons: string[];
+  subjectCompletion: SubjectCompletionItem[];
   studentResults: ComputedStudentResult[];
 }
 
@@ -196,18 +209,20 @@ export function computeClassResults(
   const components = db.scoreSettings[group] || db.scoreSettings.PRIMARY;
   const gradeRules = db.gradeSettings[group] || db.gradeSettings.PRIMARY;
 
-  const classStudents = db.students.filter(
-    (s) =>
-      s.classId === classId &&
-      s.mode === 'Active' &&
-      (subclassFilter === 'ALL' || s.subclass === subclassFilter)
+  const allClassStudents = db.students.filter(
+    (s) => s.classId === classId && s.mode === 'Active'
   );
+
+  const classStudents =
+    subclassFilter === 'ALL'
+      ? allClassStudents
+      : allClassStudents.filter((s) => s.subclass === subclassFilter);
 
   const classSubjects: Subject[] = schoolClass.subjectIds
     .map((id) => db.subjects.find((sub) => sub.id === id))
     .filter((s): s is Subject => Boolean(s));
 
-  // Precompute per-subject stats across the class
+  // Precompute per-subject stats across the class and class-wide completeness
   const subjectStatsMap: Record<
     string,
     {
@@ -221,6 +236,15 @@ export function computeClassResults(
   > = {};
 
   let completedSubjects = 0;
+  const incompleteReasons: string[] = [];
+  const subjectCompletion: SubjectCompletionItem[] = [];
+
+  if (allClassStudents.length === 0) {
+    incompleteReasons.push('No active students enrolled in this class');
+  }
+  if (classSubjects.length === 0) {
+    incompleteReasons.push('No subjects assigned to this class');
+  }
 
   for (const sub of classSubjects) {
     const key = makeSheetKey(session, term, classId, sub.id);
@@ -228,8 +252,46 @@ export function computeClassResults(
     const totalsByStudent: Record<string, number> = {};
     const scoreValues: number[] = [];
 
-    if (sheet && sheet.status === 'Submitted') {
+    const sheetStatus: 'Not Submitted' | 'Draft' | 'Submitted' =
+      sheet?.status === 'Submitted'
+        ? 'Submitted'
+        : sheet?.status === 'Draft'
+          ? 'Draft'
+          : 'Not Submitted';
+
+    // Check completeness across ALL active students in the class (not filtered by subclass)
+    const allOfferingStudents = allClassStudents.filter((stu) =>
+      doesStudentOfferSubject(stu, schoolClass, sub.id)
+    );
+    const allScoredCount = allOfferingStudents.filter((stu) =>
+      Boolean(sheet?.scores?.[stu.id])
+    ).length;
+    const missingStudents = Math.max(0, allOfferingStudents.length - allScoredCount);
+
+    subjectCompletion.push({
+      subjectId: sub.id,
+      subjectName: sub.name,
+      shortForm: sub.shortForm,
+      status: sheetStatus,
+      offeringCount: allOfferingStudents.length,
+      scoredCount: allScoredCount,
+      missingStudents,
+    });
+
+    if (sheetStatus === 'Submitted' && missingStudents === 0) {
       completedSubjects++;
+    } else if (allClassStudents.length > 0 && allOfferingStudents.length === 0) {
+      completedSubjects++;
+    } else if (sheetStatus !== 'Submitted' && missingStudents > 0) {
+      incompleteReasons.push(
+        `${sub.name}: ${sheetStatus} (${missingStudents} student${missingStudents === 1 ? '' : 's'} missing scores)`
+      );
+    } else if (sheetStatus !== 'Submitted') {
+      incompleteReasons.push(`${sub.name}: ${sheetStatus} (not yet submitted)`);
+    } else {
+      incompleteReasons.push(
+        `${sub.name}: ${missingStudents} student${missingStudents === 1 ? '' : 's'} missing scores`
+      );
     }
 
     for (const stu of classStudents) {
@@ -268,6 +330,15 @@ export function computeClassResults(
       positions,
       submitted: sheet?.status === 'Submitted',
     };
+  }
+
+  const studentsWithZeroOffered = allClassStudents.filter(
+    (stu) => !classSubjects.some((sub) => doesStudentOfferSubject(stu, schoolClass, sub.id))
+  );
+  if (studentsWithZeroOffered.length > 0) {
+    incompleteReasons.push(
+      `${studentsWithZeroOffered.length} active student${studentsWithZeroOffered.length === 1 ? ' has' : 's have'} no assigned subjects`
+    );
   }
 
   // Build per-student results
@@ -400,8 +471,13 @@ export function computeClassResults(
     return Boolean(b && b.daysOpened > 0);
   });
 
+  const isComplete =
+    allClassStudents.length > 0 &&
+    classSubjects.length > 0 &&
+    incompleteReasons.length === 0;
+
   const genKey = makeClassTermKey(session, term, classId);
-  const isGenerated = db.generatedResults[genKey]?.status === 'Ready';
+  const isGenerated = db.generatedResults[genKey]?.status === 'Ready' && isComplete;
 
   return {
     schoolClass,
@@ -419,7 +495,10 @@ export function computeClassResults(
     completedSubjects,
     totalSubjects: classSubjects.length,
     hasAttendance,
+    isComplete,
     isGenerated,
+    incompleteReasons,
+    subjectCompletion,
     studentResults: rawResults.sort((a, b) => {
       if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
       if (a.position === 0) return 1;

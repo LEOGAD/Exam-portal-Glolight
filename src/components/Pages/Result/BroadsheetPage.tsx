@@ -1,24 +1,46 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Download, Printer } from 'lucide-react';
+import { ArrowLeft, Download, Lock, Printer } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { TermName } from '../../../types/portal';
 import { computeClassResults, exportRowsToCsv, formatOrdinal } from '../../../utils/examEngine';
 
 export const BroadsheetPage: React.FC = () => {
-  const { db } = usePortal();
+  const { db, setActivePage } = usePortal();
 
   const [session, setSession] = useState(db.schoolInfo.activeSession);
   const [term, setTerm] = useState<TermName>(db.schoolInfo.activeTerm);
-  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const initialGeneratedClassId = useMemo(() => {
+    const firstGen = db.classes.find(
+      (c) =>
+        computeClassResults(db, db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
+          ?.isGenerated
+    );
+    return firstGen?.id || db.classes[0]?.id || '';
+  }, [db]);
+  const [classId, setClassId] = useState(initialGeneratedClassId);
   const [subclass, setSubclass] = useState('ALL');
   const [showMatrix, setShowMatrix] = useState(false);
 
   const selectedClass = db.classes.find((c) => c.id === classId);
 
-  const summary = useMemo(() => {
-    if (!showMatrix || !classId) return null;
+  const classStatusById = useMemo(() => {
+    const map: Record<string, { isComplete: boolean; isGenerated: boolean }> = {};
+    for (const c of db.classes) {
+      const s = computeClassResults(db, session, term, c.id);
+      map[c.id] = {
+        isComplete: Boolean(s?.isComplete),
+        isGenerated: Boolean(s?.isGenerated),
+      };
+    }
+    return map;
+  }, [db, session, term]);
+
+  const selectedClassSummary = useMemo(() => {
+    if (!classId) return null;
     return computeClassResults(db, session, term, classId, subclass);
-  }, [showMatrix, db, session, term, classId, subclass]);
+  }, [db, session, term, classId, subclass]);
+
+  const summary = showMatrix && selectedClassSummary?.isGenerated ? selectedClassSummary : null;
 
   const classSubjects = useMemo(() => {
     if (!selectedClass) return [];
@@ -121,11 +143,14 @@ export const BroadsheetPage: React.FC = () => {
                 {db.classes.length === 0 ? (
                   <option value="">No classes available</option>
                 ) : (
-                  db.classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))
+                  db.classes.map((c) => {
+                    const st = classStatusById[c.id];
+                    return (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({st?.isGenerated ? 'Generated' : 'Not Generated'})
+                      </option>
+                    );
+                  })
                 )}
               </select>
             </div>
@@ -149,19 +174,44 @@ export const BroadsheetPage: React.FC = () => {
               </select>
             </div>
 
-            {db.classes.length === 0 && (
+            {db.classes.length === 0 ? (
               <p className="text-center text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 No classes created yet. Add a class under Admin Panel → Class first.
               </p>
-            )}
+            ) : selectedClassSummary && !selectedClassSummary.isGenerated ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 space-y-1.5">
+                <p className="font-bold flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-amber-700" />
+                  Broadsheet Locked — {selectedClassSummary.schoolClass.name} Not Generated Yet
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  {selectedClassSummary.isComplete
+                    ? 'All subject scores are complete. Generate this class result on Generate Result before opening its Broadsheet.'
+                    : `Complete & submit all subject scores (${selectedClassSummary.completedSubjects}/${selectedClassSummary.totalSubjects} submitted) and generate the result first.`}
+                </p>
+              </div>
+            ) : null}
           </div>
 
-          <div className="mt-6 flex justify-end border-t border-slate-100 pt-4">
+          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+            {selectedClassSummary && !selectedClassSummary.isGenerated ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setActivePage(selectedClassSummary.isComplete ? 'generate-result' : 'subject-assess')
+                }
+                className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+              >
+                {selectedClassSummary.isComplete ? 'Go to Generate Result →' : 'Go to Score Entry →'}
+              </button>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
-              disabled={!classId}
+              disabled={!classId || !selectedClassSummary?.isGenerated}
               onClick={() => setShowMatrix(true)}
-              className="rounded bg-[#8BC34A] px-5 py-2 text-xs font-bold tracking-wide text-white shadow-xs hover:bg-[#7cb342] disabled:opacity-40 transition-colors cursor-pointer"
+              className="rounded bg-[#8BC34A] px-5 py-2 text-xs font-bold tracking-wide text-white shadow-xs hover:bg-[#7cb342] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               GET BROADSHEET
             </button>
@@ -179,27 +229,33 @@ export const BroadsheetPage: React.FC = () => {
               <ArrowLeft className="h-4 w-4" />
               Change Class / Term
             </button>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                Print Broadsheet
-              </button>
-            </div>
+            {summary && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print Broadsheet
+                </button>
+              </div>
+            )}
           </div>
 
-          {summary && (
+          {!summary ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-8 text-center text-xs text-amber-900">
+              This class result is no longer generated. Complete all scores and generate it again on Generate Result.
+            </div>
+          ) : (
             <div className="print-container rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="text-center border-b border-slate-200 pb-4 mb-4">
                 <h2 className="font-display text-lg font-extrabold text-slate-900">

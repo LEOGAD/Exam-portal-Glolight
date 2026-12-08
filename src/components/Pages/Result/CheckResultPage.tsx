@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Printer, Search, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Lock, Printer, Search, Users } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { GradeRule, OfficialBehaviourTraits, ScoreComponentConfig, TermName } from '../../../types/portal';
 import {
@@ -536,14 +536,36 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 };
 
 export const CheckResultPage: React.FC = () => {
-  const { db } = usePortal();
+  const { db, setActivePage } = usePortal();
 
   const [session, setSession] = useState(db.schoolInfo.activeSession);
   const [term, setTerm] = useState<TermName>(db.schoolInfo.activeTerm);
-  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+
+  const initialGeneratedClassId = useMemo(() => {
+    const firstGen = db.classes.find(
+      (c) =>
+        computeClassResults(db, db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
+          ?.isGenerated
+    );
+    return firstGen?.id || db.classes[0]?.id || '';
+  }, [db]);
+
+  const [classId, setClassId] = useState(initialGeneratedClassId);
   const [studentId, setStudentId] = useState(db.students[0]?.id || '');
   const [serialSearch, setSerialSearch] = useState('');
   const [viewMode, setViewMode] = useState<'single' | 'class'>('single');
+
+  const classStatusById = useMemo(() => {
+    const map: Record<string, { isComplete: boolean; isGenerated: boolean }> = {};
+    for (const c of db.classes) {
+      const s = computeClassResults(db, session, term, c.id);
+      map[c.id] = {
+        isComplete: Boolean(s?.isComplete),
+        isGenerated: Boolean(s?.isGenerated),
+      };
+    }
+    return map;
+  }, [db, session, term]);
 
   const classStudents = useMemo(
     () => db.students.filter((s) => s.classId === classId && s.mode === 'Active'),
@@ -575,6 +597,8 @@ export const CheckResultPage: React.FC = () => {
     () => computeClassResults(db, session, term, classId),
     [db, session, term, classId]
   );
+
+  const isResultAvailable = Boolean(classSummary && classSummary.isGenerated);
 
   const studentResult = useMemo(
     () => classSummary?.studentResults.find((r) => r.student.id === activeStudentId) || null,
@@ -611,7 +635,7 @@ export const CheckResultPage: React.FC = () => {
           </p>
         </div>
 
-        {classSummary && classSummary.studentResults.length > 0 && (
+        {isResultAvailable && classSummary && classSummary.studentResults.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
               <button
@@ -691,11 +715,14 @@ export const CheckResultPage: React.FC = () => {
             {db.classes.length === 0 ? (
               <option value="">No classes available</option>
             ) : (
-              db.classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))
+              db.classes.map((c) => {
+                const st = classStatusById[c.id];
+                return (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({st?.isGenerated ? 'Generated' : 'Not Generated'})
+                  </option>
+                );
+              })
             )}
           </select>
         </div>
@@ -744,10 +771,109 @@ export const CheckResultPage: React.FC = () => {
         </form>
       </div>
 
-      {/* Report Card Sheet(s) */}
-      {!classSummary || classStudents.length === 0 ? (
+      {/* Report Card Sheet(s) or Locked Procedure Notice */}
+      {!classSummary ? (
         <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-500">
-          Select a class and student with enrolled subjects to view their official Termly Report Sheet.
+          Select a class to check its generated Termly Report Sheet.
+        </div>
+      ) : !classSummary.isGenerated ? (
+        <div className="rounded-xl border border-amber-200 bg-white p-6 sm:p-8 shadow-xs space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="rounded-lg bg-amber-100 p-2.5 text-amber-700 shrink-0">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                {classSummary.schoolClass.name} Result Cannot Be Checked Yet
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                By school procedure, all subject scores for <strong>{session} {term}</strong> must be <strong>completed and submitted</strong>, and the class result must be <strong>generated</strong> before report cards can be viewed or printed.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+            <div
+              className={`rounded-lg border p-3.5 ${
+                classSummary.isComplete
+                  ? 'border-emerald-200 bg-emerald-50/70'
+                  : 'border-amber-200 bg-amber-50/70'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                {classSummary.isComplete ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                )}
+                1. Complete Scores
+              </div>
+              <p className="mt-1 text-slate-600 tabular-nums">
+                {classSummary.completedSubjects} / {classSummary.totalSubjects} subjects submitted
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                <Lock className="h-4 w-4 text-slate-500" />
+                2. Generate Result
+              </div>
+              <p className="mt-1 text-slate-600">
+                {classSummary.isComplete
+                  ? 'Scores complete — ready to generate'
+                  : 'Blocked until all scores are complete'}
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                <Lock className="h-4 w-4 text-slate-500" />
+                3. Check &amp; Print
+              </div>
+              <p className="mt-1 text-slate-600">Unlocks once class is generated</p>
+            </div>
+          </div>
+
+          {!classSummary.isComplete && classSummary.incompleteReasons.length > 0 && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-4 text-xs text-rose-900 space-y-1.5">
+              <p className="font-bold">Pending items to complete for {classSummary.schoolClass.name}:</p>
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                {classSummary.incompleteReasons.slice(0, 6).map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+                {classSummary.incompleteReasons.length > 6 && (
+                  <li>...and {classSummary.incompleteReasons.length - 6} more subject(s)</li>
+                )}
+              </ul>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            {!classSummary.isComplete && (
+              <button
+                type="button"
+                onClick={() => setActivePage('subject-assess')}
+                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+              >
+                Go to Score Entry
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActivePage('generate-result')}
+              className={`rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer ${
+                classSummary.isComplete
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {classSummary.isComplete ? 'Generate Result Now →' : 'View Checklist on Generate Result'}
+            </button>
+          </div>
+        </div>
+      ) : classStudents.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-500">
+          No active students found in this class.
         </div>
       ) : viewMode === 'class' ? (
         printableClassResults.length === 0 ? (
@@ -823,7 +949,7 @@ export const TranscriptPage: React.FC = () => {
       for (const t of terms) {
         const summary = computeClassResults(db, sess, t, student.classId);
         const stuRes = summary?.studentResults.find((r) => r.student.id === student.id);
-        if (stuRes && stuRes.subjectsWithScores > 0) {
+        if (summary?.isGenerated && stuRes && stuRes.subjectsWithScores > 0) {
           results.push({
             session: sess,
             term: t,
@@ -929,7 +1055,7 @@ export const TranscriptPage: React.FC = () => {
 
           {termSummaries.length === 0 ? (
             <p className="py-10 text-center text-slate-400">
-              No scored terms recorded yet for this student.
+              No completed and generated term results recorded yet for this student.
             </p>
           ) : (
             <div className="space-y-5">

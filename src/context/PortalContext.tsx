@@ -25,6 +25,7 @@ import {
   TermName,
 } from '../types/portal';
 import {
+  computeClassResults,
   getStudentFullName,
   getStudentOfferedSubjectIds,
   makeClassTermKey,
@@ -145,7 +146,11 @@ interface PortalContextValue {
     studentId: string,
     record: Omit<StudentRemarkRecord, 'key'>
   ) => void;
-  generateClassResult: (sessionName: string, term: TermName, classId: string) => void;
+  generateClassResult: (
+    sessionName: string,
+    term: TermName,
+    classId: string
+  ) => { ok: boolean; error?: string };
   unpublishClassResult: (sessionName: string, term: TermName, classId: string) => void;
   updateScoreSettings: (group: ClassGroup, components: ScoreComponentConfig[]) => void;
   updateGradeSettings: (group: ClassGroup, rules: GradeRule[]) => void;
@@ -648,7 +653,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       serialNumber: studentData.serialNumber.trim() || `S/26/${num}`,
       admittedAt: new Date().toISOString().slice(0, 10),
     };
-    setDb((prev) => ({ ...prev, students: [newStudent, ...prev.students] }));
+    setDb((prev) => {
+      const genKey = makeClassTermKey(
+        prev.schoolInfo.activeSession,
+        prev.schoolInfo.activeTerm,
+        newStudent.classId
+      );
+      const nextGenerated = { ...prev.generatedResults };
+      delete nextGenerated[genKey];
+      return {
+        ...prev,
+        students: [newStudent, ...prev.students],
+        generatedResults: nextGenerated,
+      };
+    });
     showToast(`Student ${newStudent.lastName} ${newStudent.firstName} admitted`);
     return newStudent;
   };
@@ -1061,9 +1079,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const addedSubs = subjectIds.filter((id) => !oldSubs.includes(id));
       const removedSet = new Set(oldSubs.filter((id) => !subjectIds.includes(id)));
 
+      const nextGenerated = { ...prev.generatedResults };
+      if (addedSubs.length > 0) {
+        const genKey = makeClassTermKey(
+          prev.schoolInfo.activeSession,
+          prev.schoolInfo.activeTerm,
+          classId
+        );
+        delete nextGenerated[genKey];
+      }
+
       return {
         ...prev,
         classes: prev.classes.map((c) => (c.id === classId ? { ...c, subjectIds } : c)),
+        generatedResults: nextGenerated,
         students: prev.students.map((stu) => {
           if (stu.classId !== classId) return stu;
           const excluded = new Set(stu.excludedSubjectIds || []);
@@ -1132,23 +1161,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     status: 'Draft' | 'Submitted'
   ) => {
     const key = makeSheetKey(sessionName, term, classId, subjectId);
-    setDb((prev) => ({
-      ...prev,
-      scoreSheets: {
-        ...prev.scoreSheets,
-        [key]: {
-          key,
-          session: sessionName,
-          term,
-          classId,
-          subjectId,
-          status,
-          updatedBy: session?.displayName || 'ADMINISTRATOR',
-          updatedAt: new Date().toISOString(),
-          scores,
+    const genKey = makeClassTermKey(sessionName, term, classId);
+    setDb((prev) => {
+      const nextGenerated = { ...prev.generatedResults };
+      if (status !== 'Submitted') {
+        delete nextGenerated[genKey];
+      }
+      return {
+        ...prev,
+        generatedResults: nextGenerated,
+        scoreSheets: {
+          ...prev.scoreSheets,
+          [key]: {
+            key,
+            session: sessionName,
+            term,
+            classId,
+            subjectId,
+            status,
+            updatedBy: session?.displayName || 'ADMINISTRATOR',
+            updatedAt: new Date().toISOString(),
+            scores,
+          },
         },
-      },
-    }));
+      };
+    });
     showToast(status === 'Submitted' ? 'Scores submitted successfully' : 'Score draft saved');
   };
 
@@ -1160,8 +1197,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     subjectScores: Record<string, StudentScoreEntry>,
     status: 'Draft' | 'Submitted'
   ) => {
+    const genKey = makeClassTermKey(sessionName, term, classId);
     setDb((prev) => {
       const nextSheets = { ...prev.scoreSheets };
+      const nextGenerated = { ...prev.generatedResults };
+      if (status !== 'Submitted') {
+        delete nextGenerated[genKey];
+      }
       for (const [subjectId, entry] of Object.entries(subjectScores)) {
         const key = makeSheetKey(sessionName, term, classId, subjectId);
         const existing = nextSheets[key];
@@ -1184,6 +1226,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return {
         ...prev,
+        generatedResults: nextGenerated,
         scoreSheets: nextSheets,
       };
     });
@@ -1258,9 +1301,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Student remarks saved');
   };
 
-  const generateClassResult = (sessionName: string, term: TermName, classId: string) => {
-    const key = makeClassTermKey(sessionName, term, classId);
+  const generateClassResult = (
+    sessionName: string,
+    term: TermName,
+    classId: string
+  ): { ok: boolean; error?: string } => {
     const cls = db.classes.find((c) => c.id === classId);
+    const summary = computeClassResults(db, sessionName, term, classId);
+    if (!summary || !summary.isComplete) {
+      const reason =
+        summary?.incompleteReasons[0] ||
+        'All subjects and student scores must be completed and submitted before generating.';
+      showToast(`Cannot generate ${cls?.name || 'class'} result: ${reason}`, 'error');
+      return { ok: false, error: reason };
+    }
+    const key = makeClassTermKey(sessionName, term, classId);
     setDb((prev) => ({
       ...prev,
       generatedResults: {
@@ -1277,6 +1332,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       },
     }));
     showToast(`Results assembled & generated for ${cls?.name || 'class'}`);
+    return { ok: true };
   };
 
   const unpublishClassResult = (sessionName: string, term: TermName, classId: string) => {

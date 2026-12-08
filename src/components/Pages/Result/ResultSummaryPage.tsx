@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, BarChart3, Download, TrendingUp } from 'lucide-react';
+import { Award, BarChart3, Download, Lock, TrendingUp } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { computeClassResults, exportRowsToCsv, formatOrdinal } from '../../../utils/examEngine';
 
@@ -47,11 +47,17 @@ export const ResultSummaryPage: React.FC = () => {
       .sort((a, b) => b.avg - a.avg);
   }, [activeSummary]);
 
+  const generatedSummaries = useMemo(
+    () => allSummaries.filter((s) => s.isGenerated),
+    [allSummaries]
+  );
+
   const handleExportSummary = () => {
+    if (generatedSummaries.length === 0) return;
     exportRowsToCsv(
       `result-summary-${activeSession}-${activeTerm}.csv`,
       ['Class', 'Students', 'Pass', 'Fail', 'Pass %', 'Class Avg', 'Max Avg', 'Min Avg'],
-      allSummaries.map((s) => [
+      generatedSummaries.map((s) => [
         s.schoolClass.name,
         s.totalStudents,
         s.totalPass,
@@ -75,8 +81,14 @@ export const ResultSummaryPage: React.FC = () => {
         </div>
         <button
           type="button"
+          disabled={generatedSummaries.length === 0}
           onClick={handleExportSummary}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+          title={
+            generatedSummaries.length === 0
+              ? 'Generate at least one class result first'
+              : 'Export generated class summaries'
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
           <Download className="h-3.5 w-3.5" />
           Export School Summary CSV
@@ -111,19 +123,45 @@ export const ResultSummaryPage: React.FC = () => {
               >
                 <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                   <span>{item.schoolClass.name}</span>
-                  <span className="font-mono text-teal-700 tabular-nums">
-                    {item.classAverage}%
+                  <span
+                    className={`font-mono tabular-nums ${
+                      item.isGenerated
+                        ? 'text-teal-700'
+                        : item.isComplete
+                          ? 'text-amber-600'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {item.isGenerated
+                      ? `${item.classAverage}%`
+                      : item.isComplete
+                        ? 'Ready to Generate'
+                        : 'Incomplete'}
                   </span>
                 </div>
                 <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className="h-full rounded-full bg-[#20C997]"
-                    style={{ width: `${Math.min(100, item.classAverage)}%` }}
+                    className={`h-full rounded-full ${
+                      item.isGenerated ? 'bg-[#20C997]' : 'bg-slate-300'
+                    }`}
+                    style={{
+                      width: `${
+                        item.isGenerated
+                          ? Math.min(100, item.classAverage)
+                          : item.totalSubjects > 0
+                            ? Math.round((item.completedSubjects / item.totalSubjects) * 100)
+                            : 0
+                      }%`,
+                    }}
                   />
                 </div>
                 <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
                   <span>
-                    Pass: {item.totalPass} · Fail: {item.totalFail}
+                    {item.isGenerated
+                      ? `Pass: ${item.totalPass} · Fail: ${item.totalFail}`
+                      : item.isComplete
+                        ? 'Awaiting generation'
+                        : 'Scores incomplete'}
                   </span>
                   <span>
                     Subjects: {item.completedSubjects}/{item.totalSubjects}
@@ -136,7 +174,21 @@ export const ResultSummaryPage: React.FC = () => {
       </div>
 
       {/* Selected Class Honor Roll & Subject Ranking */}
-      {activeSummary && (
+      {activeSummary && !activeSummary.isGenerated ? (
+        <div className="rounded-xl border border-amber-200 bg-white p-8 text-center shadow-xs space-y-2">
+          <div className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+            <Lock className="h-5 w-5" />
+          </div>
+          <h3 className="font-display text-sm font-bold text-slate-900">
+            {activeSummary.schoolClass.name} Rankings Locked Until Generated
+          </h3>
+          <p className="text-xs text-slate-600 max-w-lg mx-auto">
+            {activeSummary.isComplete
+              ? 'All subject scores are submitted. Generate the class result on Generate Result to unlock Top Performers and Subject Performance Rankings.'
+              : `Only ${activeSummary.completedSubjects} of ${activeSummary.totalSubjects} subjects are complete. Complete all subject scores and generate the class result first.`}
+          </p>
+        </div>
+      ) : activeSummary && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between">

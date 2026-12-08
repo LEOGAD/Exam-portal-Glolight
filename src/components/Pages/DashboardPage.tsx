@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { TermName } from '../../types/portal';
-import { makeClassTermKey } from '../../utils/examEngine';
+import { computeClassResults } from '../../utils/examEngine';
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -43,9 +43,8 @@ export const DashboardPage: React.FC = () => {
 
   const generatedCount = db.classes.filter(
     (c) =>
-      db.generatedResults[
-        makeClassTermKey(db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
-      ]?.status === 'Ready'
+      computeClassResults(db, db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
+        ?.isGenerated
   ).length;
 
   const resultStatusText =

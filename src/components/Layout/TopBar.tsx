@@ -38,9 +38,14 @@ export const TopBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setActivePage('dashboard')}
-          className="font-display text-lg font-extrabold tracking-[0.22em] text-[#2DD4BF] whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-baseline gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          ZAP
+          <span className="font-display text-base sm:text-lg font-extrabold tracking-[0.14em] text-[#2DD4BF]">
+            GLOLIGHT
+          </span>
+          <span className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+            by Leo
+          </span>
         </button>
         <button
           type="button"
@@ -75,7 +80,7 @@ export const TopBar: React.FC = () => {
 
       {/* Right: Actions */}
       <div className="flex items-center gap-2 shrink-0">
-        {session?.role === 'staff' && (
+        {session?.role === 'staff' && session.impersonatedByAdmin && (
           <button
             type="button"
             onClick={switchBackToAdmin}

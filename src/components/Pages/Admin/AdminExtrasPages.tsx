@@ -523,12 +523,17 @@ export const SettingsPage: React.FC = () => {
 
   const handleImageUpload = (
     e: React.ChangeEvent<HTMLInputElement>,
+    field: 'logoUrl' | 'stampUrl',
     setter: (val: string) => void
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setter(String(reader.result || ''));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      setter(dataUrl);
+      updateSchoolInfo({ [field]: dataUrl });
+    };
     reader.readAsDataURL(file);
   };
 
@@ -628,23 +633,35 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+            <div className="rounded-lg border border-slate-200 p-3 space-y-2.5">
               <p className="font-semibold text-slate-700">School Crest Logo (Report Sheet)</p>
+              {logoUrl && (
+                <div className="flex items-center justify-center rounded border border-slate-100 bg-slate-50 p-2">
+                  <img
+                    src={logoUrl}
+                    alt="School Crest Preview"
+                    className="h-16 w-16 object-contain"
+                  />
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <label className="inline-flex items-center gap-1 rounded bg-slate-100 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer">
                   <Upload className="h-3 w-3" />
-                  Upload Logo
+                  {logoUrl ? 'Change Logo' : 'Upload Logo'}
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => handleImageUpload(e, setLogoUrl)}
+                    onChange={(e) => handleImageUpload(e, 'logoUrl', setLogoUrl)}
                     className="hidden"
                   />
                 </label>
                 {logoUrl && (
                   <button
                     type="button"
-                    onClick={() => setLogoUrl('')}
+                    onClick={() => {
+                      setLogoUrl('');
+                      updateSchoolInfo({ logoUrl: '' });
+                    }}
                     className="text-rose-600 hover:underline cursor-pointer"
                   >
                     Use Default
@@ -652,26 +669,41 @@ export const SettingsPage: React.FC = () => {
                 )}
               </div>
             </div>
-            <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-              <p className="font-semibold text-slate-700">Official School Stamp (Report Sheet)</p>
+
+            <div className="rounded-lg border border-teal-200 bg-teal-50/30 p-3 space-y-2.5">
+              <p className="font-semibold text-slate-800">
+                School Stamp with Signature (Report Sheet)
+              </p>
+              {stampUrl && (
+                <div className="flex items-center justify-center rounded border border-slate-200 bg-white p-2">
+                  <img
+                    src={stampUrl}
+                    alt="School Stamp with Signature Preview"
+                    className="h-16 max-w-[140px] object-contain"
+                  />
+                </div>
+              )}
               <div className="flex items-center gap-2">
-                <label className="inline-flex items-center gap-1 rounded bg-slate-100 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer">
+                <label className="inline-flex items-center gap-1 rounded bg-teal-600 px-2.5 py-1.5 font-semibold text-white hover:bg-teal-700 cursor-pointer">
                   <Upload className="h-3 w-3" />
-                  Upload Stamp
+                  {stampUrl ? 'Change Stamp' : 'Upload Stamp + Sign'}
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => handleImageUpload(e, setStampUrl)}
+                    onChange={(e) => handleImageUpload(e, 'stampUrl', setStampUrl)}
                     className="hidden"
                   />
                 </label>
                 {stampUrl && (
                   <button
                     type="button"
-                    onClick={() => setStampUrl('')}
+                    onClick={() => {
+                      setStampUrl('');
+                      updateSchoolInfo({ stampUrl: '' });
+                    }}
                     className="text-rose-600 hover:underline cursor-pointer"
                   >
-                    Use Default
+                    Remove
                   </button>
                 )}
               </div>

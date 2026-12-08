@@ -118,8 +118,14 @@ const PortalShell: React.FC = () => {
       <TopBar />
       <div className="flex flex-1 min-w-0">
         <Sidebar />
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 overflow-x-hidden">
-          <div className="mx-auto max-w-[1400px]">{renderPage()}</div>
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 overflow-x-hidden flex flex-col">
+          <div className="mx-auto w-full max-w-[1400px] flex-1">{renderPage()}</div>
+          <footer className="no-print mx-auto mt-8 w-full max-w-[1400px] border-t border-slate-200/80 pt-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>
+              <strong className="font-semibold text-slate-600">Glolight by Leo</strong> · School Exam &amp; Result Portal
+            </span>
+            <span>All computations &amp; broadsheets managed locally</span>
+          </footer>
         </main>
       </div>
       <CommandPalette />

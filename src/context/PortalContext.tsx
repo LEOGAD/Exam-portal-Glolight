@@ -67,6 +67,7 @@ interface PortalContextValue {
   admitStudent: (student: Omit<Student, 'id' | 'admittedAt'>) => Student;
   updateStudent: (id: string, patch: Partial<Student>) => void;
   deleteStudent: (id: string) => void;
+  deleteStudents: (ids: string[]) => void;
   toggleStudentMode: (id: string) => void;
   updateStudentSubjects: (studentId: string, subjectIds: string[]) => void;
   toggleStudentSubjectExclusion: (studentId: string, subjectId: string, offered: boolean) => void;
@@ -284,27 +285,39 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const loginAsStaff = (identifier: string, password: string): { ok: boolean; error?: string } => {
     const clean = identifier.trim().toLowerCase();
+    const cleanPwd = password.trim();
+    if (!clean) {
+      return { ok: false, error: 'Please enter your Staff Username, Staff Code, Email, or Full Name.' };
+    }
     const staffMember = db.staff.find(
       (s) =>
-        s.username.toLowerCase() === clean ||
-        s.staffCode.toLowerCase() === clean ||
-        s.email.toLowerCase() === clean
+        (s.username || '').trim().toLowerCase() === clean ||
+        (s.staffCode || '').trim().toLowerCase() === clean ||
+        (s.email || '').trim().toLowerCase() === clean ||
+        (s.fullName || '').trim().toLowerCase() === clean
     );
     if (!staffMember) {
-      return { ok: false, error: 'Staff username, code, or email not found.' };
+      return {
+        ok: false,
+        error:
+          db.staff.length === 0
+            ? 'No staff accounts exist yet. Sign in as Administrator and employ staff under Admin Panel → Staff.'
+            : 'Staff account not found. Check your Username, Staff Code, Email, or Full Name.',
+      };
     }
     if (staffMember.mode !== 'Active') {
       return { ok: false, error: 'This staff account is currently inactive.' };
     }
-    if (staffMember.password !== password) {
+    if ((staffMember.password || '').trim() !== cleanPwd) {
       return { ok: false, error: 'Incorrect custom staff password.' };
     }
     setSession({
       role: 'staff',
       staffId: staffMember.id,
       displayName: staffMember.fullName,
+      impersonatedByAdmin: false,
     });
-    setActivePage('dashboard');
+    setActivePage('subject-assess');
     showToast(`Signed in as ${staffMember.fullName}`);
     return { ok: true };
   };
@@ -316,8 +329,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       role: 'staff',
       staffId: staffMember.id,
       displayName: staffMember.fullName,
+      impersonatedByAdmin: true,
     });
-    setActivePage('dashboard');
+    setActivePage('subject-assess');
     showToast(`Switched to Staff Portal: ${staffMember.fullName}`, 'info');
   };
 
@@ -366,12 +380,77 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Student record updated');
   };
 
+  const deleteStudents = (ids: string[]) => {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return;
+
+    setDb((prev) => {
+      const nextScoreSheets = { ...prev.scoreSheets };
+      for (const key of Object.keys(nextScoreSheets)) {
+        const sheet = nextScoreSheets[key];
+        let changed = false;
+        const nextScores = { ...sheet.scores };
+        for (const sid of idSet) {
+          if (sid in nextScores) {
+            delete nextScores[sid];
+            changed = true;
+          }
+        }
+        if (changed) {
+          nextScoreSheets[key] = { ...sheet, scores: nextScores };
+        }
+      }
+
+      const nextExtraSheets = { ...prev.extraSheets };
+      for (const key of Object.keys(nextExtraSheets)) {
+        const sheet = nextExtraSheets[key];
+        let changed = false;
+        const nextScores = { ...sheet.scores };
+        for (const sid of idSet) {
+          if (sid in nextScores) {
+            delete nextScores[sid];
+            changed = true;
+          }
+        }
+        if (changed) {
+          nextExtraSheets[key] = { ...sheet, scores: nextScores };
+        }
+      }
+
+      const nextBehaviours = { ...prev.behaviours };
+      for (const key of Object.keys(nextBehaviours)) {
+        const studentIdPart = key.split('__').pop();
+        if (studentIdPart && idSet.has(studentIdPart)) {
+          delete nextBehaviours[key];
+        }
+      }
+
+      const nextRemarks = { ...prev.remarks };
+      for (const key of Object.keys(nextRemarks)) {
+        const studentIdPart = key.split('__').pop();
+        if (studentIdPart && idSet.has(studentIdPart)) {
+          delete nextRemarks[key];
+        }
+      }
+
+      return {
+        ...prev,
+        students: prev.students.filter((s) => !idSet.has(s.id)),
+        scoreSheets: nextScoreSheets,
+        extraSheets: nextExtraSheets,
+        behaviours: nextBehaviours,
+        remarks: nextRemarks,
+      };
+    });
+
+    showToast(
+      idSet.size === 1 ? 'Student deleted' : `${idSet.size} students deleted`,
+      'info'
+    );
+  };
+
   const deleteStudent = (id: string) => {
-    setDb((prev) => ({
-      ...prev,
-      students: prev.students.filter((s) => s.id !== id),
-    }));
-    showToast('Student removed', 'info');
+    deleteStudents([id]);
   };
 
   const toggleStudentMode = (id: string) => {
@@ -1172,6 +1251,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         admitStudent,
         updateStudent,
         deleteStudent,
+        deleteStudents,
         toggleStudentMode,
         updateStudentSubjects,
         toggleStudentSubjectExclusion,

@@ -37,12 +37,25 @@ export const LoginPage: React.FC = () => {
         <div className="md:col-span-5 bg-[#0B0F17] p-8 text-white flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#2DD4BF]/15 text-[#2DD4BF]">
-                <GraduationCap className="h-6 w-6" />
+              {db.schoolInfo.logoUrl ? (
+                <img
+                  src={db.schoolInfo.logoUrl}
+                  alt={db.schoolInfo.name}
+                  className="h-10 w-10 rounded-lg bg-white object-contain p-0.5"
+                />
+              ) : (
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#2DD4BF]/15 text-[#2DD4BF]">
+                  <GraduationCap className="h-6 w-6" />
+                </div>
+              )}
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-display text-xl font-extrabold tracking-[0.14em] text-[#2DD4BF]">
+                  GLOLIGHT
+                </span>
+                <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                  by Leo
+                </span>
               </div>
-              <span className="font-display text-xl font-extrabold tracking-[0.2em] text-[#2DD4BF]">
-                ZAP
-              </span>
             </div>
 
             <h1 className="mt-8 font-display text-2xl font-bold leading-snug text-white">
@@ -59,7 +72,7 @@ export const LoginPage: React.FC = () => {
               {db.schoolInfo.activeSession} · {db.schoolInfo.activeTerm}
             </p>
             <p className="text-slate-400">
-              Exam Computation, Broadsheet Assembly & Staff Result Entry Portal.
+              Glolight by Leo — Exam Computation, Broadsheet Assembly &amp; Staff Result Entry Portal.
             </p>
           </div>
         </div>
@@ -172,19 +185,25 @@ export const LoginPage: React.FC = () => {
                   Staff Exam Computing Login
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  Enter your Staff Username or Staff Code and your Admin-issued custom password to input or edit scores.
+                  Enter your Staff Username, Full Name, Staff Code, or Email along with your Admin-issued custom password to input or edit scores.
                 </p>
               </div>
 
+              {db.staff.length === 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                  No staff accounts have been created yet. Sign in as Administrator first, then add staff and their custom passwords under <strong>Admin Panel → Staff</strong>.
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Staff Username / Staff Code
+                  Staff Username / Full Name / Staff Code
                 </label>
                 <input
                   type="text"
                   value={staffUser}
                   onChange={(e) => setStaffUser(e.target.value)}
-                  placeholder="e.g. abasiama.obot or STF/008"
+                  placeholder="e.g. alex, ALEX, or STF/001"
                   required
                   className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
                 />

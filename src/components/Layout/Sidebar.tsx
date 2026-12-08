@@ -103,17 +103,31 @@ export const Sidebar: React.FC = () => {
 
           {profileMenuOpen && (
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  navigate('settings');
-                }}
-                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-slate-700 hover:bg-white cursor-pointer"
-              >
-                <Settings className="h-3.5 w-3.5" />
-                Portal Settings
-              </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    navigate('settings');
+                  }}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-slate-700 hover:bg-white cursor-pointer"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                  Portal Settings
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    navigate('dashboard');
+                  }}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-slate-700 hover:bg-white cursor-pointer"
+                >
+                  <Gauge className="h-3.5 w-3.5" />
+                  Timeline & Password
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -128,34 +142,36 @@ export const Sidebar: React.FC = () => {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => navigate(isAdmin ? 'settings' : 'dashboard')}
-            className="mt-4 flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold tracking-wide text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
-          >
-            <Building2 className="h-4 w-4 text-slate-400 shrink-0" />
-            <span className="truncate">SCHOOL BRANCH</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => navigate('settings')}
+              className="mt-4 flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold tracking-wide text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              <Building2 className="h-4 w-4 text-slate-400 shrink-0" />
+              <span className="truncate">SCHOOL BRANCH</span>
+            </button>
+          )}
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-5 p-3">
-          {/* Admin Control */}
-          <div>
-            <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
-              {isAdmin ? 'Admin Control' : 'Staff Workspace'}
-            </p>
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => navigate('dashboard')}
-                className={navItemCls('dashboard')}
-              >
-                <Gauge className="h-4 w-4 shrink-0" />
-                <span>DASHBOARD</span>
-              </button>
+        {isAdmin ? (
+          <nav className="flex-1 space-y-5 p-3">
+            {/* Admin Control */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                Admin Control
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('dashboard')}
+                  className={navItemCls('dashboard')}
+                >
+                  <Gauge className="h-4 w-4 shrink-0" />
+                  <span>DASHBOARD</span>
+                </button>
 
-              {isAdmin && (
                 <div>
                   <button
                     type="button"
@@ -222,88 +238,82 @@ export const Sidebar: React.FC = () => {
                     </div>
                   )}
                 </div>
-              )}
 
-              {isAdmin && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => navigate('next-term')}
-                    className={navItemCls('next-term')}
-                  >
-                    <CalendarClock className="h-4 w-4 shrink-0" />
-                    <span>NEXT TERM</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('admission')}
-                    className={navItemCls('admission')}
-                  >
-                    <Landmark className="h-4 w-4 shrink-0" />
-                    <span>ADMISSION</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('custom-print')}
-                    className={navItemCls('custom-print')}
-                  >
-                    <Printer className="h-4 w-4 shrink-0" />
-                    <span>CUSTOM PRINT</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('settings')}
-                    className={navItemCls('settings')}
-                  >
-                    <Settings className="h-4 w-4 shrink-0" />
-                    <span>SETTINGS</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Result Control */}
-          <div>
-            <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
-              Result Control
-            </p>
-            <div className="space-y-0.5">
-              <div>
                 <button
                   type="button"
-                  onClick={() => setSchoolResultOpen((o) => !o)}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-[12.5px] font-medium transition-colors cursor-pointer ${
-                    [
-                      'generate-result',
-                      'broadsheet',
-                      'check-result',
-                      'transcript',
-                      'grade-setting',
-                      'result-summary',
-                      'staff-setting',
-                      'school-head-setting',
-                      'behaviour',
-                      'score-setting',
-                    ].includes(activePage)
-                      ? 'bg-[#EBF9F5]/70 text-[#0D9488] font-semibold'
-                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                  }`}
+                  onClick={() => navigate('next-term')}
+                  className={navItemCls('next-term')}
                 >
-                  <span className="flex items-center gap-3">
-                    <FileText className="h-4 w-4 shrink-0" />
-                    <span>A-SCHOOL RESULT</span>
-                  </span>
-                  {schoolResultOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
+                  <CalendarClock className="h-4 w-4 shrink-0" />
+                  <span>NEXT TERM</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('admission')}
+                  className={navItemCls('admission')}
+                >
+                  <Landmark className="h-4 w-4 shrink-0" />
+                  <span>ADMISSION</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('custom-print')}
+                  className={navItemCls('custom-print')}
+                >
+                  <Printer className="h-4 w-4 shrink-0" />
+                  <span>CUSTOM PRINT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('settings')}
+                  className={navItemCls('settings')}
+                >
+                  <Settings className="h-4 w-4 shrink-0" />
+                  <span>SETTINGS</span>
+                </button>
+              </div>
+            </div>
 
-                {schoolResultOpen && (
-                  <div className="mt-0.5 space-y-0.5">
-                    {(isAdmin || db.staffSettings.allowStaffGenerateClassPreview) && (
+            {/* Result Control */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                Result Control
+              </p>
+              <div className="space-y-0.5">
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setSchoolResultOpen((o) => !o)}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-[12.5px] font-medium transition-colors cursor-pointer ${
+                      [
+                        'generate-result',
+                        'broadsheet',
+                        'check-result',
+                        'transcript',
+                        'grade-setting',
+                        'result-summary',
+                        'staff-setting',
+                        'school-head-setting',
+                        'behaviour',
+                        'score-setting',
+                      ].includes(activePage)
+                        ? 'bg-[#EBF9F5]/70 text-[#0D9488] font-semibold'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span>A-SCHOOL RESULT</span>
+                    </span>
+                    {schoolResultOpen ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+
+                  {schoolResultOpen && (
+                    <div className="mt-0.5 space-y-0.5">
                       <button
                         type="button"
                         onClick={() => navigate('generate-result')}
@@ -312,9 +322,7 @@ export const Sidebar: React.FC = () => {
                         <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
                         <span>Generate Result</span>
                       </button>
-                    )}
 
-                    {(isAdmin || db.staffSettings.allowStaffViewBroadsheet) && (
                       <button
                         type="button"
                         onClick={() => navigate('broadsheet')}
@@ -323,27 +331,25 @@ export const Sidebar: React.FC = () => {
                         <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                         <span>Broadsheet</span>
                       </button>
-                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => navigate('check-result')}
-                      className={subItemCls('check-result')}
-                    >
-                      <Award className="h-3.5 w-3.5 shrink-0" />
-                      <span>Check Result</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate('check-result')}
+                        className={subItemCls('check-result')}
+                      >
+                        <Award className="h-3.5 w-3.5 shrink-0" />
+                        <span>Check Result</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => navigate('transcript')}
-                      className={subItemCls('transcript')}
-                    >
-                      <FileText className="h-3.5 w-3.5 shrink-0" />
-                      <span>Transcript</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate('transcript')}
+                        className={subItemCls('transcript')}
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                        <span>Transcript</span>
+                      </button>
 
-                    {isAdmin && (
                       <button
                         type="button"
                         onClick={() => navigate('grade-setting')}
@@ -352,39 +358,33 @@ export const Sidebar: React.FC = () => {
                         <Sliders className="h-3.5 w-3.5 shrink-0" />
                         <span>Grade Setting</span>
                       </button>
-                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => navigate('result-summary')}
-                      className={subItemCls('result-summary')}
-                    >
-                      <ClipboardList className="h-3.5 w-3.5 shrink-0" />
-                      <span>Result Summary</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate('result-summary')}
+                        className={subItemCls('result-summary')}
+                      >
+                        <ClipboardList className="h-3.5 w-3.5 shrink-0" />
+                        <span>Result Summary</span>
+                      </button>
 
-                    {isAdmin && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => navigate('staff-setting')}
-                          className={subItemCls('staff-setting')}
-                        >
-                          <Shield className="h-3.5 w-3.5 shrink-0" />
-                          <span>Staff Setting</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate('school-head-setting')}
-                          className={subItemCls('school-head-setting')}
-                        >
-                          <Users className="h-3.5 w-3.5 shrink-0" />
-                          <span>School Head Setting</span>
-                        </button>
-                      </>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => navigate('staff-setting')}
+                        className={subItemCls('staff-setting')}
+                      >
+                        <Shield className="h-3.5 w-3.5 shrink-0" />
+                        <span>Staff Setting</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate('school-head-setting')}
+                        className={subItemCls('school-head-setting')}
+                      >
+                        <Users className="h-3.5 w-3.5 shrink-0" />
+                        <span>School Head Setting</span>
+                      </button>
 
-                    {(isAdmin || db.staffSettings.allowStaffInputBehaviour) && (
                       <button
                         type="button"
                         onClick={() => navigate('behaviour')}
@@ -393,9 +393,7 @@ export const Sidebar: React.FC = () => {
                         <Sparkles className="h-3.5 w-3.5 shrink-0" />
                         <span>Behaviour</span>
                       </button>
-                    )}
 
-                    {isAdmin && (
                       <button
                         type="button"
                         onClick={() => navigate('score-setting')}
@@ -404,21 +402,19 @@ export const Sidebar: React.FC = () => {
                         <Sliders className="h-3.5 w-3.5 shrink-0" />
                         <span>Score Setting</span>
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                </div>
 
-              <button
-                type="button"
-                onClick={() => navigate('extra-result')}
-                className={navItemCls('extra-result')}
-              >
-                <FileText className="h-4 w-4 shrink-0" />
-                <span>A-EXTRA RESULT</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('extra-result')}
+                  className={navItemCls('extra-result')}
+                >
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span>A-EXTRA RESULT</span>
+                </button>
 
-              {(isAdmin || db.staffSettings.allowStaffInputRemarks) && (
                 <button
                   type="button"
                   onClick={() => navigate('remark-result')}
@@ -427,44 +423,41 @@ export const Sidebar: React.FC = () => {
                   <MessageSquareText className="h-4 w-4 shrink-0" />
                   <span>A-REMARK RESULT</span>
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => navigate('class-assess')}
-                className={navItemCls('class-assess')}
-              >
-                <BookOpen className="h-4 w-4 shrink-0" />
-                <span>A-CLASS ASSESS</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('class-assess')}
+                  className={navItemCls('class-assess')}
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" />
+                  <span>A-CLASS ASSESS</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => navigate('subject-assess')}
-                className={navItemCls('subject-assess')}
-              >
-                <ClipboardCheck className="h-4 w-4 shrink-0" />
-                <span>A-SUBJECT ASSESS</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('subject-assess')}
+                  className={navItemCls('subject-assess')}
+                >
+                  <ClipboardCheck className="h-4 w-4 shrink-0" />
+                  <span>A-SUBJECT ASSESS</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* End of Term Result (matching reference screenshot) */}
-          <div>
-            <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
-              End of Term Result
-            </p>
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => navigate('subject-assess')}
-                className={navItemCls('subject-assess')}
-              >
-                <ClipboardCheck className="h-4 w-4 shrink-0" />
-                <span>CLASS RESULT</span>
-              </button>
-
-              {(isAdmin || db.staffSettings.allowStaffInputRemarks) && (
+            {/* End of Term Result */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                End of Term Result
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('subject-assess')}
+                  className={navItemCls('subject-assess')}
+                >
+                  <ClipboardCheck className="h-4 w-4 shrink-0" />
+                  <span>CLASS RESULT</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => navigate('remark-result')}
@@ -473,10 +466,167 @@ export const Sidebar: React.FC = () => {
                   <MessageSquareText className="h-4 w-4 shrink-0" />
                   <span>REMARK RESULT</span>
                 </button>
-              )}
+              </div>
             </div>
-          </div>
-        </nav>
+          </nav>
+        ) : (
+          /* Staff Portal Sidebar matching Staff Screenshots */
+          <nav className="flex-1 space-y-5 p-3">
+            {/* My Account */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                My Account
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('dashboard')}
+                  className={navItemCls('dashboard')}
+                >
+                  <Gauge className="h-4 w-4 shrink-0" />
+                  <span>TIMELINE</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('posts')}
+                  className={navItemCls('posts')}
+                >
+                  <MessageSquareText className="h-4 w-4 shrink-0" />
+                  <span>ANNOUNCEMENT</span>
+                </button>
+              </div>
+            </div>
+
+            {/* End of Term Result */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                End of Term Result
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('subject-assess')}
+                  className={navItemCls('subject-assess')}
+                >
+                  <ClipboardCheck className="h-4 w-4 shrink-0" />
+                  <span>CLASS RESULT</span>
+                </button>
+
+                {(db.staffSettings.allowStaffInputRemarks ?? true) && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('remark-result')}
+                    className={navItemCls('remark-result')}
+                  >
+                    <MessageSquareText className="h-4 w-4 shrink-0" />
+                    <span>REMARK RESULT</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => navigate('result-summary')}
+                  className={navItemCls('result-summary')}
+                >
+                  <ClipboardList className="h-4 w-4 shrink-0" />
+                  <span>RESULT SUMMARY</span>
+                </button>
+
+                {db.staffSettings.allowStaffGenerateClassPreview && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('generate-result')}
+                    className={navItemCls('generate-result')}
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                    <span>GENERATE RESULT</span>
+                  </button>
+                )}
+
+                {db.staffSettings.allowStaffViewBroadsheet && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('broadsheet')}
+                    className={navItemCls('broadsheet')}
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                    <span>BROADSHEET</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => navigate('check-result')}
+                  className={navItemCls('check-result')}
+                >
+                  <Award className="h-4 w-4 shrink-0" />
+                  <span>CHECK RESULT</span>
+                </button>
+
+                {db.staffSettings.allowStaffInputBehaviour && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('behaviour')}
+                    className={navItemCls('behaviour')}
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>BEHAVIOUR</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Other Result Input */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                Other Result Input
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('extra-result')}
+                  className={navItemCls('extra-result')}
+                >
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span>EXTRA RESULT (ER)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('class-assess')}
+                  className={navItemCls('class-assess')}
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" />
+                  <span>CLASS ASSESS</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('subject-assess')}
+                  className={navItemCls('subject-assess')}
+                >
+                  <ClipboardCheck className="h-4 w-4 shrink-0" />
+                  <span>SUBJECT ASSESS</span>
+                </button>
+              </div>
+            </div>
+
+            {/* E-Learning */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                E-Learning
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('cbt')}
+                  className={navItemCls('cbt')}
+                >
+                  <ListChecks className="h-4 w-4 shrink-0" />
+                  <span>TOPICS / CBT</span>
+                </button>
+              </div>
+            </div>
+          </nav>
+        )}
 
         {/* Bottom Term Indicator */}
         <div className="border-t border-slate-100 p-3 text-[11px] text-slate-500">
@@ -485,6 +635,9 @@ export const Sidebar: React.FC = () => {
           </div>
           <div className="mt-0.5 tabular-nums">
             {db.schoolInfo.activeSession} · {db.schoolInfo.activeTerm}
+          </div>
+          <div className="mt-1 text-[10px] font-semibold tracking-wide text-teal-600 uppercase">
+            Glolight by Leo
           </div>
         </div>
       </aside>

@@ -55,7 +55,7 @@ export const SubjectAssessPage: React.FC = () => {
   // By-Subject Table State
   const [classFilter, setClassFilter] = useState('ALL');
   const [orderByClass, setOrderByClass] = useState(true);
-  const [onlyMySubjects, setOnlyMySubjects] = useState(!isAdmin);
+  const [onlyMySubjects, setOnlyMySubjects] = useState(false);
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(25);
   const [pageIndex, setPageIndex] = useState(0);

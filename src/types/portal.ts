@@ -323,6 +323,7 @@ export interface AuthSession {
   role: UserRole;
   staffId?: string;
   displayName: string;
+  impersonatedByAdmin?: boolean;
 }
 
 export interface PortalDatabase {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { Student } from '../../../types/portal';
 import {
@@ -14,6 +14,7 @@ export const StudentsPage: React.FC = () => {
   const {
     db,
     deleteStudent,
+    deleteStudents,
     toggleStudentMode,
     updateStudentSubjects,
     updateStudentResultSetting,
@@ -32,6 +33,9 @@ export const StudentsPage: React.FC = () => {
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [otherActionsOpen, setOtherActionsOpen] = useState(false);
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleteTargetStu, setDeleteTargetStu] = useState<Student | null>(null);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
 
   // Subject Allocation Modal per Student
   const [subjectModalStu, setSubjectModalStu] = useState<Student | null>(null);
@@ -240,24 +244,54 @@ export const StudentsPage: React.FC = () => {
             <span>entries</span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-600">
-            <span>Search:</span>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Name or serial..."
-                className="rounded border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
-              />
+          <div className="flex flex-wrap items-center gap-3">
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Selected ({selectedIds.length})
+              </button>
+            )}
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span>Search:</span>
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Name or serial..."
+                  className="rounded border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
+                />
+              </div>
             </div>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto min-h-[200px]">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-y border-slate-200 bg-slate-50/70 text-[11.5px] font-semibold text-slate-600">
+                <th className="py-3 px-3 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all displayed students"
+                    checked={
+                      displayed.length > 0 &&
+                      displayed.every((s) => selectedIds.includes(s.id))
+                    }
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIds(displayed.map((s) => s.id));
+                      } else {
+                        setSelectedIds([]);
+                      }
+                    }}
+                    className="h-3.5 w-3.5 rounded text-teal-600 cursor-pointer"
+                  />
+                </th>
                 <th
                   onClick={() => setSortAsc((s) => !s)}
                   className="py-3 px-3 cursor-pointer hover:text-slate-900 whitespace-nowrap"
@@ -280,20 +314,38 @@ export const StudentsPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100 text-xs">
               {displayed.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="py-10 text-center text-slate-400">
+                  <td colSpan={13} className="py-10 text-center text-slate-400">
                     No students match your current filter.
                   </td>
                 </tr>
               ) : (
-                displayed.map((stu) => {
+                displayed.map((stu, idx) => {
                   const cls = db.classes.find((c) => c.id === stu.classId);
                   const settingCount =
                     (stu.resultSetting.exemptFromPosition ? 1 : 0) +
                     (stu.resultSetting.holdResult ? 1 : 0) +
                     (stu.resultSetting.specialNote ? 1 : 0);
+                  const isNearBottom = displayed.length > 3 && idx >= displayed.length - 2;
 
                   return (
                     <tr key={stu.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${getStudentFullName(stu)}`}
+                          checked={selectedIds.includes(stu.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds((prev) =>
+                                prev.includes(stu.id) ? prev : [...prev, stu.id]
+                              );
+                            } else {
+                              setSelectedIds((prev) => prev.filter((id) => id !== stu.id));
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded text-teal-600 cursor-pointer"
+                        />
+                      </td>
                       <td className="py-3 px-3 font-medium text-slate-700 min-w-[160px]">
                         {getStudentFullName(stu)}
                       </td>
@@ -379,23 +431,37 @@ export const StudentsPage: React.FC = () => {
                         </button>
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap relative">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenRowMenuId(openRowMenuId === stu.id ? null : stu.id)
-                          }
-                          className="inline-flex items-center gap-1 rounded bg-[#52C4A9] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#40b398] cursor-pointer"
-                        >
-                          Action
-                          <ChevronDown className="h-3 w-3" />
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenRowMenuId(openRowMenuId === stu.id ? null : stu.id)
+                            }
+                            className="inline-flex items-center gap-1 rounded bg-[#52C4A9] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#40b398] cursor-pointer"
+                          >
+                            Action
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete Student"
+                            onClick={() => setDeleteTargetStu(stu)}
+                            className="inline-flex items-center justify-center rounded border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                         {openRowMenuId === stu.id && (
                           <>
                             <div
                               className="fixed inset-0 z-20"
                               onClick={() => setOpenRowMenuId(null)}
                             />
-                            <div className="absolute right-3 z-30 mt-1 w-40 rounded-lg border border-slate-200 bg-white py-1 text-left text-xs shadow-lg">
+                            <div
+                              className={`absolute right-3 z-30 w-40 rounded-lg border border-slate-200 bg-white py-1 text-left text-xs shadow-lg ${
+                                isNearBottom ? 'bottom-full mb-1' : 'mt-1'
+                              }`}
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
@@ -421,9 +487,9 @@ export const StudentsPage: React.FC = () => {
                                 type="button"
                                 onClick={() => {
                                   setOpenRowMenuId(null);
-                                  deleteStudent(stu.id);
+                                  setDeleteTargetStu(stu);
                                 }}
-                                className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                                className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 font-semibold cursor-pointer"
                               >
                                 Delete Student
                               </button>
@@ -765,6 +831,97 @@ export const StudentsPage: React.FC = () => {
                 className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
               >
                 Promote Students
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Single Student Delete Confirmation Modal */}
+      {deleteTargetStu && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-800">
+                Delete Student
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteTargetStu(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-slate-600">
+              Are you sure you want to permanently delete{' '}
+              <strong className="text-slate-900">{getStudentFullName(deleteTargetStu)}</strong>{' '}
+              ({deleteTargetStu.serialNumber})? All recorded scores, behaviour ratings, and remarks for this student will also be removed.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetStu(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = deleteTargetStu.id;
+                  deleteStudent(id);
+                  setSelectedIds((prev) => prev.filter((item) => item !== id));
+                  setDeleteTargetStu(null);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                Delete Student
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation Modal */}
+      {bulkDeleteConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-800">
+                Delete {selectedIds.length} Selected Student(s)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-slate-600">
+              Are you sure you want to permanently delete{' '}
+              <strong className="text-slate-900">{selectedIds.length} selected student(s)</strong>?
+              All associated scores, behaviour records, and remarks for these students will be removed.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteStudents(selectedIds);
+                  setSelectedIds([]);
+                  setBulkDeleteConfirmOpen(false);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                Delete Selected
               </button>
             </div>
           </div>

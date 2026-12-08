@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import {
   ClassGroup,
@@ -381,15 +381,25 @@ export const StaffSettingPage: React.FC = () => {
 
 /* 4. SCHOOL HEAD SETTING PAGE */
 export const SchoolHeadSettingPage: React.FC = () => {
-  const { db, updateHeadSettings } = usePortal();
+  const { db, updateHeadSettings, updateSchoolInfo } = usePortal();
   const [form, setForm] = useState(db.headSettings);
+
+  const handleStampUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      updateSchoolInfo({ stampUrl: String(reader.result || '') });
+    };
+    reader.readAsDataURL(file);
+  };
 
   return (
     <div className="space-y-5">
       <div>
         <h1 className="font-display text-xl font-bold text-slate-800">School Head Setting</h1>
         <p className="mt-0.5 text-xs text-slate-500">
-          Configure Principal / Head of School identity, digital signature, and automatic remark brackets.
+          Configure Principal / Head of School identity, official stamp with signature image, and automatic remark brackets.
         </p>
       </div>
 
@@ -432,6 +442,51 @@ export const SchoolHeadSettingPage: React.FC = () => {
             />
             Auto-assign Head Remark by Average Bracket
           </label>
+        </div>
+
+        {/* School Stamp with Signature Upload */}
+        <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-bold text-slate-800">
+                Official School Stamp with Signature (Appears on Result Sheets)
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Upload a scanned/transparent PNG or JPG image of your school stamp &amp; authorized signature.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700 cursor-pointer">
+                <Upload className="h-3.5 w-3.5" />
+                {db.schoolInfo.stampUrl ? 'Replace Stamp Image' : 'Upload Stamp + Signature'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleStampUpload}
+                  className="hidden"
+                />
+              </label>
+              {db.schoolInfo.stampUrl && (
+                <button
+                  type="button"
+                  onClick={() => updateSchoolInfo({ stampUrl: '' })}
+                  className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
+
+          {db.schoolInfo.stampUrl && (
+            <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-white p-3">
+              <img
+                src={db.schoolInfo.stampUrl}
+                alt="School Stamp with Signature Preview"
+                className="h-24 max-w-[200px] object-contain"
+              />
+            </div>
+          )}
         </div>
 
         <div className="space-y-2 pt-2">

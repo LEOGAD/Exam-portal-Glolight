@@ -190,11 +190,15 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 
   const totalTableCols = 1 + enabledComponents.length + 7;
 
+  const daysOpened = behaviour?.daysOpened || 0;
+  const daysPresent = behaviour?.daysPresent || 0;
+  const daysAbsent = daysOpened > 0 ? Math.max(0, daysOpened - daysPresent) : 0;
+
   return (
-    <div className="report-sheet-page mx-auto max-w-[880px] rounded-xl border border-slate-300 bg-white p-6 sm:p-8 shadow-sm text-black font-sans">
-      {/* Header: Crest Left, School Title + Address + Banner Center, Passport Right */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="w-20 flex justify-center">
+    <div className="report-sheet-page mx-auto max-w-[880px] rounded-xl border-2 border-slate-800 bg-white p-6 sm:p-7 shadow-sm text-black font-sans">
+      {/* Header: Crest Left, School Title + Address + Motto + Banner Center, Passport Right */}
+      <div className="flex items-start justify-between gap-4 border-b-2 border-slate-900 pb-3.5">
+        <div className="w-20 flex justify-center shrink-0">
           {db.schoolInfo.logoUrl ? (
             <img
               src={db.schoolInfo.logoUrl}
@@ -207,19 +211,27 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
         </div>
 
         <div className="flex-1 text-center px-2">
-          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-tight uppercase text-black leading-tight">
+          <h2 className="text-[21px] sm:text-[23px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
             {db.schoolInfo.name}
           </h2>
-          <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-black leading-snug">
+          <p className="mt-1 text-[10.5px] font-medium uppercase tracking-wide text-slate-800 leading-snug">
             {db.schoolInfo.address}
           </p>
-          <p className="mt-2.5 text-[14px] font-bold uppercase tracking-wide text-black">
+          {(db.schoolInfo.motto || db.schoolInfo.phone || db.schoolInfo.email) && (
+            <p className="mt-0.5 text-[9.5px] font-medium text-slate-600">
+              {db.schoolInfo.motto ? `Motto: ${db.schoolInfo.motto}` : ''}
+              {db.schoolInfo.motto && db.schoolInfo.phone ? '  |  ' : ''}
+              {db.schoolInfo.phone ? `Tel: ${db.schoolInfo.phone}` : ''}
+              {db.schoolInfo.email ? `  |  ${db.schoolInfo.email}` : ''}
+            </p>
+          )}
+          <div className="mt-2 inline-block rounded bg-slate-900 px-4 py-1 text-[12px] font-bold uppercase tracking-wider text-white">
             REPORT SHEET FOR {term.toUpperCase()} {session} SESSION
-          </p>
+          </div>
         </div>
 
-        <div className="w-20 flex justify-center">
-          <div className="h-[70px] w-[70px] rounded-full overflow-hidden border border-slate-300 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-500">
+        <div className="w-20 flex justify-center shrink-0">
+          <div className="h-[74px] w-[74px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600">
             {stu.passportUrl ? (
               <img
                 src={stu.passportUrl}
@@ -234,55 +246,95 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
       </div>
 
       {/* Student Metadata Table (5 Rows x 4 Columns) */}
-      <table className="mt-4 w-full border-collapse border border-black text-[10.5px] leading-tight">
+      <table className="mt-3 w-full border-collapse border border-black text-[10.5px] leading-tight">
         <tbody>
           <tr>
-            <td className="border border-black px-2 py-1 font-bold uppercase w-[22%]">NAME</td>
-            <td className="border border-black px-2 py-1 uppercase w-[28%]">
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase w-[22%]">NAME</td>
+            <td className="border border-black px-2 py-1 font-bold uppercase w-[28%]">
               {studentResult.fullName}
             </td>
-            <td className="border border-black px-2 py-1 font-bold uppercase w-[25%]">CLASS</td>
-            <td className="border border-black px-2 py-1 uppercase w-[25%]">{classLabel}</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase w-[25%]">CLASS</td>
+            <td className="border border-black px-2 py-1 font-semibold uppercase w-[25%]">{classLabel}</td>
           </tr>
           <tr>
-            <td className="border border-black px-2 py-1 font-bold uppercase">REGISTRATION NO</td>
-            <td className="border border-black px-2 py-1">{stu.serialNumber}</td>
-            <td className="border border-black px-2 py-1 font-bold uppercase">NEXT TERM BEGINS</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">REGISTRATION NO</td>
+            <td className="border border-black px-2 py-1 font-mono">{stu.serialNumber}</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">NEXT TERM BEGINS</td>
             <td className="border border-black px-2 py-1">{formattedNextTerm || '—'}</td>
           </tr>
           <tr>
-            <td className="border border-black px-2 py-1 font-bold uppercase">GENDER</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">GENDER</td>
             <td className="border border-black px-2 py-1">{formattedGender}</td>
-            <td className="border border-black px-2 py-1 font-bold uppercase">TERM AVERAGE</td>
-            <td className="border border-black px-2 py-1 tabular-nums">
-              {studentResult.average.toFixed(2)}
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">TERM AVERAGE</td>
+            <td className="border border-black px-2 py-1 font-bold text-slate-950 tabular-nums">
+              {studentResult.average.toFixed(2)}%
             </td>
           </tr>
           <tr>
-            <td className="border border-black px-2 py-1 font-bold uppercase">TOTAL OBTAINED</td>
-            <td className="border border-black px-2 py-1 tabular-nums">
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">TOTAL OBTAINED</td>
+            <td className="border border-black px-2 py-1 font-semibold tabular-nums">
               {studentResult.totalScore.toFixed(2)}
             </td>
-            <td className="border border-black px-2 py-1 font-bold uppercase">TOTAL OBTAINABLE</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">TOTAL OBTAINABLE</td>
             <td className="border border-black px-2 py-1 tabular-nums">
               {totalObtainable.toFixed(2)}
             </td>
           </tr>
           <tr>
-            <td className="border border-black px-2 py-1 font-bold uppercase">POSITION IN CLASS</td>
-            <td className="border border-black px-2 py-1 tabular-nums">{classPosText}</td>
-            <td className="border border-black px-2 py-1 font-bold uppercase">POSITION IN SUBCLASS</td>
-            <td className="border border-black px-2 py-1 tabular-nums">{subclassPosText}</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">POSITION IN CLASS</td>
+            <td className="border border-black px-2 py-1 font-bold text-slate-950 tabular-nums">{classPosText}</td>
+            <td className="border border-black bg-slate-100 px-2 py-1 font-bold uppercase">POSITION IN SUBCLASS</td>
+            <td className="border border-black px-2 py-1 font-bold text-slate-950 tabular-nums">{subclassPosText}</td>
           </tr>
         </tbody>
       </table>
+
+      {/* Performance & Attendance Strip */}
+      <div className="mt-2 grid grid-cols-4 border border-black text-[9.5px] tabular-nums bg-slate-50">
+        <div className="border-r border-black px-2 py-1">
+          <span className="font-bold uppercase">OVERALL GRADE: </span>
+          <span className={`font-bold ${gradeColorCls(studentResult.subjectsWithScores > 0 ? studentResult.overallGrade.grade : '-')}`}>
+            {studentResult.subjectsWithScores > 0
+              ? `${studentResult.overallGrade.grade} (${studentResult.overallGrade.remark})`
+              : '—'}
+          </span>
+        </div>
+        <div className="border-r border-black px-2 py-1">
+          <span className="font-bold uppercase">CLASS AVG: </span>
+          <span className="font-semibold">{classSummary.classAverage.toFixed(2)}%</span>
+        </div>
+        <div className="border-r border-black px-2 py-1">
+          <span className="font-bold uppercase">ATTENDANCE: </span>
+          <span className="font-semibold">
+            {daysOpened > 0 ? `${daysPresent} / ${daysOpened} DAYS (${daysAbsent} ABS)` : '—'}
+          </span>
+        </div>
+        <div className="px-2 py-1">
+          <span className="font-bold uppercase">VERDICT: </span>
+          <span
+            className={`font-bold ${
+              studentResult.subjectsWithScores === 0
+                ? 'text-slate-500'
+                : studentResult.passed
+                  ? 'text-emerald-700'
+                  : 'text-rose-700'
+            }`}
+          >
+            {studentResult.subjectsWithScores === 0
+              ? 'PENDING'
+              : studentResult.passed
+                ? 'PASSED'
+                : 'BELOW PASS MARK'}
+          </span>
+        </div>
+      </div>
 
       {/* Academic Subjects Table */}
       <div className="mt-2.5 overflow-x-auto">
         <table className="w-full border-collapse border border-black text-[10px] leading-tight tabular-nums">
           <thead>
-            <tr>
-              <th className="border border-black px-2 py-1.5 text-center font-bold uppercase">
+            <tr className="bg-slate-900 text-white">
+              <th className="border border-black px-2 py-1.5 text-left font-bold uppercase">
                 SUBJECT
               </th>
               {enabledComponents.map((comp) => (
@@ -324,11 +376,14 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
                 </td>
               </tr>
             ) : (
-              studentResult.subjectLines.map((line) => {
+              studentResult.subjectLines.map((line, idx) => {
                 const hasEntry = line.grade !== '-';
                 return (
-                  <tr key={line.subjectId}>
-                    <td className="border border-black px-2 py-1 text-left uppercase">
+                  <tr
+                    key={line.subjectId}
+                    className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}
+                  >
+                    <td className="border border-black px-2 py-1 text-left font-medium uppercase">
                       {line.subjectName}
                     </td>
                     {enabledComponents.map((comp) => {
@@ -339,7 +394,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
                         </td>
                       );
                     })}
-                    <td className="border border-black px-1.5 py-1 text-center">
+                    <td className="border border-black px-1.5 py-1 text-center font-bold">
                       {hasEntry ? line.total.toFixed(2) : '—'}
                     </td>
                     <td className="border border-black px-1.5 py-1 text-center">
@@ -351,7 +406,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
                     <td className="border border-black px-1.5 py-1 text-center">
                       {line.classAverage > 0 || hasEntry ? line.classAverage.toFixed(2) : '—'}
                     </td>
-                    <td className="border border-black px-1.5 py-1 text-center">
+                    <td className="border border-black px-1.5 py-1 text-center font-semibold">
                       {line.position ? formatOrdinal(line.position) : '—'}
                     </td>
                     <td
@@ -370,9 +425,9 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
             )}
           </tbody>
           <tfoot>
-            <tr>
+            <tr className="bg-slate-50">
               <td colSpan={totalTableCols} className="border border-black px-2 py-1.5 text-[9.5px]">
-                <span className="font-bold mr-3">Grades:</span>
+                <span className="font-bold mr-3">Grades Key:</span>
                 <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5 font-semibold">
                   {gradeRules.map((g) => (
                     <span key={g.id}>
@@ -390,7 +445,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
       <div className="mt-2.5 overflow-x-auto">
         <table className="w-full border-collapse border border-black text-[9.5px] leading-tight tabular-nums">
           <thead>
-            <tr>
+            <tr className="bg-slate-100">
               {[0, 1, 2, 3, 4].map((idx) => (
                 <React.Fragment key={idx}>
                   <th className="border border-black px-1.5 py-1 text-center font-bold uppercase">
@@ -406,30 +461,30 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           <tbody>
             <tr>
               <td className="border border-black px-1.5 py-1 text-center uppercase">HANDWRITING</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.handwriting)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.handwriting)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">NEATNESS</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.neatness)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.neatness)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">PUNCTUALITY</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.punctuality)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.punctuality)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">ATTENTIVENESS</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.attentiveness)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.attentiveness)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">INITIATIVE</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.initiative)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.initiative)}</td>
             </tr>
             <tr>
               <td className="border border-black px-1.5 py-1 text-center uppercase">RESPECT</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.respect)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.respect)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">OBEDIENCE</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.obedience)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.obedience)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">ATTITUDE</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.attitude)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.attitude)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">HONESTY</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.honesty)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.honesty)}</td>
               <td className="border border-black px-1.5 py-1 text-center uppercase">CREATIVITY</td>
-              <td className="border border-black px-1.5 py-1 text-center">{renderTrait(traits?.creativity)}</td>
+              <td className="border border-black px-1.5 py-1 text-center font-semibold">{renderTrait(traits?.creativity)}</td>
             </tr>
             <tr>
-              <td colSpan={10} className="border border-black px-2 py-1 text-center font-bold uppercase text-[9.5px]">
+              <td colSpan={10} className="border border-black bg-slate-50 px-2 py-1 text-center font-bold uppercase text-[9.5px]">
                 KEY RATING: 5 - EXCELLENT | 4 - VERY GOOD | 3 - SATISFACTORY | 2 - POOR | 1 - VERY POOR
               </td>
             </tr>
@@ -437,33 +492,33 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
         </table>
       </div>
 
-      {/* Footer Remarks & Official Stamp */}
-      <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-6">
-        <div className="flex-1 space-y-2.5 text-[11px] text-black">
-          <div className="border-b border-slate-300 pb-1">
+      {/* Footer Remarks & Official Stamp with Signature */}
+      <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-6">
+        <div className="flex-1 space-y-2 text-[11px] text-black">
+          <div className="border-b border-slate-400 pb-1">
             <span className="font-bold">School Head&apos;s Name: </span>
             <span className="uppercase">{db.headSettings.headName || ''}</span>
           </div>
-          <div className="border-b border-slate-300 pb-1">
+          <div className="border-b border-slate-400 pb-1">
             <span className="font-bold">School Head&apos;s Comment: </span>
             <span className="uppercase">{autoHeadRemark || ''}</span>
           </div>
-          <div className="border-b border-slate-300 pb-1">
+          <div className="border-b border-slate-400 pb-1">
             <span className="font-bold">Class Teacher&apos;s Name: </span>
             <span className="uppercase">{classTeacherObj?.fullName || ''}</span>
           </div>
-          <div className="border-b border-slate-300 pb-1">
+          <div className="border-b border-slate-400 pb-1">
             <span className="font-bold">Class Teacher&apos;s Comment: </span>
             <span className="uppercase">{remark?.classTeacherRemark || ''}</span>
           </div>
         </div>
 
-        <div className="flex justify-center sm:justify-end">
+        <div className="flex flex-col items-center justify-end shrink-0">
           {db.schoolInfo.stampUrl ? (
             <img
               src={db.schoolInfo.stampUrl}
-              alt="Official School Stamp"
-              className="h-[105px] w-[145px] object-contain"
+              alt="Official School Stamp with Signature"
+              className="h-[108px] max-w-[185px] object-contain mix-blend-multiply"
             />
           ) : (
             <SchoolStampSvg
@@ -471,6 +526,9 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
               signatureText={db.headSettings.signatureText || db.headSettings.headName}
             />
           )}
+          <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700">
+            Authorized Stamp &amp; Signature
+          </span>
         </div>
       </div>
     </div>

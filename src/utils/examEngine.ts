@@ -114,10 +114,11 @@ export function computeEntryTotal(
 
 export function lookupGrade(score: number, rules: GradeRule[]): GradeRule {
   const rounded = Math.round(score);
-  const found = rules.find((r) => rounded >= r.min && rounded <= r.max);
+  const ordered = [...rules].sort((a, b) => b.min - a.min);
+  const found = ordered.find((r) => rounded >= r.min && rounded <= r.max);
   return (
     found ||
-    rules[rules.length - 1] || {
+    ordered[ordered.length - 1] || {
       id: 'fallback',
       min: 0,
       max: 100,
@@ -391,7 +392,7 @@ export function computeClassResults(
   const minAverage = averages.length > 0 ? Math.min(...averages) : 0;
   const classAverage =
     averages.length > 0
-      ? Math.round((averages.reduce((a, b) => a + b, 0) / averages.length) * 10) / 10
+      ? Math.round((averages.reduce((a, b) => a + b, 0) / averages.length) * 100) / 100
       : 0;
 
   const hasAttendance = classStudents.some((stu) => {
@@ -423,7 +424,12 @@ export function computeClassResults(
       if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
       if (a.position === 0) return 1;
       if (b.position === 0) return -1;
-      return a.position - b.position;
+      return (
+        a.position - b.position ||
+        b.average - a.average ||
+        b.totalScore - a.totalScore ||
+        a.fullName.localeCompare(b.fullName)
+      );
     }),
   };
 }

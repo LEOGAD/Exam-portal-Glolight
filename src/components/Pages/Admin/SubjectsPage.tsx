@@ -22,7 +22,14 @@ export const SubjectsPage: React.FC = () => {
     const q = search.trim().toLowerCase();
     return db.subjects.filter((s) => {
       if (groupFilter !== 'ALL') {
-        if (s.group !== groupFilter && !doesSubjectMatchClassGroup(s.group, groupFilter as any)) {
+        if (groupFilter === 'JUNIOR & SENIOR') {
+          if (s.group !== 'JUNIOR & SENIOR' && s.group !== 'SECONDARY') {
+            return false;
+          }
+        } else if (
+          s.group !== groupFilter &&
+          !doesSubjectMatchClassGroup(s.group, groupFilter as any)
+        ) {
           return false;
         }
       }
@@ -51,7 +58,7 @@ export const SubjectsPage: React.FC = () => {
     setEditing(sub);
     setSubName(sub.name);
     setShortForm(sub.shortForm);
-    setGroup(sub.group);
+    setGroup(sub.group === 'SECONDARY' ? 'JUNIOR & SENIOR' : sub.group);
     setModalOpen(true);
   };
 
@@ -109,8 +116,8 @@ export const SubjectsPage: React.FC = () => {
                   className="fixed inset-0 z-20"
                   onClick={() => setGroupMenuOpen(false)}
                 />
-                <div className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-lg">
-                  {(['ALL', 'BOTH', 'NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'SECONDARY', 'NURSERY & PRIMARY', 'PRIMARY & SECONDARY', 'JUNIOR & SENIOR', 'PRIMARY, JUNIOR & SENIOR', 'NURSERY, PRIMARY, JUNIOR & SENIOR'] as const).map((g) => (
+                <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-lg">
+                  {(['ALL', 'BOTH', 'NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'NURSERY & PRIMARY', 'PRIMARY & SECONDARY', 'JUNIOR & SENIOR', 'PRIMARY, JUNIOR & SENIOR', 'NURSERY, PRIMARY, JUNIOR & SENIOR'] as const).map((g) => (
                     <button
                       key={g}
                       type="button"
@@ -354,7 +361,6 @@ export const SubjectsPage: React.FC = () => {
                   <option value="PRIMARY">PRIMARY (Basic)</option>
                   <option value="JUNIOR">JUNIOR SECONDARY</option>
                   <option value="SENIOR">SENIOR SECONDARY</option>
-                  <option value="SECONDARY">SECONDARY (Junior & Senior)</option>
                   <option value="NURSERY & PRIMARY">NURSERY & PRIMARY</option>
                   <option value="PRIMARY & SECONDARY">PRIMARY & SECONDARY</option>
                   <option value="JUNIOR & SENIOR">JUNIOR & SENIOR</option>

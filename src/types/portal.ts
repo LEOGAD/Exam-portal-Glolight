@@ -20,7 +20,8 @@ export function doesSubjectMatchClassGroup(subjectGroup: string, classGroup: Cla
   const cg = classGroup.toUpperCase();
   if (sg === 'BOTH' || sg === 'ALL' || sg === 'NURSERY, PRIMARY, JUNIOR & SENIOR' || sg === 'NURSERY, PRIMARY & SECONDARY') return true;
   if (sg === cg) return true;
-  if ((cg === 'JUNIOR' || cg === 'SENIOR') && (sg === 'SECONDARY' || sg === 'JUNIOR & SENIOR')) return true;
+  if ((cg === 'JUNIOR' || cg === 'SENIOR') && (sg.includes('SECONDARY') || sg === 'JUNIOR & SENIOR')) return true;
+  if (cg === 'SECONDARY' && (sg.includes('JUNIOR') || sg.includes('SENIOR'))) return true;
   if (sg.includes(cg)) return true;
   return false;
 }

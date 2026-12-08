@@ -1,0 +1,1052 @@
+import React, { useState } from 'react';
+import { CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { usePortal } from '../../../context/PortalContext';
+import { ClassGroup, GradeRule, ScoreComponentConfig } from '../../../types/portal';
+import {
+  computeClassResults,
+  getStudentFullName,
+  makeSheetKey,
+  makeStudentTermKey,
+} from '../../../utils/examEngine';
+
+/* 1. GRADE SETTING PAGE */
+export const GradeSettingPage: React.FC = () => {
+  const { db, updateGradeSettings } = usePortal();
+  const [group, setGroup] = useState<ClassGroup>('PRIMARY');
+  const [rules, setRules] = useState<GradeRule[]>(db.gradeSettings.PRIMARY);
+
+  const handleGroupChange = (g: ClassGroup) => {
+    setGroup(g);
+    setRules(db.gradeSettings[g]);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">Grade Setting</h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Configure grading scales, remarks, and GPA points per class group.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs">
+            {(['NURSERY', 'PRIMARY', 'SECONDARY'] as ClassGroup[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => handleGroupChange(g)}
+                className={`rounded-md px-4 py-1.5 font-semibold cursor-pointer ${
+                  group === g ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setRules((prev) => [
+                  ...prev,
+                  {
+                    id: `g-${Date.now()}`,
+                    min: 0,
+                    max: 0,
+                    grade: 'P',
+                    remark: 'PASS',
+                    point: 1.0,
+                  },
+                ])
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Grade Row
+            </button>
+            <button
+              type="button"
+              onClick={() => updateGradeSettings(group, rules)}
+              className="rounded-lg bg-[#20C997] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+            >
+              Save Grade Scale
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs tabular-nums">
+            <thead>
+              <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
+                <th className="py-2.5 px-3">Min Score</th>
+                <th className="py-2.5 px-3">Max Score</th>
+                <th className="py-2.5 px-3">Grade</th>
+                <th className="py-2.5 px-3">Remark</th>
+                <th className="py-2.5 px-3">Point</th>
+                <th className="py-2.5 px-3 text-right">Remove</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rules.map((r, idx) => (
+                <tr key={r.id}>
+                  <td className="py-2 px-3">
+                    <input
+                      type="number"
+                      value={r.min}
+                      onChange={(e) => {
+                        const next = [...rules];
+                        next[idx] = { ...r, min: Number(e.target.value) };
+                        setRules(next);
+                      }}
+                      className="w-20 rounded border border-slate-200 px-2 py-1"
+                    />
+                  </td>
+                  <td className="py-2 px-3">
+                    <input
+                      type="number"
+                      value={r.max}
+                      onChange={(e) => {
+                        const next = [...rules];
+                        next[idx] = { ...r, max: Number(e.target.value) };
+                        setRules(next);
+                      }}
+                      className="w-20 rounded border border-slate-200 px-2 py-1"
+                    />
+                  </td>
+                  <td className="py-2 px-3">
+                    <input
+                      value={r.grade}
+                      onChange={(e) => {
+                        const next = [...rules];
+                        next[idx] = { ...r, grade: e.target.value.toUpperCase() };
+                        setRules(next);
+                      }}
+                      className="w-20 rounded border border-slate-200 px-2 py-1 font-bold"
+                    />
+                  </td>
+                  <td className="py-2 px-3">
+                    <input
+                      value={r.remark}
+                      onChange={(e) => {
+                        const next = [...rules];
+                        next[idx] = { ...r, remark: e.target.value.toUpperCase() };
+                        setRules(next);
+                      }}
+                      className="w-44 rounded border border-slate-200 px-2 py-1"
+                    />
+                  </td>
+                  <td className="py-2 px-3">
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={r.point}
+                      onChange={(e) => {
+                        const next = [...rules];
+                        next[idx] = { ...r, point: Number(e.target.value) };
+                        setRules(next);
+                      }}
+                      className="w-20 rounded border border-slate-200 px-2 py-1"
+                    />
+                  </td>
+                  <td className="py-2 px-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setRules(rules.filter((x) => x.id !== r.id))}
+                      className="inline-flex rounded bg-rose-500 p-1.5 text-white cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* 2. SCORE SETTING PAGE */
+export const ScoreSettingPage: React.FC = () => {
+  const { db, updateScoreSettings, showToast } = usePortal();
+  const [group, setGroup] = useState<ClassGroup>('PRIMARY');
+  const [components, setComponents] = useState<ScoreComponentConfig[]>(
+    db.scoreSettings.PRIMARY
+  );
+
+  const handleGroupChange = (g: ClassGroup) => {
+    setGroup(g);
+    setComponents(db.scoreSettings[g]);
+  };
+
+  const totalMax = components.filter((c) => c.enabled).reduce((sum, c) => sum + c.max, 0);
+
+  const handleSave = () => {
+    if (totalMax !== 100) {
+      showToast(`Enabled score components must sum to 100 (currently ${totalMax})`, 'error');
+      return;
+    }
+    updateScoreSettings(group, components);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">Score Setting</h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Configure CA and Examination maximum score weights (must equal 100%).
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-5 max-w-2xl">
+        <div className="flex items-center justify-between">
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs">
+            {(['NURSERY', 'PRIMARY', 'SECONDARY'] as ClassGroup[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => handleGroupChange(g)}
+                className={`rounded-md px-4 py-1.5 font-semibold cursor-pointer ${
+                  group === g ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+          <span
+            className={`font-mono text-xs font-bold tabular-nums ${
+              totalMax === 100 ? 'text-emerald-600' : 'text-rose-600'
+            }`}
+          >
+            Total: {totalMax} / 100
+          </span>
+        </div>
+
+        <div className="space-y-3 text-xs">
+          {components.map((comp, idx) => (
+            <div
+              key={comp.key}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5"
+            >
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.enabled}
+                  onChange={(e) => {
+                    const next = [...components];
+                    next[idx] = { ...comp, enabled: e.target.checked };
+                    setComponents(next);
+                  }}
+                  className="h-4 w-4 text-teal-600"
+                />
+                <input
+                  value={comp.label}
+                  onChange={(e) => {
+                    const next = [...components];
+                    next[idx] = { ...comp, label: e.target.value };
+                    setComponents(next);
+                  }}
+                  className="rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                />
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-slate-500">Max Mark:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={comp.max}
+                  onChange={(e) => {
+                    const next = [...components];
+                    next[idx] = { ...comp, max: Number(e.target.value) || 0 };
+                    setComponents(next);
+                  }}
+                  className="w-20 rounded border border-slate-200 px-2.5 py-1 text-center font-mono font-bold tabular-nums"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSave}
+          className="rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+        >
+          Save Score Components
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/* 3. STAFF SETTING PAGE */
+export const StaffSettingPage: React.FC = () => {
+  const { db, updateStaffSettings } = usePortal();
+  const [settings, setSettings] = useState(db.staffSettings);
+
+  const toggle = (key: keyof typeof settings) => {
+    setSettings((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const rows: { key: keyof typeof settings; label: string; desc: string }[] = [
+    {
+      key: 'allowStaffEditSubmittedScores',
+      label: 'Allow Staff to Edit Already Submitted Scores',
+      desc: 'When enabled, teachers can modify scores even after clicking Submit Scores.',
+    },
+    {
+      key: 'allowStaffViewBroadsheet',
+      label: 'Allow Staff to View Class Broadsheet',
+      desc: 'Grants staff members read/print access to the Broadsheet module.',
+    },
+    {
+      key: 'allowStaffGenerateClassPreview',
+      label: 'Allow Staff to Preview Generate Result Table',
+      desc: 'Lets staff see class completion readiness before Admin publishes.',
+    },
+    {
+      key: 'allowStaffInputBehaviour',
+      label: 'Allow Staff to Input Behaviour & Attendance',
+      desc: 'Class teachers can score affective/psychomotor traits and attendance.',
+    },
+    {
+      key: 'allowStaffInputRemarks',
+      label: 'Allow Staff to Input Class Teacher Remarks',
+      desc: 'Class teachers can compose termly comments for their students.',
+    },
+    {
+      key: 'scoreEntryLocked',
+      label: 'Lock All Staff Score Entry Globally',
+      desc: 'Freezes all staff score entry across the portal during result auditing.',
+    },
+    {
+      key: 'requireAdminApprovalToPublish',
+      label: 'Require Admin Approval Before Publishing',
+      desc: 'Ensures only Administrator can finalize and mark results Ready.',
+    },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">Staff Setting</h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Control staff permissions for score entry, editing, broadsheets, and remarks.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3 max-w-3xl">
+        {rows.map((r) => (
+          <label
+            key={r.key}
+            className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 p-4 hover:bg-slate-50 cursor-pointer"
+          >
+            <div>
+              <p className="text-xs font-bold text-slate-800">{r.label}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{r.desc}</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings[r.key]}
+              onChange={() => toggle(r.key)}
+              className="h-4 w-4 text-teal-600 shrink-0"
+            />
+          </label>
+        ))}
+
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() => updateStaffSettings(settings)}
+            className="rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+          >
+            Save Staff Portal Permissions
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* 4. SCHOOL HEAD SETTING PAGE */
+export const SchoolHeadSettingPage: React.FC = () => {
+  const { db, updateHeadSettings } = usePortal();
+  const [form, setForm] = useState(db.headSettings);
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">School Head Setting</h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Configure Principal / Head of School identity, digital signature, and automatic remark brackets.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4 max-w-3xl text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Head Name</label>
+            <input
+              value={form.headName}
+              onChange={(e) => setForm({ ...form, headName: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Official Title</label>
+            <input
+              value={form.headTitle}
+              onChange={(e) => setForm({ ...form, headTitle: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Digital Signature Text
+            </label>
+            <input
+              value={form.signatureText}
+              onChange={(e) => setForm({ ...form, signatureText: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm italic"
+            />
+          </div>
+          <label className="flex items-center gap-2 pt-5 font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.autoGenerateHeadRemark}
+              onChange={(e) =>
+                setForm({ ...form, autoGenerateHeadRemark: e.target.checked })
+              }
+              className="h-4 w-4 text-teal-600"
+            />
+            Auto-assign Head Remark by Average Bracket
+          </label>
+        </div>
+
+        <div className="space-y-2 pt-2">
+          <p className="font-bold text-slate-800">Automatic Remark Brackets</p>
+          {form.remarkBrackets.map((b, idx) => (
+            <div key={idx} className="grid grid-cols-12 gap-2 items-center tabular-nums">
+              <input
+                type="number"
+                value={b.minAvg}
+                onChange={(e) => {
+                  const next = [...form.remarkBrackets];
+                  next[idx] = { ...b, minAvg: Number(e.target.value) };
+                  setForm({ ...form, remarkBrackets: next });
+                }}
+                className="col-span-2 rounded border border-slate-200 px-2 py-1.5 text-center"
+              />
+              <input
+                type="number"
+                value={b.maxAvg}
+                onChange={(e) => {
+                  const next = [...form.remarkBrackets];
+                  next[idx] = { ...b, maxAvg: Number(e.target.value) };
+                  setForm({ ...form, remarkBrackets: next });
+                }}
+                className="col-span-2 rounded border border-slate-200 px-2 py-1.5 text-center"
+              />
+              <input
+                value={b.remark}
+                onChange={(e) => {
+                  const next = [...form.remarkBrackets];
+                  next[idx] = { ...b, remark: e.target.value };
+                  setForm({ ...form, remarkBrackets: next });
+                }}
+                className="col-span-8 rounded border border-slate-200 px-3 py-1.5"
+              />
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => updateHeadSettings(form)}
+          className="rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+        >
+          Save School Head Settings
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/* 5. BEHAVIOUR & ATTENDANCE PAGE */
+export const BehaviourPage: React.FC = () => {
+  const { db, saveStudentBehaviour } = usePortal();
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+
+  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+  const [studentId, setStudentId] = useState(students[0]?.id || '');
+
+  const currentStudentId = students.some((s) => s.id === studentId)
+    ? studentId
+    : students[0]?.id || '';
+
+  const existing = currentStudentId
+    ? db.behaviours[makeStudentTermKey(activeSession, activeTerm, currentStudentId)]
+    : undefined;
+
+  const [daysOpened, setDaysOpened] = useState(existing?.daysOpened ?? 64);
+  const [daysPresent, setDaysPresent] = useState(existing?.daysPresent ?? 62);
+  const [affective, setAffective] = useState(
+    existing?.affective || {
+      punctuality: 5,
+      neatness: 5,
+      politeness: 4,
+      honesty: 5,
+      cooperation: 4,
+      attentiveness: 4,
+    }
+  );
+  const [psychomotor, setPsychomotor] = useState(
+    existing?.psychomotor || {
+      handwriting: 4,
+      verbalFluency: 4,
+      sports: 4,
+      crafts: 4,
+      musicalSkills: 4,
+    }
+  );
+
+  const loadForStudent = (sid: string) => {
+    setStudentId(sid);
+    const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)];
+    setDaysOpened(rec?.daysOpened ?? 64);
+    setDaysPresent(rec?.daysPresent ?? 62);
+    setAffective(
+      rec?.affective || {
+        punctuality: 5,
+        neatness: 5,
+        politeness: 4,
+        honesty: 5,
+        cooperation: 4,
+        attentiveness: 4,
+      }
+    );
+    setPsychomotor(
+      rec?.psychomotor || {
+        handwriting: 4,
+        verbalFluency: 4,
+        sports: 4,
+        crafts: 4,
+        musicalSkills: 4,
+      }
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">
+          Behaviour & Attendance
+        </h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Record Affective traits, Psychomotor skills (1–5), and Attendance for {activeSession}{' '}
+          {activeTerm}.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs text-xs">
+        <div>
+          <label className="block font-semibold text-slate-700 mb-1">Class</label>
+          <select
+            value={classId}
+            onChange={(e) => {
+              setClassId(e.target.value);
+              const first = db.students.find((s) => s.classId === e.target.value);
+              if (first) loadForStudent(first.id);
+            }}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2"
+          >
+            {db.classes.length === 0 ? (
+              <option value="">No classes available</option>
+            ) : (
+              db.classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-700 mb-1">Student</label>
+          <select
+            value={currentStudentId}
+            onChange={(e) => loadForStudent(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2"
+          >
+            {students.length === 0 ? (
+              <option value="">No active students in class</option>
+            ) : (
+              students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {getStudentFullName(s)} ({s.serialNumber})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+      </div>
+
+      {!currentStudentId ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
+          No active students available yet. Add classes and admit students to record behaviour and attendance.
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Total Days School Opened
+              </label>
+              <input
+                type="number"
+                value={daysOpened}
+                onChange={(e) => setDaysOpened(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Days Student Present
+              </label>
+              <input
+                type="number"
+                value={daysPresent}
+                onChange={(e) => setDaysPresent(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-2.5">
+              <h3 className="font-display text-sm font-bold text-slate-800">
+                Affective Domain (1–5)
+              </h3>
+              {Object.entries(affective).map(([key, val]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between rounded border border-slate-200 px-3 py-2"
+                >
+                  <span className="capitalize font-medium text-slate-700">{key}</span>
+                  <select
+                    value={val}
+                    onChange={(e) =>
+                      setAffective({ ...affective, [key]: Number(e.target.value) })
+                    }
+                    className="rounded border border-slate-200 px-2 py-1 font-mono font-bold"
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2.5">
+              <h3 className="font-display text-sm font-bold text-slate-800">
+                Psychomotor Skills (1–5)
+              </h3>
+              {Object.entries(psychomotor).map(([key, val]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between rounded border border-slate-200 px-3 py-2"
+                >
+                  <span className="capitalize font-medium text-slate-700">
+                    {key.replace(/([A-Z])/g, ' $1')}
+                  </span>
+                  <select
+                    value={val}
+                    onChange={(e) =>
+                      setPsychomotor({ ...psychomotor, [key]: Number(e.target.value) })
+                    }
+                    className="rounded border border-slate-200 px-2 py-1 font-mono font-bold"
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              saveStudentBehaviour(activeSession, activeTerm, currentStudentId, {
+                daysOpened,
+                daysPresent,
+                affective,
+                psychomotor,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Save Student Behaviour & Attendance
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* 6. A-EXTRA RESULT PAGE */
+export const ExtraResultPage: React.FC = () => {
+  const { db, saveExtraScores } = usePortal();
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+
+  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const cls = db.classes.find((c) => c.id === classId);
+  const [subjectId, setSubjectId] = useState(cls?.subjectIds[0] || db.subjects[0]?.id || '');
+  const [title, setTitle] = useState('Mid-Term Test');
+  const [maxScore, setMaxScore] = useState(30);
+
+  const key = makeSheetKey(activeSession, activeTerm, classId, subjectId);
+  const existing = db.extraSheets[key];
+  const [scores, setScores] = useState<Record<string, number>>(existing?.scores || {});
+
+  const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+
+  const handleLoad = (cId: string, sId: string) => {
+    const k = makeSheetKey(activeSession, activeTerm, cId, sId);
+    const rec = db.extraSheets[k];
+    setScores(rec?.scores || {});
+    if (rec) {
+      setTitle(rec.title);
+      setMaxScore(rec.maxScore);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">
+          A-Extra Result (Mid-Term / Extra Assessment)
+        </h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Record supplementary or Mid-Term scores for {activeSession} {activeTerm}.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs text-xs">
+        <div>
+          <label className="block font-semibold text-slate-700 mb-1">Class</label>
+          <select
+            value={classId}
+            onChange={(e) => {
+              const newCls = db.classes.find((c) => c.id === e.target.value);
+              const firstSub = newCls?.subjectIds[0] || '';
+              setClassId(e.target.value);
+              setSubjectId(firstSub);
+              handleLoad(e.target.value, firstSub);
+            }}
+            className="w-full rounded border border-slate-200 px-3 py-2"
+          >
+            {db.classes.length === 0 ? (
+              <option value="">No classes available</option>
+            ) : (
+              db.classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-700 mb-1">Subject</label>
+          <select
+            value={subjectId}
+            onChange={(e) => {
+              setSubjectId(e.target.value);
+              handleLoad(classId, e.target.value);
+            }}
+            className="w-full rounded border border-slate-200 px-3 py-2"
+          >
+            {(cls?.subjectIds || []).length === 0 ? (
+              <option value="">No subjects allocated</option>
+            ) : (
+              (cls?.subjectIds || []).map((sid) => {
+                const sub = db.subjects.find((s) => s.id === sid);
+                return (
+                  <option key={sid} value={sid}>
+                    {sub?.name}
+                  </option>
+                );
+              })
+            )}
+          </select>
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-700 mb-1">Assessment Title</label>
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="w-full rounded border border-slate-200 px-3 py-2"
+          />
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-700 mb-1">Max Score</label>
+          <input
+            type="number"
+            min={5}
+            max={100}
+            value={maxScore}
+            onChange={(e) => setMaxScore(Number(e.target.value) || 30)}
+            className="w-full rounded border border-slate-200 px-3 py-2 font-mono tabular-nums"
+          />
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+        {students.length === 0 ? (
+          <p className="py-8 text-center text-xs text-slate-400">
+            No active students in this class yet.
+          </p>
+        ) : (
+          <table className="w-full text-left border-collapse text-xs tabular-nums">
+            <thead>
+              <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
+                <th className="py-2.5 px-3">Reg No</th>
+                <th className="py-2.5 px-3">Student Name</th>
+                <th className="py-2.5 px-3 text-center">Score (/ {maxScore})</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {students.map((stu) => (
+                <tr key={stu.id}>
+                  <td className="py-2.5 px-3 font-mono text-slate-500">{stu.serialNumber}</td>
+                  <td className="py-2.5 px-3 font-semibold text-slate-800">
+                    {getStudentFullName(stu)}
+                  </td>
+                  <td className="py-2 px-3 text-center">
+                    <input
+                      type="number"
+                      min={0}
+                      max={maxScore}
+                      value={scores[stu.id] ?? 0}
+                      onChange={(e) =>
+                        setScores((prev) => ({
+                          ...prev,
+                          [stu.id]: Math.min(maxScore, Math.max(0, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-24 rounded border border-slate-300 px-2.5 py-1 text-center font-mono font-bold"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <button
+          type="button"
+          disabled={!classId || !subjectId || students.length === 0}
+          onClick={() =>
+            saveExtraScores(activeSession, activeTerm, classId, subjectId, title, maxScore, scores)
+          }
+          className="rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 cursor-pointer"
+        >
+          Save Extra Assessment Scores
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/* 7. A-REMARK RESULT PAGE */
+export const RemarkResultPage: React.FC = () => {
+  const { db, saveStudentRemark } = usePortal();
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+
+  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+
+  const [drafts, setDrafts] = useState<
+    Record<string, { classTeacherRemark: string; headTeacherRemark: string }>
+  >({});
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-display text-xl font-bold text-slate-800">A-Remark Result</h1>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Enter or update Class Teacher and Head Teacher remarks per student.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs text-xs">
+        <label className="block font-semibold text-slate-700 mb-1">Select Class</label>
+        <select
+          value={classId}
+          onChange={(e) => setClassId(e.target.value)}
+          className="w-full max-w-sm rounded-lg border border-slate-200 px-3 py-2"
+        >
+          {db.classes.length === 0 ? (
+            <option value="">No classes available</option>
+          ) : (
+            db.classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))
+          )}
+        </select>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+        {students.length === 0 ? (
+          <p className="py-8 text-center text-xs text-slate-400">
+            No active students in this class yet. Add classes and admit students first.
+          </p>
+        ) : (
+          students.map((stu) => {
+            const saved = db.remarks[makeStudentTermKey(activeSession, activeTerm, stu.id)];
+            const current = drafts[stu.id] || {
+              classTeacherRemark: saved?.classTeacherRemark || '',
+              headTeacherRemark: saved?.headTeacherRemark || '',
+            };
+            return (
+              <div
+                key={stu.id}
+                className="rounded-lg border border-slate-200 p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <strong className="text-slate-800">
+                    {getStudentFullName(stu)}{' '}
+                    <span className="font-mono text-slate-400">({stu.serialNumber})</span>
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      saveStudentRemark(activeSession, activeTerm, stu.id, current)
+                    }
+                    className="rounded bg-[#52C4A9] px-3 py-1 font-semibold text-white hover:bg-[#40b398] cursor-pointer"
+                  >
+                    Save Remark
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    value={current.classTeacherRemark}
+                    onChange={(e) =>
+                      setDrafts((p) => ({
+                        ...p,
+                        [stu.id]: { ...current, classTeacherRemark: e.target.value },
+                      }))
+                    }
+                    placeholder="Class Teacher's Remark..."
+                    className="rounded border border-slate-200 px-3 py-2"
+                  />
+                  <input
+                    value={current.headTeacherRemark}
+                    onChange={(e) =>
+                      setDrafts((p) => ({
+                        ...p,
+                        [stu.id]: { ...current, headTeacherRemark: e.target.value },
+                      }))
+                    }
+                    placeholder="Head Teacher's Remark (optional override)..."
+                    className="rounded border border-slate-200 px-3 py-2"
+                  />
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* 8. A-CLASS ASSESS PAGE */
+export const ClassAssessPage: React.FC = () => {
+  const { db, setActivePage } = usePortal();
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="font-display text-xl font-bold text-slate-800">
+            A-Class Assess Overview
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Class-level assessment completion status for {activeSession} {activeTerm}.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setActivePage('subject-assess')}
+          className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+        >
+          Open Subject Score Entry →
+        </button>
+      </div>
+
+      {db.classes.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
+          No classes created yet. Add classes under Admin Panel → Class first.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {db.classes.map((cls) => {
+            const summary = computeClassResults(db, activeSession, activeTerm, cls.id);
+            const pct =
+              cls.subjectIds.length > 0 && summary
+                ? Math.round((summary.completedSubjects / cls.subjectIds.length) * 100)
+                : 0;
+            const ct = db.classTeacherAllocations.find((a) => a.classId === cls.id);
+            const ctStaff = ct ? db.staff.find((s) => s.id === ct.staffId) : null;
+
+            return (
+              <div
+                key={cls.id}
+                className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-slate-800">{cls.name}</h2>
+                  <span className="font-mono font-bold text-teal-700 tabular-nums">{pct}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-full bg-[#20C997]" style={{ width: `${pct}%` }} />
+                </div>
+                <div className="flex justify-between text-slate-500 tabular-nums">
+                  <span>
+                    Submitted: {summary?.completedSubjects ?? 0} / {cls.subjectIds.length}
+                  </span>
+                  <span>Students: {summary?.totalStudents ?? 0}</span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Class Teacher: <strong className="text-slate-700">{ctStaff?.fullName || 'Unassigned'}</strong>
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "ZAP — Glolight Exam Portal",
+  "description": "Comprehensive academic administration, exam score computation, broadsheet generation, and result management portal for Glolight International Academy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

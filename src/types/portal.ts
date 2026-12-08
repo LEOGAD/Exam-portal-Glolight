@@ -1,0 +1,336 @@
+export type ClassGroup = 'NURSERY' | 'PRIMARY' | 'SECONDARY';
+export type TermName = '1st Term' | '2nd Term' | '3rd Term';
+export type UserRole = 'admin' | 'staff';
+
+export type PortalPageId =
+  | 'dashboard'
+  | 'students'
+  | 'parents'
+  | 'staff'
+  | 'classes'
+  | 'subjects'
+  | 'next-term'
+  | 'admission'
+  | 'custom-print'
+  | 'settings'
+  | 'generate-result'
+  | 'broadsheet'
+  | 'check-result'
+  | 'transcript'
+  | 'grade-setting'
+  | 'result-summary'
+  | 'staff-setting'
+  | 'school-head-setting'
+  | 'behaviour'
+  | 'score-setting'
+  | 'extra-result'
+  | 'remark-result'
+  | 'class-assess'
+  | 'subject-assess'
+  | 'posts'
+  | 'sms'
+  | 'cbt';
+
+export interface SchoolInfo {
+  name: string;
+  address: string;
+  motto: string;
+  phone: string;
+  email: string;
+  branchName: string;
+  activeSession: string;
+  activeTerm: TermName;
+  availableSessions: string[];
+  nextTermBegins: string;
+  publishDeadline: string;
+  resumptionNote: string;
+}
+
+export interface StudentResultSetting {
+  exemptFromPosition: boolean;
+  holdResult: boolean;
+  specialNote: string;
+}
+
+export interface Student {
+  id: string;
+  serialNumber: string;
+  lastName: string;
+  firstName: string;
+  otherName: string;
+  classId: string;
+  subclass: string;
+  email: string;
+  gender: 'MALE' | 'FEMALE';
+  religion: 'CHRISTIANITY' | 'ISLAM' | 'OTHER';
+  dateOfBirth: string;
+  type: 'NEW' | 'OLD';
+  passportUrl: string;
+  medicalInfo: string;
+  parentId: string | null;
+  subjectIds: string[];
+  mode: 'Active' | 'Suspended';
+  resultSetting: StudentResultSetting;
+  admittedAt: string;
+}
+
+export interface Parent {
+  id: string;
+  title: string;
+  fullName: string;
+  relationship: 'Father' | 'Mother' | 'Guardian';
+  phone: string;
+  email: string;
+  occupation: string;
+  address: string;
+  portalPin: string;
+  mode: 'Active' | 'Inactive';
+}
+
+export interface Staff {
+  id: string;
+  staffCode: string;
+  fullName: string;
+  username: string;
+  password: string; // Custom password created by Admin and accessible to Admin
+  email: string;
+  phone: string;
+  status: 'ACADEMIC STAFF' | 'NON-ACADEMIC STAFF';
+  group: 'NURSERY' | 'PRIMARY' | 'BOTH';
+  gender: 'MALE' | 'FEMALE';
+  dateOfBirth: string;
+  qualification: string;
+  mode: 'Active' | 'Inactive';
+  employedAt: string;
+}
+
+export interface SchoolClass {
+  id: string;
+  name: string;
+  group: ClassGroup;
+  promotionalAverage: number;
+  enabledTerms: TermName[];
+  subclasses: string[];
+  subjectIds: string[];
+}
+
+export interface Subject {
+  id: string;
+  name: string;
+  shortForm: string;
+  group: 'NURSERY' | 'PRIMARY' | 'BOTH';
+}
+
+export interface SubjectAllocation {
+  id: string;
+  classId: string;
+  subjectId: string;
+  staffId: string;
+}
+
+export interface ClassTeacherAllocation {
+  id: string;
+  classId: string;
+  subclass: string;
+  staffId: string;
+}
+
+export interface ScoreComponentConfig {
+  key: 'ca1' | 'ca2' | 'ca3' | 'exam';
+  label: string;
+  max: number;
+  enabled: boolean;
+}
+
+export interface GroupScoreSetting {
+  group: ClassGroup;
+  components: ScoreComponentConfig[];
+}
+
+export interface GradeRule {
+  id: string;
+  min: number;
+  max: number;
+  grade: string;
+  remark: string;
+  point: number;
+}
+
+export interface StudentScoreEntry {
+  ca1: number;
+  ca2: number;
+  ca3: number;
+  exam: number;
+}
+
+export interface SubjectScoreSheet {
+  key: string; // `${session}__${term}__${classId}__${subjectId}`
+  session: string;
+  term: TermName;
+  classId: string;
+  subjectId: string;
+  status: 'Not Submitted' | 'Draft' | 'Submitted';
+  updatedBy: string;
+  updatedAt: string;
+  scores: Record<string, StudentScoreEntry>; // keyed by studentId
+}
+
+export interface ExtraScoreSheet {
+  key: string; // `${session}__${term}__${classId}__${subjectId}`
+  session: string;
+  term: TermName;
+  classId: string;
+  subjectId: string;
+  title: string;
+  maxScore: number;
+  scores: Record<string, number>;
+  updatedAt: string;
+}
+
+export interface StudentBehaviourRecord {
+  key: string; // `${session}__${term}__${studentId}`
+  daysOpened: number;
+  daysPresent: number;
+  affective: {
+    punctuality: number;
+    neatness: number;
+    politeness: number;
+    honesty: number;
+    cooperation: number;
+    attentiveness: number;
+  };
+  psychomotor: {
+    handwriting: number;
+    verbalFluency: number;
+    sports: number;
+    crafts: number;
+    musicalSkills: number;
+  };
+}
+
+export interface StudentRemarkRecord {
+  key: string; // `${session}__${term}__${studentId}`
+  classTeacherRemark: string;
+  headTeacherRemark: string;
+}
+
+export interface GeneratedClassResult {
+  key: string; // `${session}__${term}__${classId}`
+  session: string;
+  term: TermName;
+  classId: string;
+  status: 'Not Ready' | 'Ready';
+  generatedAt: string;
+  generatedBy: string;
+}
+
+export interface StaffPortalSettings {
+  allowStaffEditSubmittedScores: boolean;
+  allowStaffViewBroadsheet: boolean;
+  allowStaffGenerateClassPreview: boolean;
+  allowStaffInputBehaviour: boolean;
+  allowStaffInputRemarks: boolean;
+  scoreEntryLocked: boolean;
+  requireAdminApprovalToPublish: boolean;
+}
+
+export interface SchoolHeadSettings {
+  headName: string;
+  headTitle: string;
+  signatureText: string;
+  autoGenerateHeadRemark: boolean;
+  remarkBrackets: {
+    minAvg: number;
+    maxAvg: number;
+    remark: string;
+  }[];
+}
+
+export interface PortalPost {
+  id: string;
+  title: string;
+  body: string;
+  audience: 'All' | 'Parents' | 'Staff';
+  author: string;
+  createdAt: string;
+  likes: number;
+}
+
+export interface SmsLog {
+  id: string;
+  recipientGroup: string;
+  recipientCount: number;
+  message: string;
+  unitsUsed: number;
+  sentAt: string;
+}
+
+export interface AdmissionInquiry {
+  id: string;
+  applicantName: string;
+  desiredClassId: string;
+  gender: 'MALE' | 'FEMALE';
+  dateOfBirth: string;
+  parentName: string;
+  parentPhone: string;
+  parentEmail: string;
+  status: 'Pending' | 'Approved' | 'Declined';
+  submittedAt: string;
+}
+
+export interface CbtAssessment {
+  id: string;
+  title: string;
+  classId: string;
+  subjectId: string;
+  durationMinutes: number;
+  status: 'Draft' | 'Published';
+  questions: {
+    id: string;
+    prompt: string;
+    options: string[];
+    correctIndex: number;
+  }[];
+}
+
+export interface PortalNotification {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  read: boolean;
+  targetPage?: PortalPageId;
+}
+
+export interface AuthSession {
+  role: UserRole;
+  staffId?: string;
+  displayName: string;
+}
+
+export interface PortalDatabase {
+  adminPassword: string;
+  schoolInfo: SchoolInfo;
+  smsUnits: number;
+  classes: SchoolClass[];
+  subjects: Subject[];
+  students: Student[];
+  parents: Parent[];
+  staff: Staff[];
+  subjectAllocations: SubjectAllocation[];
+  classTeacherAllocations: ClassTeacherAllocation[];
+  scoreSettings: Record<ClassGroup, ScoreComponentConfig[]>;
+  gradeSettings: Record<ClassGroup, GradeRule[]>;
+  scoreSheets: Record<string, SubjectScoreSheet>;
+  extraSheets: Record<string, ExtraScoreSheet>;
+  behaviours: Record<string, StudentBehaviourRecord>;
+  remarks: Record<string, StudentRemarkRecord>;
+  generatedResults: Record<string, GeneratedClassResult>;
+  staffSettings: StaffPortalSettings;
+  headSettings: SchoolHeadSettings;
+  posts: PortalPost[];
+  smsLogs: SmsLog[];
+  admissionInquiries: AdmissionInquiry[];
+  cbtAssessments: CbtAssessment[];
+  notifications: PortalNotification[];
+}

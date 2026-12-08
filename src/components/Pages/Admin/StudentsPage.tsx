@@ -1,0 +1,752 @@
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, Plus, Search, X } from 'lucide-react';
+import { usePortal } from '../../../context/PortalContext';
+import { Student } from '../../../types/portal';
+import { calculateAge, exportRowsToCsv, getStudentFullName } from '../../../utils/examEngine';
+import { AdmitStudentModal } from '../../Modals/AdmitStudentModal';
+
+export const StudentsPage: React.FC = () => {
+  const {
+    db,
+    deleteStudent,
+    toggleStudentMode,
+    updateStudentSubjects,
+    updateStudentResultSetting,
+    linkStudentParent,
+    bulkPromoteStudents,
+    setActivePage,
+  } = usePortal();
+
+  const [classFilter, setClassFilter] = useState('ALL');
+  const [subclassFilter, setSubclassFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [pageSize, setPageSize] = useState(50);
+  const [sortAsc, setSortAsc] = useState(true);
+
+  const [admitOpen, setAdmitOpen] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [otherActionsOpen, setOtherActionsOpen] = useState(false);
+  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+
+  // Subject Allocation Modal per Student
+  const [subjectModalStu, setSubjectModalStu] = useState<Student | null>(null);
+  const [tempSubjects, setTempSubjects] = useState<string[]>([]);
+
+  // Result Setting Modal per Student
+  const [settingModalStu, setSettingModalStu] = useState<Student | null>(null);
+  const [exemptPos, setExemptPos] = useState(false);
+  const [holdRes, setHoldRes] = useState(false);
+  const [specialNote, setSpecialNote] = useState('');
+
+  // Link Parent Modal
+  const [parentModalStu, setParentModalStu] = useState<Student | null>(null);
+  const [selectedParentId, setSelectedParentId] = useState<string>('');
+
+  // Bulk Promote Modal
+  const [promoteModalOpen, setPromoteModalOpen] = useState(false);
+  const [fromCls, setFromCls] = useState('');
+  const [toCls, setToCls] = useState('');
+
+  const availableSubclasses = useMemo(() => {
+    if (classFilter === 'ALL') {
+      const set = new Set<string>(['NONE']);
+      db.classes.forEach((c) => c.subclasses.forEach((sc) => set.add(sc)));
+      return Array.from(set);
+    }
+    const cls = db.classes.find((c) => c.id === classFilter);
+    return ['NONE', ...(cls?.subclasses || [])];
+  }, [classFilter, db.classes]);
+
+  const filteredStudents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return db.students
+      .filter((s) => {
+        if (classFilter !== 'ALL' && s.classId !== classFilter) return false;
+        if (subclassFilter !== 'ALL' && s.subclass !== subclassFilter) return false;
+        if (!q) return true;
+        const fullName = getStudentFullName(s).toLowerCase();
+        return (
+          fullName.includes(q) ||
+          s.serialNumber.toLowerCase().includes(q) ||
+          s.type.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const na = getStudentFullName(a);
+        const nb = getStudentFullName(b);
+        return sortAsc ? na.localeCompare(nb) : nb.localeCompare(na);
+      });
+  }, [db.students, classFilter, subclassFilter, search, sortAsc]);
+
+  const displayed = filteredStudents.slice(0, pageSize);
+
+  const selectedClassName =
+    classFilter === 'ALL'
+      ? 'ALL'
+      : db.classes.find((c) => c.id === classFilter)?.name || 'ALL';
+
+  const handleExportCsv = () => {
+    exportRowsToCsv(
+      `glolight-students-${selectedClassName.toLowerCase()}.csv`,
+      ['Serial Number', 'Student Name', 'Class', 'Subclass', 'Gender', 'Age', 'Type', 'Mode'],
+      filteredStudents.map((s) => [
+        s.serialNumber,
+        getStudentFullName(s),
+        db.classes.find((c) => c.id === s.classId)?.name || '',
+        s.subclass,
+        s.gender,
+        calculateAge(s.dateOfBirth),
+        s.type,
+        s.mode,
+      ])
+    );
+    setOtherActionsOpen(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header Card matching Screenshot 2 */}
+      <div className="rounded-xl border border-slate-200/80 bg-white px-6 py-5 shadow-xs">
+        <h1 className="font-display text-2xl font-bold text-slate-800">Students</h1>
+        <p className="mt-1 text-xs text-slate-600">
+          Viewing: <span className="font-bold text-slate-900">{selectedClassName}</span>
+        </p>
+      </div>
+
+      {/* Filter & Actions Bar matching Screenshot 2 */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+        <div className="md:col-span-4 flex items-center gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+          <label className="text-xs font-bold tracking-wide text-slate-600 shrink-0">
+            CLASS
+          </label>
+          <select
+            value={classFilter}
+            onChange={(e) => {
+              setClassFilter(e.target.value);
+              setSubclassFilter('ALL');
+            }}
+            className="w-full rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none"
+          >
+            <option value="ALL">ALL</option>
+            {db.classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="md:col-span-3 flex items-center gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+          <label className="text-xs font-bold tracking-wide text-slate-600 shrink-0">
+            SUBCLASS
+          </label>
+          <select
+            value={subclassFilter}
+            onChange={(e) => setSubclassFilter(e.target.value)}
+            className="w-full rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none"
+          >
+            <option value="ALL">ALL</option>
+            {availableSubclasses.map((sc) => (
+              <option key={sc} value={sc}>
+                {sc}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="md:col-span-3 relative flex items-center justify-center rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setOtherActionsOpen((o) => !o)}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#52C4A9] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#40b398] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            Other Actions
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+          {otherActionsOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-20"
+                onClick={() => setOtherActionsOpen(false)}
+              />
+              <div className="absolute top-full left-4 right-4 z-30 mt-1 rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtherActionsOpen(false);
+                    setPromoteModalOpen(true);
+                  }}
+                  className="w-full px-4 py-2 text-left text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Promote Class Students
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="w-full px-4 py-2 text-left text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Export Student List (CSV)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtherActionsOpen(false);
+                    setActivePage('custom-print');
+                  }}
+                  className="w-full px-4 py-2 text-left text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Print ID Cards / Class List
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="md:col-span-2 flex items-center justify-center rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingStudent(null);
+              setAdmitOpen(true);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#DF2C3B] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#c82331] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Admit Student
+          </button>
+        </div>
+      </div>
+
+      {/* Table Card */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span>Show</span>
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="rounded border border-slate-200 px-2 py-1 text-xs focus:outline-none"
+            >
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+            <span>entries</span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span>Search:</span>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Name or serial..."
+                className="rounded border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-y border-slate-200 bg-slate-50/70 text-[11.5px] font-semibold text-slate-600">
+                <th
+                  onClick={() => setSortAsc((s) => !s)}
+                  className="py-3 px-3 cursor-pointer hover:text-slate-900 whitespace-nowrap"
+                >
+                  Student Name ↕
+                </th>
+                <th className="py-3 px-3 whitespace-nowrap">Age</th>
+                <th className="py-3 px-3 whitespace-nowrap">Parent</th>
+                <th className="py-3 px-3 whitespace-nowrap">Type</th>
+                <th className="py-3 px-3 whitespace-nowrap">Passport</th>
+                <th className="py-3 px-3 whitespace-nowrap">Class</th>
+                <th className="py-3 px-3 whitespace-nowrap">Subclass</th>
+                <th className="py-3 px-3 whitespace-nowrap">Subjects</th>
+                <th className="py-3 px-3 whitespace-nowrap">Serial Number</th>
+                <th className="py-3 px-3 whitespace-nowrap">Result Settings</th>
+                <th className="py-3 px-3 whitespace-nowrap">Mode</th>
+                <th className="py-3 px-3 whitespace-nowrap text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {displayed.length === 0 ? (
+                <tr>
+                  <td colSpan={12} className="py-10 text-center text-slate-400">
+                    No students match your current filter.
+                  </td>
+                </tr>
+              ) : (
+                displayed.map((stu) => {
+                  const cls = db.classes.find((c) => c.id === stu.classId);
+                  const settingCount =
+                    (stu.resultSetting.exemptFromPosition ? 1 : 0) +
+                    (stu.resultSetting.holdResult ? 1 : 0) +
+                    (stu.resultSetting.specialNote ? 1 : 0);
+
+                  return (
+                    <tr key={stu.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-3 font-medium text-slate-700 min-w-[160px]">
+                        {getStudentFullName(stu)}
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 tabular-nums whitespace-nowrap">
+                        {calculateAge(stu.dateOfBirth)} yrs
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParentModalStu(stu);
+                            setSelectedParentId(stu.parentId || '');
+                          }}
+                          className={`font-semibold cursor-pointer hover:underline ${
+                            stu.parentId ? 'text-emerald-600' : 'text-rose-500'
+                          }`}
+                        >
+                          {stu.parentId ? 'YES' : 'NO'}
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
+                        {stu.type}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`font-semibold ${
+                            stu.passportUrl ? 'text-emerald-600' : 'text-amber-600'
+                          }`}
+                        >
+                          {stu.passportUrl ? 'YES' : 'NO'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setClassFilter(stu.classId)}
+                          className="text-blue-600 underline decoration-dashed underline-offset-4 hover:text-blue-800 cursor-pointer"
+                        >
+                          {cls?.name || 'N/A'}
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap text-blue-600 underline decoration-dashed underline-offset-4">
+                        {stu.subclass || 'NONE'}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubjectModalStu(stu);
+                            setTempSubjects(stu.subjectIds);
+                          }}
+                          className="rounded-full border border-emerald-500 bg-white px-3.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs hover:bg-emerald-50 transition-colors cursor-pointer tabular-nums"
+                        >
+                          Subjects ({stu.subjectIds.length})
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                        {stu.serialNumber}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSettingModalStu(stu);
+                            setExemptPos(stu.resultSetting.exemptFromPosition);
+                            setHoldRes(stu.resultSetting.holdResult);
+                            setSpecialNote(stu.resultSetting.specialNote);
+                          }}
+                          className="rounded-full border border-emerald-500 bg-white px-3.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs hover:bg-emerald-50 transition-colors cursor-pointer tabular-nums"
+                        >
+                          Setting ({settingCount})
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStudentMode(stu.id)}
+                          className={`font-semibold underline decoration-dashed underline-offset-4 cursor-pointer ${
+                            stu.mode === 'Active' ? 'text-teal-600' : 'text-rose-500'
+                          }`}
+                        >
+                          {stu.mode}
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenRowMenuId(openRowMenuId === stu.id ? null : stu.id)
+                          }
+                          className="inline-flex items-center gap-1 rounded bg-[#52C4A9] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#40b398] cursor-pointer"
+                        >
+                          Action
+                          <ChevronDown className="h-3 w-3" />
+                        </button>
+                        {openRowMenuId === stu.id && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-20"
+                              onClick={() => setOpenRowMenuId(null)}
+                            />
+                            <div className="absolute right-3 z-30 mt-1 w-40 rounded-lg border border-slate-200 bg-white py-1 text-left text-xs shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuId(null);
+                                  setEditingStudent(stu);
+                                  setAdmitOpen(true);
+                                }}
+                                className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                              >
+                                Edit Student
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuId(null);
+                                  setActivePage('check-result');
+                                }}
+                                className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                              >
+                                View Report Card
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuId(null);
+                                  deleteStudent(stu.id);
+                                }}
+                                className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                              >
+                                Delete Student
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+          <span>
+            Showing {displayed.length} of {filteredStudents.length} entries
+          </span>
+        </div>
+      </div>
+
+      {/* Admit / Edit Student Modal */}
+      <AdmitStudentModal
+        open={admitOpen}
+        editingStudent={editingStudent}
+        onClose={() => setAdmitOpen(false)}
+      />
+
+      {/* Student Subjects Modal */}
+      {subjectModalStu && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-800">
+                Assign Subjects — {getStudentFullName(subjectModalStu)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSubjectModalStu(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 flex items-center justify-between text-xs">
+              <span className="text-slate-500">
+                Selected: <strong className="text-slate-800">{tempSubjects.length}</strong> subjects
+              </span>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
+                    if (cls) setTempSubjects(cls.subjectIds);
+                  }}
+                  className="font-semibold text-teal-600 hover:underline cursor-pointer"
+                >
+                  Sync with Class Subjects
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTempSubjects([])}
+                  className="font-semibold text-rose-500 hover:underline cursor-pointer"
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
+              {db.subjects.map((sub) => {
+                const checked = tempSubjects.includes(sub.id);
+                return (
+                  <label
+                    key={sub.id}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs cursor-pointer ${
+                      checked
+                        ? 'border-teal-400 bg-teal-50 font-semibold text-teal-900'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setTempSubjects((prev) =>
+                          checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id]
+                        )
+                      }
+                      className="h-3.5 w-3.5 text-teal-600"
+                    />
+                    <span className="truncate">{sub.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSubjectModalStu(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateStudentSubjects(subjectModalStu.id, tempSubjects);
+                  setSubjectModalStu(null);
+                }}
+                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+              >
+                Save Subjects
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Result Setting Modal */}
+      {settingModalStu && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-800">
+                Result Settings — {getStudentFullName(settingModalStu)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSettingModalStu(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3 text-xs">
+              <label className="flex items-center justify-between rounded-lg border border-slate-200 p-3 cursor-pointer">
+                <span className="font-medium text-slate-700">
+                  Exempt Student from Class Position Ranking
+                </span>
+                <input
+                  type="checkbox"
+                  checked={exemptPos}
+                  onChange={(e) => setExemptPos(e.target.checked)}
+                  className="h-4 w-4 text-teal-600"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-lg border border-slate-200 p-3 cursor-pointer">
+                <span className="font-medium text-slate-700">
+                  Withhold Result from Parent Checker
+                </span>
+                <input
+                  type="checkbox"
+                  checked={holdRes}
+                  onChange={(e) => setHoldRes(e.target.checked)}
+                  className="h-4 w-4 text-teal-600"
+                />
+              </label>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Special Result Note
+                </label>
+                <input
+                  value={specialNote}
+                  onChange={(e) => setSpecialNote(e.target.value)}
+                  placeholder="Optional administrative note..."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSettingModalStu(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateStudentResultSetting(settingModalStu.id, {
+                    exemptFromPosition: exemptPos,
+                    holdResult: holdRes,
+                    specialNote,
+                  });
+                  setSettingModalStu(null);
+                }}
+                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Save Settings
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Link Parent Modal */}
+      {parentModalStu && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-800">
+                Link Parent — {getStudentFullName(parentModalStu)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setParentModalStu(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Select Registered Parent / Guardian
+              </label>
+              <select
+                value={selectedParentId}
+                onChange={(e) => setSelectedParentId(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none"
+              >
+                <option value="">None (Unlink)</option>
+                {db.parents.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title} {p.fullName} ({p.phone})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setParentModalStu(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  linkStudentParent(parentModalStu.id, selectedParentId || null);
+                  setParentModalStu(null);
+                }}
+                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Save Link
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Promote Modal */}
+      {promoteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-slate-800">
+                Bulk Promote Students
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPromoteModalOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  From Current Class
+                </label>
+                <select
+                  value={fromCls}
+                  onChange={(e) => setFromCls(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                >
+                  <option value="">Choose source class</option>
+                  {db.classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Promote To Class
+                </label>
+                <select
+                  value={toCls}
+                  onChange={(e) => setToCls(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                >
+                  <option value="">Choose destination class</option>
+                  {db.classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPromoteModalOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!fromCls || !toCls || fromCls === toCls}
+                onClick={() => {
+                  bulkPromoteStudents(fromCls, toCls);
+                  setPromoteModalOpen(false);
+                }}
+                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
+              >
+                Promote Students
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

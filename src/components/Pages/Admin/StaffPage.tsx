@@ -38,6 +38,7 @@ export const StaffPage: React.FC = () => {
   const [employOpen, setEmployOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [deleteTargetStaff, setDeleteTargetStaff] = useState<Staff | null>(null);
 
   // View/Reset Custom Password Modal
   const [credModalStaff, setCredModalStaff] = useState<Staff | null>(null);
@@ -827,6 +828,50 @@ export const StaffPage: React.FC = () => {
                 className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 Assign More
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Staff Confirmation Modal */}
+      {deleteTargetStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-rose-600 flex items-center gap-2">
+                <Trash2 className="h-5 w-5" />
+                Delete Staff Record
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteTargetStaff(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to permanently delete staff member{' '}
+              <strong className="text-slate-900">{deleteTargetStaff.fullName}</strong> ({deleteTargetStaff.staffCode})? All associated subject and class teacher allocations will also be removed.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetStaff(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteStaff(deleteTargetStaff.id);
+                  setDeleteTargetStaff(null);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                Delete Staff
               </button>
             </div>
           </div>

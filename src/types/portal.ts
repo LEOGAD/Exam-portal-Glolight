@@ -44,6 +44,8 @@ export interface SchoolInfo {
   nextTermBegins: string;
   publishDeadline: string;
   resumptionNote: string;
+  logoUrl?: string;
+  stampUrl?: string;
 }
 
 export interface StudentResultSetting {
@@ -69,6 +71,7 @@ export interface Student {
   medicalInfo: string;
   parentId: string | null;
   subjectIds: string[];
+  excludedSubjectIds?: string[];
   mode: 'Active' | 'Suspended';
   resultSetting: StudentResultSetting;
   admittedAt: string;
@@ -187,10 +190,24 @@ export interface ExtraScoreSheet {
   updatedAt: string;
 }
 
+export interface OfficialBehaviourTraits {
+  handwriting: number;
+  neatness: number;
+  punctuality: number;
+  attentiveness: number;
+  initiative: number;
+  respect: number;
+  obedience: number;
+  attitude: number;
+  honesty: number;
+  creativity: number;
+}
+
 export interface StudentBehaviourRecord {
   key: string; // `${session}__${term}__${studentId}`
   daysOpened: number;
   daysPresent: number;
+  traits?: OfficialBehaviourTraits;
   affective: {
     punctuality: number;
     neatness: number;
@@ -309,6 +326,7 @@ export interface AuthSession {
 }
 
 export interface PortalDatabase {
+  adminUsername: string;
   adminPassword: string;
   schoolInfo: SchoolInfo;
   smsUnits: number;

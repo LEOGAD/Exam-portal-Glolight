@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { ClassGroup, GradeRule, ScoreComponentConfig } from '../../../types/portal';
+import {
+  ClassGroup,
+  GradeRule,
+  OfficialBehaviourTraits,
+  ScoreComponentConfig,
+} from '../../../types/portal';
 import {
   computeClassResults,
   getStudentFullName,
@@ -131,7 +136,7 @@ export const GradeSettingPage: React.FC = () => {
                       value={r.remark}
                       onChange={(e) => {
                         const next = [...rules];
-                        next[idx] = { ...r, remark: e.target.value.toUpperCase() };
+                        next[idx] = { ...r, remark: e.target.value };
                         setRules(next);
                       }}
                       className="w-44 rounded border border-slate-200 px-2 py-1"
@@ -479,6 +484,32 @@ export const SchoolHeadSettingPage: React.FC = () => {
 };
 
 /* 5. BEHAVIOUR & ATTENDANCE PAGE */
+const DEFAULT_TRAITS: OfficialBehaviourTraits = {
+  handwriting: 5,
+  neatness: 5,
+  punctuality: 5,
+  attentiveness: 5,
+  initiative: 5,
+  respect: 5,
+  obedience: 5,
+  attitude: 5,
+  honesty: 5,
+  creativity: 5,
+};
+
+const TRAIT_ITEMS: { key: keyof OfficialBehaviourTraits; label: string }[] = [
+  { key: 'handwriting', label: 'HANDWRITING' },
+  { key: 'neatness', label: 'NEATNESS' },
+  { key: 'punctuality', label: 'PUNCTUALITY' },
+  { key: 'attentiveness', label: 'ATTENTIVENESS' },
+  { key: 'initiative', label: 'INITIATIVE' },
+  { key: 'respect', label: 'RESPECT' },
+  { key: 'obedience', label: 'OBEDIENCE' },
+  { key: 'attitude', label: 'ATTITUDE' },
+  { key: 'honesty', label: 'HONESTY' },
+  { key: 'creativity', label: 'CREATIVITY' },
+];
+
 export const BehaviourPage: React.FC = () => {
   const { db, saveStudentBehaviour } = usePortal();
   const activeSession = db.schoolInfo.activeSession;
@@ -492,56 +523,60 @@ export const BehaviourPage: React.FC = () => {
     ? studentId
     : students[0]?.id || '';
 
+  const extractTraits = (rec: typeof db.behaviours[string] | undefined): OfficialBehaviourTraits => {
+    if (!rec) return { ...DEFAULT_TRAITS };
+    if (rec.traits) return { ...DEFAULT_TRAITS, ...rec.traits };
+    return {
+      handwriting: rec.psychomotor?.handwriting ?? 5,
+      neatness: rec.affective?.neatness ?? 5,
+      punctuality: rec.affective?.punctuality ?? 5,
+      attentiveness: rec.affective?.attentiveness ?? 5,
+      initiative: 5,
+      respect: rec.affective?.politeness ?? 5,
+      obedience: rec.affective?.cooperation ?? 5,
+      attitude: 5,
+      honesty: rec.affective?.honesty ?? 5,
+      creativity: rec.psychomotor?.crafts ?? 5,
+    };
+  };
+
   const existing = currentStudentId
     ? db.behaviours[makeStudentTermKey(activeSession, activeTerm, currentStudentId)]
     : undefined;
 
   const [daysOpened, setDaysOpened] = useState(existing?.daysOpened ?? 64);
   const [daysPresent, setDaysPresent] = useState(existing?.daysPresent ?? 62);
-  const [affective, setAffective] = useState(
-    existing?.affective || {
-      punctuality: 5,
-      neatness: 5,
-      politeness: 4,
-      honesty: 5,
-      cooperation: 4,
-      attentiveness: 4,
-    }
-  );
-  const [psychomotor, setPsychomotor] = useState(
-    existing?.psychomotor || {
-      handwriting: 4,
-      verbalFluency: 4,
-      sports: 4,
-      crafts: 4,
-      musicalSkills: 4,
-    }
-  );
+  const [traits, setTraits] = useState<OfficialBehaviourTraits>(() => extractTraits(existing));
 
   const loadForStudent = (sid: string) => {
     setStudentId(sid);
     const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)];
     setDaysOpened(rec?.daysOpened ?? 64);
     setDaysPresent(rec?.daysPresent ?? 62);
-    setAffective(
-      rec?.affective || {
-        punctuality: 5,
-        neatness: 5,
-        politeness: 4,
-        honesty: 5,
-        cooperation: 4,
-        attentiveness: 4,
-      }
-    );
-    setPsychomotor(
-      rec?.psychomotor || {
-        handwriting: 4,
-        verbalFluency: 4,
-        sports: 4,
-        crafts: 4,
-        musicalSkills: 4,
-      }
-    );
+    setTraits(extractTraits(rec));
+  };
+
+  const handleSave = () => {
+    saveStudentBehaviour(activeSession, activeTerm, currentStudentId, {
+      daysOpened,
+      daysPresent,
+      traits,
+      affective: {
+        punctuality: traits.punctuality,
+        neatness: traits.neatness,
+        politeness: traits.respect,
+        honesty: traits.honesty,
+        cooperation: traits.obedience,
+        attentiveness: traits.attentiveness,
+      },
+      psychomotor: {
+        handwriting: traits.handwriting,
+        verbalFluency: traits.initiative,
+        sports: traits.attitude,
+        crafts: traits.creativity,
+        musicalSkills: traits.creativity,
+      },
+    });
   };
 
   return (
@@ -551,7 +586,7 @@ export const BehaviourPage: React.FC = () => {
           Behaviour & Attendance
         </h1>
         <p className="mt-0.5 text-xs text-slate-500">
-          Record Affective traits, Psychomotor skills (1–5), and Attendance for {activeSession}{' '}
+          Record the 10 Report Sheet behaviour ratings (5 = Excellent, 4 = Very Good, 3 = Satisfactory, 2 = Poor, 1 = Very Poor) and attendance for {activeSession}{' '}
           {activeTerm}.
         </p>
       </div>
@@ -630,50 +665,30 @@ export const BehaviourPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-2.5">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-slate-800">
-                Affective Domain (1–5)
+                Report Sheet Behaviour Ratings (1–5)
               </h3>
-              {Object.entries(affective).map(([key, val]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between rounded border border-slate-200 px-3 py-2"
-                >
-                  <span className="capitalize font-medium text-slate-700">{key}</span>
-                  <select
-                    value={val}
-                    onChange={(e) =>
-                      setAffective({ ...affective, [key]: Number(e.target.value) })
-                    }
-                    className="rounded border border-slate-200 px-2 py-1 font-mono font-bold"
-                  >
-                    {[5, 4, 3, 2, 1].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+              <button
+                type="button"
+                onClick={() => setTraits({ ...DEFAULT_TRAITS })}
+                className="rounded border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Set All to 5 (Excellent)
+              </button>
             </div>
-
-            <div className="space-y-2.5">
-              <h3 className="font-display text-sm font-bold text-slate-800">
-                Psychomotor Skills (1–5)
-              </h3>
-              {Object.entries(psychomotor).map(([key, val]) => (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {TRAIT_ITEMS.map(({ key, label }) => (
                 <div
                   key={key}
-                  className="flex items-center justify-between rounded border border-slate-200 px-3 py-2"
+                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2"
                 >
-                  <span className="capitalize font-medium text-slate-700">
-                    {key.replace(/([A-Z])/g, ' $1')}
-                  </span>
+                  <span className="font-semibold text-[11px] text-slate-700">{label}</span>
                   <select
-                    value={val}
+                    value={traits[key]}
                     onChange={(e) =>
-                      setPsychomotor({ ...psychomotor, [key]: Number(e.target.value) })
+                      setTraits({ ...traits, [key]: Number(e.target.value) })
                     }
                     className="rounded border border-slate-200 px-2 py-1 font-mono font-bold"
                   >
@@ -690,14 +705,7 @@ export const BehaviourPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() =>
-              saveStudentBehaviour(activeSession, activeTerm, currentStudentId, {
-                daysOpened,
-                daysPresent,
-                affective,
-                psychomotor,
-              })
-            }
+            onClick={handleSave}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] cursor-pointer"
           >
             <CheckCircle2 className="h-4 w-4" />

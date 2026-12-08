@@ -35,6 +35,10 @@ export const ClassesPage: React.FC = () => {
   const [tempSubjectIds, setTempSubjectIds] = useState<string[]>([]);
   const [editingAvgId, setEditingAvgId] = useState<string | null>(null);
   const [editingAvgVal, setEditingAvgVal] = useState(50);
+  const [editingNameId, setEditingNameId] = useState<string | null>(null);
+  const [editingNameVal, setEditingNameVal] = useState('');
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupVal, setEditingGroupVal] = useState<ClassGroup>('PRIMARY');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -157,11 +161,105 @@ export const ClassesPage: React.FC = () => {
                   const liveCls = db.classes.find((c) => c.id === cls.id) || cls;
                   return (
                     <tr key={liveCls.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-3 font-medium text-blue-600 underline decoration-dashed underline-offset-4">
-                        {liveCls.name}
+                      <td className="py-3.5 px-3 font-medium">
+                        {editingNameId === liveCls.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingNameVal}
+                              onChange={(e) => setEditingNameVal(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && editingNameVal.trim()) {
+                                  updateClass(liveCls.id, {
+                                    name: editingNameVal.toUpperCase().trim(),
+                                  });
+                                  setEditingNameId(null);
+                                } else if (e.key === 'Escape') {
+                                  setEditingNameId(null);
+                                }
+                              }}
+                              className="w-36 rounded border border-teal-500 px-2 py-0.5 text-xs uppercase text-slate-800"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!editingNameVal.trim()) return;
+                                updateClass(liveCls.id, {
+                                  name: editingNameVal.toUpperCase().trim(),
+                                });
+                                setEditingNameId(null);
+                              }}
+                              className="rounded bg-teal-600 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingNameId(null)}
+                              className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNameId(liveCls.id);
+                              setEditingNameVal(liveCls.name);
+                            }}
+                            title="Click to edit class name"
+                            className="text-blue-600 underline decoration-dashed underline-offset-4 cursor-pointer text-left"
+                          >
+                            {liveCls.name}
+                          </button>
+                        )}
                       </td>
-                      <td className="py-3.5 px-3 text-blue-600 underline decoration-dashed underline-offset-4">
-                        {liveCls.group}
+                      <td className="py-3.5 px-3">
+                        {editingGroupId === liveCls.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <select
+                              autoFocus
+                              value={editingGroupVal}
+                              onChange={(e) => setEditingGroupVal(e.target.value as ClassGroup)}
+                              className="rounded border border-teal-500 px-2 py-0.5 text-xs text-slate-800"
+                            >
+                              <option value="NURSERY">NURSERY</option>
+                              <option value="PRIMARY">PRIMARY</option>
+                              <option value="SECONDARY">SECONDARY</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateClass(liveCls.id, { group: editingGroupVal });
+                                setEditingGroupId(null);
+                              }}
+                              className="rounded bg-teal-600 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGroupId(null)}
+                              className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingGroupId(liveCls.id);
+                              setEditingGroupVal(liveCls.group);
+                            }}
+                            title="Click to edit class group"
+                            className="text-blue-600 underline decoration-dashed underline-offset-4 cursor-pointer"
+                          >
+                            {liveCls.group}
+                          </button>
+                        )}
                       </td>
                       <td className="py-3.5 px-3 tabular-nums">
                         {editingAvgId === liveCls.id ? (

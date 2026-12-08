@@ -448,6 +448,34 @@ export const Sidebar: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* End of Term Result (matching reference screenshot) */}
+          <div>
+            <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+              End of Term Result
+            </p>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => navigate('subject-assess')}
+                className={navItemCls('subject-assess')}
+              >
+                <ClipboardCheck className="h-4 w-4 shrink-0" />
+                <span>CLASS RESULT</span>
+              </button>
+
+              {(isAdmin || db.staffSettings.allowStaffInputRemarks) && (
+                <button
+                  type="button"
+                  onClick={() => navigate('remark-result')}
+                  className={navItemCls('remark-result')}
+                >
+                  <MessageSquareText className="h-4 w-4 shrink-0" />
+                  <span>REMARK RESULT</span>
+                </button>
+              )}
+            </div>
+          </div>
         </nav>
 
         {/* Bottom Term Indicator */}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { Student } from '../../types/portal';
+import { getStudentOfferedSubjectIds } from '../../utils/examEngine';
 
 interface AdmitStudentModalProps {
   open: boolean;
@@ -53,7 +54,8 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
       setPassportUrl(editingStudent.passportUrl);
       setMedicalInfo(editingStudent.medicalInfo);
       setParentId(editingStudent.parentId || '');
-      setSelectedSubjects(editingStudent.subjectIds);
+      const stuCls = db.classes.find((c) => c.id === editingStudent.classId);
+      setSelectedSubjects(getStudentOfferedSubjectIds(editingStudent, stuCls));
     } else {
       setLastName('');
       setFirstName('');
@@ -102,13 +104,15 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
       setError('Please complete all required fields marked with *.');
       return;
     }
-    if (selectedSubjects.length === 0 && selectedClass) {
+    if (!editingStudent && selectedSubjects.length === 0 && selectedClass) {
       setSelectedSubjects(selectedClass.subjectIds);
     }
     setStep(2);
   };
 
   const handleSubmit = () => {
+    const classSubIds = selectedClass?.subjectIds || [];
+    const excludedSubjectIds = classSubIds.filter((id) => !selectedSubjects.includes(id));
     const payload = {
       lastName: lastName.toUpperCase().trim(),
       firstName: firstName.toUpperCase().trim(),
@@ -125,6 +129,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
       medicalInfo: medicalInfo.slice(0, 300),
       parentId: parentId || null,
       subjectIds: selectedSubjects,
+      excludedSubjectIds,
       mode: editingStudent?.mode || ('Active' as const),
       resultSetting: editingStudent?.resultSetting || {
         exemptFromPosition: false,

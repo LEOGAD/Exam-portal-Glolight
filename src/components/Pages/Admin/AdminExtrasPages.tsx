@@ -517,7 +517,20 @@ export const SettingsPage: React.FC = () => {
   const [phone, setPhone] = useState(db.schoolInfo.phone);
   const [email, setEmail] = useState(db.schoolInfo.email);
   const [branchName, setBranchName] = useState(db.schoolInfo.branchName);
+  const [logoUrl, setLogoUrl] = useState(db.schoolInfo.logoUrl || '');
+  const [stampUrl, setStampUrl] = useState(db.schoolInfo.stampUrl || '');
   const [newSess, setNewSess] = useState('');
+
+  const handleImageUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (val: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setter(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  };
 
   const handleExportBackup = () => {
     const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
@@ -613,9 +626,63 @@ export const SettingsPage: React.FC = () => {
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+              <p className="font-semibold text-slate-700">School Crest Logo (Report Sheet)</p>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1 rounded bg-slate-100 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer">
+                  <Upload className="h-3 w-3" />
+                  Upload Logo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleImageUpload(e, setLogoUrl)}
+                    className="hidden"
+                  />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLogoUrl('')}
+                    className="text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Use Default
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+              <p className="font-semibold text-slate-700">Official School Stamp (Report Sheet)</p>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1 rounded bg-slate-100 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer">
+                  <Upload className="h-3 w-3" />
+                  Upload Stamp
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleImageUpload(e, setStampUrl)}
+                    className="hidden"
+                  />
+                </label>
+                {stampUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setStampUrl('')}
+                    className="text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Use Default
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => updateSchoolInfo({ name, address, motto, phone, email, branchName })}
+            onClick={() =>
+              updateSchoolInfo({ name, address, motto, phone, email, branchName, logoUrl, stampUrl })
+            }
             className="rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] cursor-pointer"
           >
             Save School Profile

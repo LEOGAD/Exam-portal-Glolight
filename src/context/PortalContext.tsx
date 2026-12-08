@@ -24,7 +24,13 @@ import {
   Subject,
   TermName,
 } from '../types/portal';
-import { makeClassTermKey, makeSheetKey, makeStudentTermKey } from '../utils/examEngine';
+import {
+  getStudentFullName,
+  getStudentOfferedSubjectIds,
+  makeClassTermKey,
+  makeSheetKey,
+  makeStudentTermKey,
+} from '../utils/examEngine';
 
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
@@ -49,7 +55,7 @@ interface PortalContextValue {
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 
   // Auth
-  loginAsAdmin: (password: string) => boolean;
+  loginAsAdmin: (username: string, password: string) => { ok: boolean; error?: string };
   loginAsStaff: (identifier: string, password: string) => { ok: boolean; error?: string };
   switchToStaffView: (staffId: string) => void;
   switchBackToAdmin: () => void;
@@ -63,6 +69,7 @@ interface PortalContextValue {
   deleteStudent: (id: string) => void;
   toggleStudentMode: (id: string) => void;
   updateStudentSubjects: (studentId: string, subjectIds: string[]) => void;
+  toggleStudentSubjectExclusion: (studentId: string, subjectId: string, offered: boolean) => void;
   updateStudentResultSetting: (studentId: string, setting: StudentResultSetting) => void;
   bulkPromoteStudents: (fromClassId: string, toClassId: string) => number;
 
@@ -102,6 +109,14 @@ interface PortalContextValue {
     classId: string,
     subjectId: string,
     scores: Record<string, StudentScoreEntry>,
+    status: 'Draft' | 'Submitted'
+  ) => void;
+  saveSingleStudentScores: (
+    sessionName: string,
+    term: TermName,
+    classId: string,
+    studentId: string,
+    subjectScores: Record<string, StudentScoreEntry>,
     status: 'Draft' | 'Submitted'
   ) => void;
   saveExtraScores: (
@@ -173,6 +188,7 @@ function loadInitialDb(): PortalDatabase {
         return {
           ...INITIAL_PORTAL_DATA,
           ...rest,
+          adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
           smsUnits: migratedSmsUnits,
         };
       }
@@ -186,19 +202,14 @@ function loadInitialDb(): PortalDatabase {
 function loadInitialSession(): AuthSession | null {
   try {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (raw === 'SIGNED_OUT') {
+    if (!raw || raw === 'SIGNED_OUT') {
       return null;
     }
-    if (raw) {
-      return JSON.parse(raw) as AuthSession;
-    }
+    return JSON.parse(raw) as AuthSession;
   } catch {
     // Ignore
   }
-  return {
-    role: 'admin',
-    displayName: 'ADMINISTRATOR',
-  };
+  return null;
 }
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -255,14 +266,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : null;
 
   // Auth
-  const loginAsAdmin = (password: string): boolean => {
-    if (password === db.adminPassword) {
-      setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
-      setActivePage('dashboard');
-      showToast('Signed in as Administrator');
-      return true;
+  const loginAsAdmin = (username: string, password: string): { ok: boolean; error?: string } => {
+    const cleanUser = username.trim().toLowerCase();
+    const expectedUser = (db.adminUsername || 'admin').toLowerCase();
+    const schoolEmail = (db.schoolInfo.email || '').trim().toLowerCase();
+    if (!cleanUser || (cleanUser !== expectedUser && (!schoolEmail || cleanUser !== schoolEmail))) {
+      return { ok: false, error: 'Invalid Administrator username.' };
     }
-    return false;
+    if (password !== db.adminPassword) {
+      return { ok: false, error: 'Invalid Administrator password.' };
+    }
+    setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+    setActivePage('dashboard');
+    showToast('Signed in as Administrator');
+    return { ok: true };
   };
 
   const loginAsStaff = (identifier: string, password: string): { ok: boolean; error?: string } => {
@@ -369,9 +386,62 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateStudentSubjects = (studentId: string, subjectIds: string[]) => {
     setDb((prev) => ({
       ...prev,
-      students: prev.students.map((s) => (s.id === studentId ? { ...s, subjectIds } : s)),
+      students: prev.students.map((s) => {
+        if (s.id !== studentId) return s;
+        const cls = prev.classes.find((c) => c.id === s.classId);
+        const classSubs = cls?.subjectIds || [];
+        const excludedSubjectIds = classSubs.filter((id) => !subjectIds.includes(id));
+        return { ...s, subjectIds, excludedSubjectIds };
+      }),
     }));
-    showToast('Student subjects updated');
+    showToast('Student subjects updated (only affects this student)');
+  };
+
+  const toggleStudentSubjectExclusion = (
+    studentId: string,
+    subjectId: string,
+    offered: boolean
+  ) => {
+    const stu = db.students.find((s) => s.id === studentId);
+    const sub = db.subjects.find((sb) => sb.id === subjectId);
+    const stuName = stu ? getStudentFullName(stu) : 'Student';
+    const subName = sub?.name || 'Subject';
+
+    setDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) => {
+        if (s.id !== studentId) return s;
+        const cls = prev.classes.find((c) => c.id === s.classId);
+        const currentOffered = getStudentOfferedSubjectIds(s, cls);
+        const currentExcluded = new Set(s.excludedSubjectIds || []);
+
+        if (offered) {
+          currentExcluded.delete(subjectId);
+          const nextSubjects = currentOffered.includes(subjectId)
+            ? currentOffered
+            : [...currentOffered, subjectId];
+          return {
+            ...s,
+            subjectIds: nextSubjects,
+            excludedSubjectIds: Array.from(currentExcluded),
+          };
+        } else {
+          currentExcluded.add(subjectId);
+          const nextSubjects = currentOffered.filter((id) => id !== subjectId);
+          return {
+            ...s,
+            subjectIds: nextSubjects,
+            excludedSubjectIds: Array.from(currentExcluded),
+          };
+        }
+      }),
+    }));
+
+    showToast(
+      offered
+        ? `Restored ${subName} for ${stuName}`
+        : `Removed ${subName} from ${stuName} only (other students unaffected)`
+    );
   };
 
   const updateStudentResultSetting = (studentId: string, resultSetting: StudentResultSetting) => {
@@ -625,10 +695,34 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateClassSubjects = (classId: string, subjectIds: string[]) => {
-    setDb((prev) => ({
-      ...prev,
-      classes: prev.classes.map((c) => (c.id === classId ? { ...c, subjectIds } : c)),
-    }));
+    setDb((prev) => {
+      const oldClass = prev.classes.find((c) => c.id === classId);
+      const oldSubs = oldClass?.subjectIds || [];
+      const addedSubs = subjectIds.filter((id) => !oldSubs.includes(id));
+      const removedSet = new Set(oldSubs.filter((id) => !subjectIds.includes(id)));
+
+      return {
+        ...prev,
+        classes: prev.classes.map((c) => (c.id === classId ? { ...c, subjectIds } : c)),
+        students: prev.students.map((stu) => {
+          if (stu.classId !== classId) return stu;
+          const excluded = new Set(stu.excludedSubjectIds || []);
+          const current = getStudentOfferedSubjectIds(stu, oldClass).filter(
+            (id) => !removedSet.has(id)
+          );
+          for (const addId of addedSubs) {
+            if (!excluded.has(addId) && !current.includes(addId)) {
+              current.push(addId);
+            }
+          }
+          return {
+            ...stu,
+            subjectIds: current,
+            excludedSubjectIds: Array.from(excluded).filter((id) => subjectIds.includes(id)),
+          };
+        }),
+      };
+    });
     showToast('Class subjects allocated');
   };
 
@@ -696,6 +790,48 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       },
     }));
     showToast(status === 'Submitted' ? 'Scores submitted successfully' : 'Score draft saved');
+  };
+
+  const saveSingleStudentScores = (
+    sessionName: string,
+    term: TermName,
+    classId: string,
+    studentId: string,
+    subjectScores: Record<string, StudentScoreEntry>,
+    status: 'Draft' | 'Submitted'
+  ) => {
+    setDb((prev) => {
+      const nextSheets = { ...prev.scoreSheets };
+      for (const [subjectId, entry] of Object.entries(subjectScores)) {
+        const key = makeSheetKey(sessionName, term, classId, subjectId);
+        const existing = nextSheets[key];
+        const nextStatus =
+          existing?.status === 'Submitted' && status === 'Draft' ? 'Submitted' : status;
+        nextSheets[key] = {
+          key,
+          session: sessionName,
+          term,
+          classId,
+          subjectId,
+          status: nextStatus,
+          updatedBy: session?.displayName || 'ADMINISTRATOR',
+          updatedAt: new Date().toISOString(),
+          scores: {
+            ...(existing?.scores || {}),
+            [studentId]: entry,
+          },
+        };
+      }
+      return {
+        ...prev,
+        scoreSheets: nextSheets,
+      };
+    });
+    showToast(
+      status === 'Submitted'
+        ? 'Student subject scores submitted'
+        : 'Student score draft saved'
+    );
   };
 
   const saveExtraScores = (
@@ -1038,6 +1174,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteStudent,
         toggleStudentMode,
         updateStudentSubjects,
+        toggleStudentSubjectExclusion,
         updateStudentResultSetting,
         bulkPromoteStudents,
         admitParent,
@@ -1064,6 +1201,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateSubject,
         deleteSubject,
         saveSubjectScores,
+        saveSingleStudentScores,
         saveExtraScores,
         saveStudentBehaviour,
         saveStudentRemark,

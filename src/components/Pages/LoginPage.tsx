@@ -5,6 +5,7 @@ import { usePortal } from '../../context/PortalContext';
 export const LoginPage: React.FC = () => {
   const { db, loginAsAdmin, loginAsStaff } = usePortal();
   const [mode, setMode] = useState<'admin' | 'staff'>('admin');
+  const [adminUser, setAdminUser] = useState('');
   const [adminPwd, setAdminPwd] = useState('');
   const [staffUser, setStaffUser] = useState('');
   const [staffPwd, setStaffPwd] = useState('');
@@ -14,8 +15,9 @@ export const LoginPage: React.FC = () => {
   const handleAdminSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!loginAsAdmin(adminPwd)) {
-      setError('Invalid Administrator password.');
+    const res = loginAsAdmin(adminUser, adminPwd);
+    if (!res.ok) {
+      setError(res.error || 'Invalid Administrator credentials.');
     }
   };
 
@@ -104,7 +106,7 @@ export const LoginPage: React.FC = () => {
           )}
 
           {mode === 'admin' ? (
-            <form onSubmit={handleAdminSubmit} className="mt-6 space-y-5">
+            <form onSubmit={handleAdminSubmit} className="mt-6 space-y-4">
               <div>
                 <h2 className="font-display text-lg font-bold text-slate-900">
                   Administrator Access
@@ -112,6 +114,20 @@ export const LoginPage: React.FC = () => {
                 <p className="mt-1 text-xs text-slate-500">
                   Sign in to manage students, parents, staff credentials, classes, subjects, and result generation.
                 </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Administrator Username / Email
+                </label>
+                <input
+                  type="text"
+                  value={adminUser}
+                  onChange={(e) => setAdminUser(e.target.value)}
+                  placeholder="Enter administrator username"
+                  required
+                  className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
+                />
               </div>
 
               <div>
@@ -146,7 +162,7 @@ export const LoginPage: React.FC = () => {
               </button>
 
               <p className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
-                Use your Administrator password. You can update it anytime from the Dashboard via Change Password.
+                Use your Administrator username and password. You can update the password anytime from the Dashboard via Change Password.
               </p>
             </form>
           ) : (

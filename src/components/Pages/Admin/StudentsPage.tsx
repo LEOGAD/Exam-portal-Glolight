@@ -2,7 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, Plus, Search, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { Student } from '../../../types/portal';
-import { calculateAge, exportRowsToCsv, getStudentFullName } from '../../../utils/examEngine';
+import {
+  calculateAge,
+  exportRowsToCsv,
+  getStudentFullName,
+  getStudentOfferedSubjectIds,
+} from '../../../utils/examEngine';
 import { AdmitStudentModal } from '../../Modals/AdmitStudentModal';
 
 export const StudentsPage: React.FC = () => {
@@ -338,11 +343,11 @@ export const StudentsPage: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setSubjectModalStu(stu);
-                            setTempSubjects(stu.subjectIds);
+                            setTempSubjects(getStudentOfferedSubjectIds(stu, cls));
                           }}
                           className="rounded-full border border-emerald-500 bg-white px-3.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs hover:bg-emerald-50 transition-colors cursor-pointer tabular-nums"
                         >
-                          Subjects ({stu.subjectIds.length})
+                          Subjects ({getStudentOfferedSubjectIds(stu, cls).length})
                         </button>
                       </td>
                       <td className="py-3 px-3 font-mono text-slate-600 tabular-nums whitespace-nowrap">
@@ -464,7 +469,10 @@ export const StudentsPage: React.FC = () => {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-4 flex items-center justify-between text-xs">
+            <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+              Unchecking a subject removes it <strong>only from {getStudentFullName(subjectModalStu)}</strong> and will not affect any other students in the same class.
+            </div>
+            <div className="mt-3 flex items-center justify-between text-xs">
               <span className="text-slate-500">
                 Selected: <strong className="text-slate-800">{tempSubjects.length}</strong> subjects
               </span>
@@ -489,8 +497,18 @@ export const StudentsPage: React.FC = () => {
               </div>
             </div>
             <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
-              {db.subjects.map((sub) => {
+              {[...db.subjects]
+                .sort((a, b) => {
+                  const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
+                  const aInCls = cls?.subjectIds.includes(a.id) ? 0 : 1;
+                  const bInCls = cls?.subjectIds.includes(b.id) ? 0 : 1;
+                  if (aInCls !== bInCls) return aInCls - bInCls;
+                  return a.name.localeCompare(b.name);
+                })
+                .map((sub) => {
                 const checked = tempSubjects.includes(sub.id);
+                const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
+                const inClass = cls?.subjectIds.includes(sub.id);
                 return (
                   <label
                     key={sub.id}
@@ -510,7 +528,12 @@ export const StudentsPage: React.FC = () => {
                       }
                       className="h-3.5 w-3.5 text-teal-600"
                     />
-                    <span className="truncate">{sub.name}</span>
+                    <span className="truncate flex-1">{sub.name}</span>
+                    {inClass && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500 shrink-0">
+                        CLASS
+                      </span>
+                    )}
                   </label>
                 );
               })}

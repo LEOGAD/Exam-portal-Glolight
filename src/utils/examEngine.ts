@@ -26,6 +26,32 @@ export function getStudentFullName(student: Student): string {
   return [student.lastName, student.firstName, student.otherName].filter(Boolean).join(' ').trim();
 }
 
+export function doesStudentOfferSubject(
+  student: Student,
+  schoolClass: SchoolClass | undefined,
+  subjectId: string
+): boolean {
+  if (student.excludedSubjectIds?.includes(subjectId)) {
+    return false;
+  }
+  if (student.subjectIds.length > 0) {
+    return student.subjectIds.includes(subjectId);
+  }
+  return (schoolClass?.subjectIds || []).includes(subjectId);
+}
+
+export function getStudentOfferedSubjectIds(
+  student: Student,
+  schoolClass: SchoolClass | undefined
+): string[] {
+  const excluded = new Set(student.excludedSubjectIds || []);
+  const base =
+    student.subjectIds.length > 0
+      ? student.subjectIds
+      : schoolClass?.subjectIds || [];
+  return base.filter((id) => !excluded.has(id));
+}
+
 export function calculateAge(dob: string): number {
   if (!dob) return 0;
   const birth = new Date(dob);
@@ -46,6 +72,32 @@ export function formatOrdinal(n: number): string {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+export function formatReportDate(dateStr: string): string {
+  if (!dateStr) return '';
+  const trimmed = dateStr.trim();
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!isoMatch) return trimmed;
+  const year = Number(isoMatch[1]);
+  const monthIdx = Number(isoMatch[2]) - 1;
+  const day = Number(isoMatch[3]);
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return trimmed;
+  return `${formatOrdinal(day)} ${months[monthIdx]}, ${year}`;
+}
+
 export function computeEntryTotal(
   entry: StudentScoreEntry | undefined,
   components: ScoreComponentConfig[]
@@ -57,7 +109,7 @@ export function computeEntryTotal(
     const raw = Number(entry[comp.key] ?? 0);
     sum += Math.min(Math.max(0, Number.isFinite(raw) ? raw : 0), comp.max);
   }
-  return Math.round(sum * 10) / 10;
+  return Math.round(sum * 100) / 100;
 }
 
 export function lookupGrade(score: number, rules: GradeRule[]): GradeRule {
@@ -104,6 +156,8 @@ export interface ComputedStudentResult {
   average: number;
   overallGrade: GradeRule;
   position: number;
+  subclassPosition: number;
+  subclassTotal: number;
   passed: boolean;
 }
 
@@ -178,7 +232,7 @@ export function computeClassResults(
     }
 
     for (const stu of classStudents) {
-      const offersSub = stu.subjectIds.length === 0 || stu.subjectIds.includes(sub.id);
+      const offersSub = doesStudentOfferSubject(stu, schoolClass, sub.id);
       if (!offersSub) continue;
       const entry = sheet?.scores?.[stu.id];
       if (entry) {
@@ -200,7 +254,7 @@ export function computeClassResults(
 
     const avg =
       scoreValues.length > 0
-        ? Math.round((scoreValues.reduce((a, b) => a + b, 0) / scoreValues.length) * 10) / 10
+        ? Math.round((scoreValues.reduce((a, b) => a + b, 0) / scoreValues.length) * 100) / 100
         : 0;
     const max = scoreValues.length > 0 ? Math.max(...scoreValues) : 0;
     const min = scoreValues.length > 0 ? Math.min(...scoreValues) : 0;
@@ -217,9 +271,9 @@ export function computeClassResults(
 
   // Build per-student results
   const rawResults: ComputedStudentResult[] = classStudents.map((stu) => {
-    const offeredSubs = classSubjects.filter(
-      (sub) => stu.subjectIds.length === 0 || stu.subjectIds.includes(sub.id)
-    );
+    const offeredSubs = classSubjects
+      .filter((sub) => doesStudentOfferSubject(stu, schoolClass, sub.id))
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     let totalScore = 0;
     let subjectsWithScores = 0;
@@ -249,11 +303,11 @@ export function computeClassResults(
         ca1,
         ca2,
         ca3,
-        caTotal: Math.round((ca1 + ca2 + ca3) * 10) / 10,
+        caTotal: Math.round((ca1 + ca2 + ca3) * 100) / 100,
         exam,
         total,
         grade: entry ? rule.grade : '-',
-        remark: entry ? rule.remark : 'NOT ENTERED',
+        remark: entry ? rule.remark : 'Not Entered',
         classAverage: stats?.avg ?? 0,
         highestScore: stats?.max ?? 0,
         lowestScore: stats?.min ?? 0,
@@ -262,7 +316,7 @@ export function computeClassResults(
     }
 
     const denom = subjectsWithScores > 0 ? subjectsWithScores : offeredSubs.length || 1;
-    const average = subjectsWithScores > 0 ? Math.round((totalScore / denom) * 10) / 10 : 0;
+    const average = subjectsWithScores > 0 ? Math.round((totalScore / denom) * 100) / 100 : 0;
     const overallGrade = lookupGrade(average, gradeRules);
     const passed = subjectsWithScores > 0 && average >= schoolClass.promotionalAverage;
 
@@ -272,10 +326,12 @@ export function computeClassResults(
       subjectLines,
       subjectsOffered: offeredSubs.length,
       subjectsWithScores,
-      totalScore: Math.round(totalScore * 10) / 10,
+      totalScore: Math.round(totalScore * 100) / 100,
       average,
       overallGrade,
       position: 0,
+      subclassPosition: 0,
+      subclassTotal: classStudents.length,
       passed,
     };
   });
@@ -291,6 +347,37 @@ export function computeClassResults(
       rank = i + 1;
     }
     rankable[i].position = rank;
+  }
+
+  // Rank students within subclass (falls back to class rank when subclass is NONE)
+  const bySubclass: Record<string, ComputedStudentResult[]> = {};
+  for (const res of rawResults) {
+    const key = res.student.subclass && res.student.subclass !== 'NONE' ? res.student.subclass : '__CLASS__';
+    if (!bySubclass[key]) bySubclass[key] = [];
+    bySubclass[key].push(res);
+  }
+
+  for (const [subKey, groupList] of Object.entries(bySubclass)) {
+    if (subKey === '__CLASS__') {
+      for (const item of groupList) {
+        item.subclassPosition = item.position;
+        item.subclassTotal = classStudents.length;
+      }
+    } else {
+      const subRankable = groupList
+        .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+        .sort((a, b) => b.average - a.average || b.totalScore - a.totalScore);
+      let sRank = 1;
+      for (let i = 0; i < subRankable.length; i++) {
+        if (i > 0 && subRankable[i].average < subRankable[i - 1].average) {
+          sRank = i + 1;
+        }
+        subRankable[i].subclassPosition = sRank;
+      }
+      for (const item of groupList) {
+        item.subclassTotal = groupList.length;
+      }
+    }
   }
 
   const withScores = rawResults.filter((r) => r.subjectsWithScores > 0);

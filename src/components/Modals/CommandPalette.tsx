@@ -35,7 +35,7 @@ const PAGES: PageEntry[] = [
   { id: 'extra-result', label: 'A-Extra Result (Mid-Term)', section: 'Result Control', keywords: 'midterm extra test' },
   { id: 'remark-result', label: 'A-Remark Result', section: 'Result Control', keywords: 'teacher head remarks' },
   { id: 'class-assess', label: 'A-Class Assess', section: 'Result Control', keywords: 'class overview assessment' },
-  { id: 'subject-assess', label: 'A-Subject Assess (Input Scores)', section: 'Result Control', keywords: 'input scores edit view scores' },
+  { id: 'subject-assess', label: 'Class Result / A-Subject Assess (Input Scores)', section: 'End of Term Result', keywords: 'input scores edit view scores class result per student remove subject' },
   { id: 'posts', label: 'School Posts & Notices', section: 'Features', keywords: 'announcements' },
   { id: 'sms', label: 'SMS Broadcast', section: 'Features', keywords: 'messages parents units' },
   { id: 'cbt', label: 'Online CBT Center', section: 'Features', keywords: 'computer based test quiz' },

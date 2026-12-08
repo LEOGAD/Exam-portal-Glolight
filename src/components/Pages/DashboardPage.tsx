@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -42,18 +42,38 @@ export const DashboardPage: React.FC = () => {
   const [selSession, setSelSession] = useState(db.schoolInfo.activeSession);
   const [selTerm, setSelTerm] = useState<TermName>(db.schoolInfo.activeTerm);
 
-  const generatedCount = db.classes.filter(
+  const staffClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const activeStudentsCount = useMemo(() => {
+    if (isAdmin) return db.students.filter((s) => s.mode === 'Active').length;
+    const staffClassIds = staffClasses.map((c) => c.id);
+    return db.students.filter(
+      (s) => s.mode === 'Active' && staffClassIds.includes(s.classId)
+    ).length;
+  }, [db.students, staffClasses, isAdmin]);
+
+  const generatedCount = staffClasses.filter(
     (c) =>
       computeClassResults(db, db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
         ?.isGenerated
   ).length;
 
   const resultStatusText =
-    generatedCount === 0
-      ? 'NOT READY'
-      : generatedCount === db.classes.length
-        ? 'READY'
-        : `${generatedCount}/${db.classes.length} READY`;
+    staffClasses.length === 0
+      ? 'NO ASSIGNMENTS'
+      : generatedCount === 0
+        ? 'NOT READY'
+        : generatedCount === staffClasses.length
+          ? 'READY'
+          : `${generatedCount}/${staffClasses.length} READY`;
 
   const staffAllocations = currentStaff
     ? db.subjectAllocations.filter((a) => a.staffId === currentStaff.id)
@@ -200,7 +220,7 @@ export const DashboardPage: React.FC = () => {
         >
           <div>
             <p className="font-display text-lg font-bold tracking-tight text-teal-600 tabular-nums">
-              {db.students.filter((s) => s.mode === 'Active').length}
+              {activeStudentsCount}
             </p>
             <p className="mt-1 text-xs font-medium tracking-wider text-slate-500">
               ACTIVE STUDENTS

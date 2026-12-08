@@ -701,15 +701,45 @@ export const BehaviourPage: React.FC = () => {
   const availableClasses = useMemo(() => {
     if (isAdmin) return db.classes;
     if (!currentStaff) return [];
-    return db.classes.filter(
-      (c) =>
-        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
-        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    const ctClasses = db.classes.filter((c) =>
+      db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id)
+    );
+    if (ctClasses.length > 0) return ctClasses;
+    return db.classes.filter((c) =>
+      db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
     );
   }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
-  const [classId, setClassId] = useState(availableClasses[0]?.id || db.classes[0]?.id || '');
-  const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+  const [classId, setClassId] = useState(availableClasses[0]?.id || '');
+
+  useEffect(() => {
+    if (availableClasses.length > 0) {
+      if (!availableClasses.some((c) => c.id === classId)) {
+        setClassId(availableClasses[0].id);
+      }
+    } else {
+      setClassId('');
+    }
+  }, [availableClasses, classId]);
+
+  const students = useMemo(() => {
+    if (!classId || availableClasses.length === 0) return [];
+    if (!isAdmin && !availableClasses.some((c) => c.id === classId)) return [];
+
+    let list = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+
+    if (!isAdmin && currentStaff) {
+      const ctAlloc = db.classTeacherAllocations.find(
+        (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+      );
+      if (ctAlloc && ctAlloc.subclass && ctAlloc.subclass !== 'NONE' && ctAlloc.subclass !== 'ALL') {
+        list = list.filter((s) => s.subclass === ctAlloc.subclass);
+      }
+    }
+
+    return list.sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
+  }, [db.students, classId, availableClasses, isAdmin, currentStaff, db.classTeacherAllocations]);
+
   const [studentId, setStudentId] = useState(students[0]?.id || '');
 
   const currentStudentId = students.some((s) => s.id === studentId)
@@ -748,6 +778,15 @@ export const BehaviourPage: React.FC = () => {
     setDaysPresent(rec?.daysPresent ?? 62);
     setTraits(extractTraits(rec));
   };
+
+  useEffect(() => {
+    if (currentStudentId) {
+      const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, currentStudentId)];
+      setDaysOpened(rec?.daysOpened ?? 64);
+      setDaysPresent(rec?.daysPresent ?? 62);
+      setTraits(extractTraits(rec));
+    }
+  }, [currentStudentId, activeSession, activeTerm, db.behaviours]);
 
   const handleSave = () => {
     saveStudentBehaviour(activeSession, activeTerm, currentStudentId, {
@@ -791,13 +830,11 @@ export const BehaviourPage: React.FC = () => {
             value={classId}
             onChange={(e) => {
               setClassId(e.target.value);
-              const first = db.students.find((s) => s.classId === e.target.value);
-              if (first) loadForStudent(first.id);
             }}
             className="w-full rounded-lg border border-slate-200 px-3 py-2"
           >
             {availableClasses.length === 0 ? (
-              <option value="">No classes available</option>
+              <option value="">No classes assigned to you</option>
             ) : (
               availableClasses.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -812,10 +849,11 @@ export const BehaviourPage: React.FC = () => {
           <select
             value={currentStudentId}
             onChange={(e) => loadForStudent(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2"
+            disabled={students.length === 0}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-50"
           >
             {students.length === 0 ? (
-              <option value="">No active students in class</option>
+              <option value="">No active students in assigned class</option>
             ) : (
               students.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -827,9 +865,11 @@ export const BehaviourPage: React.FC = () => {
         </div>
       </div>
 
-      {!currentStudentId ? (
+      {!currentStudentId || students.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
-          No active students available yet. Add classes and admit students to record behaviour and attendance.
+          {availableClasses.length === 0
+            ? 'No classes have been assigned to your staff account yet. Please contact the administrator.'
+            : 'No active students found in your assigned class.'}
         </div>
       ) : (
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-5 text-xs">
@@ -1124,22 +1164,44 @@ export const RemarkResultPage: React.FC = () => {
   const availableClasses = useMemo(() => {
     if (isAdmin) return db.classes;
     if (!currentStaff) return [];
-    return db.classes.filter(
-      (c) =>
-        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
-        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    const ctClasses = db.classes.filter((c) =>
+      db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id)
+    );
+    if (ctClasses.length > 0) return ctClasses;
+    return db.classes.filter((c) =>
+      db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
     );
   }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
-  const [classId, setClassId] = useState(availableClasses[0]?.id || db.classes[0]?.id || '');
+  const [classId, setClassId] = useState(availableClasses[0]?.id || '');
 
   useEffect(() => {
-    if (availableClasses.length > 0 && !availableClasses.some((c) => c.id === classId)) {
-      setClassId(availableClasses[0].id);
+    if (availableClasses.length > 0) {
+      if (!availableClasses.some((c) => c.id === classId)) {
+        setClassId(availableClasses[0].id);
+      }
+    } else {
+      setClassId('');
     }
   }, [availableClasses, classId]);
 
-  const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+  const students = useMemo(() => {
+    if (!classId || availableClasses.length === 0) return [];
+    if (!isAdmin && !availableClasses.some((c) => c.id === classId)) return [];
+
+    let list = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+
+    if (!isAdmin && currentStaff) {
+      const ctAlloc = db.classTeacherAllocations.find(
+        (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+      );
+      if (ctAlloc && ctAlloc.subclass && ctAlloc.subclass !== 'NONE' && ctAlloc.subclass !== 'ALL') {
+        list = list.filter((s) => s.subclass === ctAlloc.subclass);
+      }
+    }
+
+    return list.sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
+  }, [db.students, classId, availableClasses, isAdmin, currentStaff, db.classTeacherAllocations]);
 
   const [drafts, setDrafts] = useState<
     Record<string, { classTeacherRemark: string; headTeacherRemark: string }>
@@ -1162,7 +1224,7 @@ export const RemarkResultPage: React.FC = () => {
           className="w-full max-w-sm rounded-lg border border-slate-200 px-3 py-2"
         >
           {availableClasses.length === 0 ? (
-            <option value="">No classes available</option>
+            <option value="">No classes assigned to you</option>
           ) : (
             availableClasses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -1176,7 +1238,9 @@ export const RemarkResultPage: React.FC = () => {
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
         {students.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-400">
-            No active students in this class yet. Add classes and admit students first.
+            {availableClasses.length === 0
+              ? 'No classes have been assigned to your staff account yet. Please contact the administrator.'
+              : 'No active students found in your assigned class.'}
           </p>
         ) : (
           students.map((stu) => {

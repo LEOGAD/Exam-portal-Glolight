@@ -546,10 +546,20 @@ export const CheckResultPage: React.FC = () => {
     }
   }, [availableClasses, classId]);
 
-  const classStudents = useMemo(
-    () => db.students.filter((s) => s.classId === classId && s.mode === 'Active'),
-    [db.students, classId]
-  );
+  const classStudents = useMemo(() => {
+    if (!classId || availableClasses.length === 0) return [];
+    if (!isAdmin && !availableClasses.some((c) => c.id === classId)) return [];
+    let list = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+    if (!isAdmin && currentStaff) {
+      const ctAlloc = db.classTeacherAllocations.find(
+        (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+      );
+      if (ctAlloc && ctAlloc.subclass && ctAlloc.subclass !== 'NONE' && ctAlloc.subclass !== 'ALL') {
+        list = list.filter((s) => s.subclass === ctAlloc.subclass);
+      }
+    }
+    return list.sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
+  }, [db.students, classId, availableClasses, isAdmin, currentStaff, db.classTeacherAllocations]);
 
   const handleSerialLookup = (e: React.FormEvent) => {
     e.preventDefault();
@@ -573,17 +583,19 @@ export const CheckResultPage: React.FC = () => {
       ? studentId
       : classStudents[0]?.id || '';
 
-  const classSummary = useMemo(
-    () => computeClassResults(db, session, term, classId),
-    [db, session, term, classId]
-  );
+  const classSummary = useMemo(() => {
+    if (!classId || availableClasses.length === 0) return null;
+    if (!isAdmin && !availableClasses.some((c) => c.id === classId)) return null;
+    return computeClassResults(db, session, term, classId);
+  }, [db, session, term, classId, availableClasses, isAdmin]);
 
   const isResultAvailable = Boolean(classSummary && classSummary.isGenerated);
 
-  const studentResult = useMemo(
-    () => classSummary?.studentResults.find((r) => r.student.id === activeStudentId) || null,
-    [classSummary, activeStudentId]
-  );
+  const studentResult = useMemo(() => {
+    if (!classSummary || !activeStudentId) return null;
+    if (!classStudents.some((s) => s.id === activeStudentId)) return null;
+    return classSummary.studentResults.find((r) => r.student.id === activeStudentId) || null;
+  }, [classSummary, activeStudentId, classStudents]);
 
   const enabledComponents = useMemo(() => {
     const group = classSummary?.schoolClass.group || 'PRIMARY';
@@ -595,13 +607,21 @@ export const CheckResultPage: React.FC = () => {
     ? db.gradeSettings[classSummary.schoolClass.group] || db.gradeSettings.PRIMARY
     : db.gradeSettings.PRIMARY;
 
-  const printableClassResults = useMemo(
-    () =>
-      (classSummary?.studentResults || []).filter(
-        (r) => !r.student.resultSetting.holdResult
-      ),
-    [classSummary]
-  );
+  const printableClassResults = useMemo(() => {
+    if (!classSummary) return [];
+    let list = (classSummary.studentResults || []).filter(
+      (r) => !r.student.resultSetting.holdResult
+    );
+    if (!isAdmin && currentStaff) {
+      const ctAlloc = db.classTeacherAllocations.find(
+        (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+      );
+      if (ctAlloc && ctAlloc.subclass && ctAlloc.subclass !== 'NONE' && ctAlloc.subclass !== 'ALL') {
+        list = list.filter((r) => r.student.subclass === ctAlloc.subclass);
+      }
+    }
+    return list;
+  }, [classSummary, isAdmin, currentStaff, classId, db.classTeacherAllocations]);
 
   return (
     <div className="space-y-5">

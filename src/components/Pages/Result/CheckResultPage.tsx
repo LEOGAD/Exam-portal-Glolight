@@ -9,6 +9,7 @@ import {
   formatOrdinal,
   formatReportDate,
   getStudentFullName,
+  getStudentHeadProfile,
   makeStudentTermKey,
 } from '../../../utils/examEngine';
 
@@ -118,6 +119,11 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
   const studentKey = makeStudentTermKey(session, term, stu.id);
   const behaviour = db.behaviours[studentKey];
   const remark = db.remarks[studentKey];
+
+  const headProfile = useMemo(
+    () => getStudentHeadProfile(classSummary.schoolClass, db.headSettings),
+    [classSummary.schoolClass, db.headSettings]
+  );
 
   const autoHeadRemark = useMemo(() => {
     if (remark?.headTeacherRemark) return remark.headTeacherRemark;
@@ -452,8 +458,8 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
       <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-6">
         <div className="flex-1 space-y-3 text-[11px] text-black leading-normal">
           <div className="border-b border-slate-400 pb-1.5">
-            <span className="font-bold">School Head&apos;s Name: </span>
-            <span className="uppercase">{db.headSettings.headName || ''}</span>
+            <span className="font-bold">{headProfile.headTitle || 'School Head'}&apos;s Name: </span>
+            <span className="uppercase">{headProfile.headName || ''}</span>
           </div>
           <div className="border-b border-slate-400 pb-1.5">
             <span className="font-bold">School Head&apos;s Comment: </span>
@@ -479,7 +485,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           ) : (
             <SchoolStampSvg
               schoolName={db.schoolInfo.name}
-              signatureText={db.headSettings.signatureText || db.headSettings.headName}
+              signatureText={headProfile.signatureText || headProfile.headName}
             />
           )}
           <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700">

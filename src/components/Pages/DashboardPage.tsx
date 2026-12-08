@@ -4,6 +4,7 @@ import {
   BarChart3,
   BookOpen,
   ClipboardCheck,
+  Download,
   FileSpreadsheet,
   GraduationCap,
   KeyRound,
@@ -90,6 +91,16 @@ export const DashboardPage: React.FC = () => {
       setNewPwd('');
       setConfirmPwd('');
     }
+  };
+
+  const exportStaffBackupJson = () => {
+    const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `staff-portal-backup-${currentStaff?.staffCode || 'user'}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -231,14 +242,24 @@ export const DashboardPage: React.FC = () => {
                 You have {staffAllocations.length} allocated subject(s). Click Input Scores to enter or edit results.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setActivePage('subject-assess')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] transition-colors cursor-pointer shrink-0"
-            >
-              <ClipboardCheck className="h-4 w-4" />
-              Go to Input / Edit Scores
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={exportStaffBackupJson}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-white px-4 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50 transition-colors cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                Export My JSON Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePage('subject-assess')}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] transition-colors cursor-pointer shrink-0"
+              >
+                <ClipboardCheck className="h-4 w-4" />
+                Go to Input / Edit Scores
+              </button>
+            </div>
           </div>
           {staffAllocations.length > 0 && (
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

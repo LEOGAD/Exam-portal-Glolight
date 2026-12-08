@@ -383,7 +383,12 @@ export const StaffSettingPage: React.FC = () => {
 /* 4. SCHOOL HEAD SETTING PAGE */
 export const SchoolHeadSettingPage: React.FC = () => {
   const { db, updateHeadSettings, updateSchoolInfo } = usePortal();
-  const [form, setForm] = useState(db.headSettings);
+  const [form, setForm] = useState({
+    ...db.headSettings,
+    nurseryHead: db.headSettings.nurseryHead || { headName: '', headTitle: 'Head of Nursery', signatureText: '' },
+    primaryHead: db.headSettings.primaryHead || { headName: '', headTitle: 'Head Teacher (Primary)', signatureText: '' },
+    secondaryHead: db.headSettings.secondaryHead || { headName: '', headTitle: 'Principal (Secondary)', signatureText: '' },
+  });
 
   const handleStampUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -404,39 +409,112 @@ export const SchoolHeadSettingPage: React.FC = () => {
       <div>
         <h1 className="font-display text-xl font-bold text-slate-800">School Head Setting</h1>
         <p className="mt-0.5 text-xs text-slate-500">
-          Configure Principal / Head of School identity, School Logo, Official Stamp with Signature, and automatic remark brackets.
+          Configure distinct Head Teachers / Principals for Nursery & Below, Basic 1 to Basic 5, and JSS1 to SS3, along with school logo, stamp, and remarks.
         </p>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4 max-w-3xl text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Head Name</label>
-            <input
-              value={form.headName}
-              onChange={(e) => setForm({ ...form, headName: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-6 max-w-3xl text-xs">
+        {/* Nursery Head */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+          <p className="font-bold text-slate-800 uppercase tracking-wide text-teal-700">1. Nursery &amp; Below Head Teacher</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Head Name</label>
+              <input
+                value={form.nurseryHead.headName}
+                onChange={(e) => setForm({ ...form, nurseryHead: { ...form.nurseryHead, headName: e.target.value } })}
+                placeholder="e.g. Mrs. Jane Doe"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Official Title</label>
+              <input
+                value={form.nurseryHead.headTitle}
+                onChange={(e) => setForm({ ...form, nurseryHead: { ...form.nurseryHead, headTitle: e.target.value } })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Signature Text</label>
+              <input
+                value={form.nurseryHead.signatureText}
+                onChange={(e) => setForm({ ...form, nurseryHead: { ...form.nurseryHead, signatureText: e.target.value } })}
+                placeholder="e.g. J. Doe"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm italic"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Official Title</label>
-            <input
-              value={form.headTitle}
-              onChange={(e) => setForm({ ...form, headTitle: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
+        </div>
+
+        {/* Primary Head */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+          <p className="font-bold text-slate-800 uppercase tracking-wide text-teal-700">2. Basic 1 to Basic 5 Head Teacher</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Head Name</label>
+              <input
+                value={form.primaryHead.headName}
+                onChange={(e) => setForm({ ...form, primaryHead: { ...form.primaryHead, headName: e.target.value } })}
+                placeholder="e.g. Mr. John Smith"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Official Title</label>
+              <input
+                value={form.primaryHead.headTitle}
+                onChange={(e) => setForm({ ...form, primaryHead: { ...form.primaryHead, headTitle: e.target.value } })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Signature Text</label>
+              <input
+                value={form.primaryHead.signatureText}
+                onChange={(e) => setForm({ ...form, primaryHead: { ...form.primaryHead, signatureText: e.target.value } })}
+                placeholder="e.g. J. Smith"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm italic"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">
-              Digital Signature Text
-            </label>
-            <input
-              value={form.signatureText}
-              onChange={(e) => setForm({ ...form, signatureText: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm italic"
-            />
+        </div>
+
+        {/* Secondary Head */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+          <p className="font-bold text-slate-800 uppercase tracking-wide text-teal-700">3. JSS1 to SS3 Principal / Head Teacher</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Head Name</label>
+              <input
+                value={form.secondaryHead.headName}
+                onChange={(e) => setForm({ ...form, secondaryHead: { ...form.secondaryHead, headName: e.target.value } })}
+                placeholder="e.g. Dr. Robert Brown"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Official Title</label>
+              <input
+                value={form.secondaryHead.headTitle}
+                onChange={(e) => setForm({ ...form, secondaryHead: { ...form.secondaryHead, headTitle: e.target.value } })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Signature Text</label>
+              <input
+                value={form.secondaryHead.signatureText}
+                onChange={(e) => setForm({ ...form, secondaryHead: { ...form.secondaryHead, signatureText: e.target.value } })}
+                placeholder="e.g. R. Brown"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm italic"
+              />
+            </div>
           </div>
-          <label className="flex items-center gap-2 pt-5 font-semibold text-slate-700 cursor-pointer">
+        </div>
+
+        <div className="pt-2">
+          <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               checked={form.autoGenerateHeadRemark}

@@ -97,6 +97,9 @@ export const INITIAL_PORTAL_DATA: PortalDatabase = {
     requireAdminApprovalToPublish: true,
   },
   headSettings: {
+    nurseryHead: { headName: '', headTitle: 'Head of Nursery', signatureText: '' },
+    primaryHead: { headName: '', headTitle: 'Head Teacher (Primary)', signatureText: '' },
+    secondaryHead: { headName: '', headTitle: 'Principal (Secondary)', signatureText: '' },
     headName: '',
     headTitle: 'School Head',
     signatureText: '',

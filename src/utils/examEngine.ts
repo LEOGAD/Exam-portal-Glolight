@@ -534,3 +534,70 @@ export function exportRowsToCsv(filename: string, headers: string[], rows: (stri
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export function getStudentHeadProfile(
+  studentClass: { name: string; group: string } | undefined,
+  headSettings: {
+    nurseryHead: { headName: string; headTitle: string; signatureText: string };
+    primaryHead: { headName: string; headTitle: string; signatureText: string };
+    secondaryHead: { headName: string; headTitle: string; signatureText: string };
+    headName: string;
+    headTitle: string;
+    signatureText: string;
+  }
+) {
+  if (!studentClass) {
+    return {
+      headName: headSettings.headName || headSettings.primaryHead?.headName || '',
+      headTitle: headSettings.headTitle || headSettings.primaryHead?.headTitle || 'School Head',
+      signatureText: headSettings.signatureText || headSettings.primaryHead?.signatureText || '',
+    };
+  }
+  const name = studentClass.name.toLowerCase();
+  const group = studentClass.group;
+  if (
+    group === 'NURSERY' ||
+    name.includes('nursery') ||
+    name.includes('kindergarten') ||
+    name.includes('creche') ||
+    name.includes('toddler') ||
+    name.includes('playgroup') ||
+    name.includes('preschool')
+  ) {
+    const nh = headSettings.nurseryHead;
+    if (nh && nh.headName) return nh;
+    return {
+      headName: headSettings.headName,
+      headTitle: nh?.headTitle || 'Head of Nursery',
+      signatureText: headSettings.signatureText,
+    };
+  }
+  if (
+    group === 'PRIMARY' ||
+    name.includes('basic 1') ||
+    name.includes('basic 2') ||
+    name.includes('basic 3') ||
+    name.includes('basic 4') ||
+    name.includes('basic 5') ||
+    name.includes('primary 1') ||
+    name.includes('primary 2') ||
+    name.includes('primary 3') ||
+    name.includes('primary 4') ||
+    name.includes('primary 5')
+  ) {
+    const ph = headSettings.primaryHead;
+    if (ph && ph.headName) return ph;
+    return {
+      headName: headSettings.headName,
+      headTitle: ph?.headTitle || 'Head Teacher',
+      signatureText: headSettings.signatureText,
+    };
+  }
+  const sh = headSettings.secondaryHead;
+  if (sh && sh.headName) return sh;
+  return {
+    headName: headSettings.headName,
+    headTitle: sh?.headTitle || 'Principal',
+    signatureText: headSettings.signatureText,
+  };
+}

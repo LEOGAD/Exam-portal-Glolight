@@ -117,6 +117,16 @@ export const SubjectAssessPage: React.FC = () => {
     setStudentDraftScores(next);
   }, [selectedStudent, selectedStudentClass, db.scoreSheets, activeSession, activeTerm]);
 
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
   const rows: AssessRow[] = useMemo(() => {
     const list: AssessRow[] = [];
     for (const cls of db.classes) {
@@ -130,6 +140,11 @@ export const SubjectAssessPage: React.FC = () => {
         );
         const staffObj = alloc ? db.staff.find((st) => st.id === alloc.staffId) : null;
         const isMySubject = Boolean(currentStaff && alloc?.staffId === currentStaff.id);
+        const isClassTeacher = Boolean(
+          currentStaff && db.classTeacherAllocations.some((ct) => ct.classId === cls.id && ct.staffId === currentStaff.id)
+        );
+
+        if (!isAdmin && !isMySubject && !isClassTeacher) continue;
 
         list.push({
           classId: cls.id,
@@ -501,7 +516,7 @@ export const SubjectAssessPage: React.FC = () => {
                 className="w-56 rounded bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none"
               >
                 <option value="ALL">All</option>
-                {db.classes.map((c) => (
+                {availableClasses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

@@ -252,7 +252,16 @@ export interface StaffPortalSettings {
   requireAdminApprovalToPublish: boolean;
 }
 
+export interface HeadProfile {
+  headName: string;
+  headTitle: string;
+  signatureText: string;
+}
+
 export interface SchoolHeadSettings {
+  nurseryHead: HeadProfile;
+  primaryHead: HeadProfile;
+  secondaryHead: HeadProfile;
   headName: string;
   headTitle: string;
   signatureText: string;

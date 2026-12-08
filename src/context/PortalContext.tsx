@@ -37,6 +37,37 @@ import { hashPasswordSha256, parseStaffInviteHash } from '../utils/portalSync';
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
 const SESSION_STORAGE_KEY = 'glolight_exam_portal_session_v1';
+const ACTIVE_PAGE_STORAGE_KEY = 'glolight_exam_portal_active_page_v1';
+
+const VALID_PORTAL_PAGES = new Set<PortalPageId>([
+  'dashboard',
+  'students',
+  'parents',
+  'staff',
+  'classes',
+  'subjects',
+  'next-term',
+  'admission',
+  'custom-print',
+  'settings',
+  'generate-result',
+  'broadsheet',
+  'check-result',
+  'transcript',
+  'grade-setting',
+  'result-summary',
+  'staff-setting',
+  'school-head-setting',
+  'behaviour',
+  'score-setting',
+  'extra-result',
+  'remark-result',
+  'class-assess',
+  'subject-assess',
+  'posts',
+  'sms',
+  'cbt',
+]);
 
 export interface ToastItem {
   id: string;
@@ -243,6 +274,28 @@ function loadInitialSession(): AuthSession | null {
   return null;
 }
 
+function parsePageFromHash(hash: string): PortalPageId | null {
+  if (!hash.startsWith('#page=')) return null;
+  const candidate = decodeURIComponent(hash.slice('#page='.length).split('&')[0]) as PortalPageId;
+  return VALID_PORTAL_PAGES.has(candidate) ? candidate : null;
+}
+
+function loadInitialActivePage(): PortalPageId {
+  try {
+    if (typeof window !== 'undefined') {
+      const fromHash = parsePageFromHash(window.location.hash);
+      if (fromHash) return fromHash;
+    }
+    const saved = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY) as PortalPageId | null;
+    if (saved && VALID_PORTAL_PAGES.has(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  return 'dashboard';
+}
+
 async function pushDbToServer(data: PortalDatabase): Promise<void> {
   try {
     await fetch('/api/portal-db', {
@@ -258,7 +311,7 @@ async function pushDbToServer(data: PortalDatabase): Promise<void> {
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDbRaw] = useState<PortalDatabase>(loadInitialDb);
   const [session, setSession] = useState<AuthSession | null>(loadInitialSession);
-  const [activePage, setActivePage] = useState<PortalPageId>('dashboard');
+  const [activePage, setActivePage] = useState<PortalPageId>(loadInitialActivePage);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -468,6 +521,39 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [session]);
 
+  useEffect(() => {
+    if (!session) return;
+    try {
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePage);
+      if (
+        typeof window !== 'undefined' &&
+        !window.location.hash.includes('staff-invite=')
+      ) {
+        const targetHash = `#page=${activePage}`;
+        if (window.location.hash !== targetHash) {
+          window.history.replaceState(
+            null,
+            '',
+            `${window.location.pathname}${window.location.search}${targetHash}`
+          );
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }, [activePage, session]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const fromHash = parsePageFromHash(window.location.hash);
+      if (fromHash) {
+        setActivePage(fromHash);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   // Global Ctrl+K shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -629,6 +715,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const logout = () => {
     setSession(null);
+    setActivePage('dashboard');
+    try {
+      localStorage.removeItem(ACTIVE_PAGE_STORAGE_KEY);
+      if (typeof window !== 'undefined' && window.location.hash.startsWith('#page=')) {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search
+        );
+      }
+    } catch {
+      // Ignore
+    }
     showToast('Signed out of portal', 'info');
   };
 

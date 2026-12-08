@@ -100,7 +100,7 @@ export interface Staff {
   email: string;
   phone: string;
   status: 'ACADEMIC STAFF' | 'NON-ACADEMIC STAFF';
-  group: 'NURSERY' | 'PRIMARY' | 'BOTH';
+  group: 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH';
   gender: 'MALE' | 'FEMALE';
   dateOfBirth: string;
   qualification: string;
@@ -122,7 +122,7 @@ export interface Subject {
   id: string;
   name: string;
   shortForm: string;
-  group: 'NURSERY' | 'PRIMARY' | 'BOTH';
+  group: 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH';
 }
 
 export interface SubjectAllocation {

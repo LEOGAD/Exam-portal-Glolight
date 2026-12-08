@@ -24,7 +24,7 @@ export const EmployStaffModal: React.FC<EmployStaffModalProps> = ({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [status, setStatus] = useState<'ACADEMIC STAFF' | 'NON-ACADEMIC STAFF'>('ACADEMIC STAFF');
-  const [group, setGroup] = useState<'NURSERY' | 'PRIMARY' | 'BOTH'>('BOTH');
+  const [group, setGroup] = useState<'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH'>('BOTH');
   const [gender, setGender] = useState<'MALE' | 'FEMALE'>('FEMALE');
   const [dateOfBirth, setDateOfBirth] = useState('1992-01-01');
   const [qualification, setQualification] = useState('B.Ed');
@@ -221,11 +221,12 @@ export const EmployStaffModal: React.FC<EmployStaffModalProps> = ({
               <label className="block font-semibold text-slate-700 mb-1">Group *</label>
               <select
                 value={group}
-                onChange={(e) => setGroup(e.target.value as 'NURSERY' | 'PRIMARY' | 'BOTH')}
+                onChange={(e) => setGroup(e.target.value as 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH')}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
               >
                 <option value="NURSERY">NURSERY</option>
                 <option value="PRIMARY">PRIMARY</option>
+                <option value="SECONDARY">SECONDARY</option>
                 <option value="BOTH">BOTH</option>
               </select>
             </div>

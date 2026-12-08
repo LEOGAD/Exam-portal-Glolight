@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import {
@@ -6,6 +6,7 @@ import {
   GradeRule,
   OfficialBehaviourTraits,
   ScoreComponentConfig,
+  SchoolClass,
 } from '../../../types/portal';
 import {
   computeClassResults,
@@ -692,11 +693,22 @@ const TRAIT_ITEMS: { key: keyof OfficialBehaviourTraits; label: string }[] = [
 ];
 
 export const BehaviourPage: React.FC = () => {
-  const { db, saveStudentBehaviour } = usePortal();
+  const { db, session, currentStaff, saveStudentBehaviour } = usePortal();
+  const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
 
-  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const [classId, setClassId] = useState(availableClasses[0]?.id || db.classes[0]?.id || '');
   const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
   const [studentId, setStudentId] = useState(students[0]?.id || '');
 
@@ -784,10 +796,10 @@ export const BehaviourPage: React.FC = () => {
             }}
             className="w-full rounded-lg border border-slate-200 px-3 py-2"
           >
-            {db.classes.length === 0 ? (
+            {availableClasses.length === 0 ? (
               <option value="">No classes available</option>
             ) : (
-              db.classes.map((c) => (
+              availableClasses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -900,15 +912,54 @@ export const BehaviourPage: React.FC = () => {
 
 /* 6. A-EXTRA RESULT PAGE */
 export const ExtraResultPage: React.FC = () => {
-  const { db, saveExtraScores } = usePortal();
+  const { db, session, currentStaff, saveExtraScores } = usePortal();
+  const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
 
-  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const [classId, setClassId] = useState(availableClasses[0]?.id || db.classes[0]?.id || '');
   const cls = db.classes.find((c) => c.id === classId);
-  const [subjectId, setSubjectId] = useState(cls?.subjectIds[0] || db.subjects[0]?.id || '');
+
+  const availableSubjectIds = useMemo(() => {
+    if (!cls) return [];
+    if (isAdmin) return cls.subjectIds;
+    if (!currentStaff) return [];
+    const isClassTeacher = db.classTeacherAllocations.some(
+      (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+    );
+    if (isClassTeacher) return cls.subjectIds;
+    return cls.subjectIds.filter((sid) =>
+      db.subjectAllocations.some(
+        (sa) => sa.classId === classId && sa.subjectId === sid && sa.staffId === currentStaff.id
+      )
+    );
+  }, [cls, classId, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const [subjectId, setSubjectId] = useState(availableSubjectIds[0] || '');
   const [title, setTitle] = useState('Mid-Term Test');
   const [maxScore, setMaxScore] = useState(30);
+
+  useEffect(() => {
+    if (availableClasses.length > 0 && !availableClasses.some((c) => c.id === classId)) {
+      setClassId(availableClasses[0].id);
+    }
+  }, [availableClasses, classId]);
+
+  useEffect(() => {
+    if (availableSubjectIds.length > 0 && !availableSubjectIds.includes(subjectId)) {
+      setSubjectId(availableSubjectIds[0]);
+    }
+  }, [availableSubjectIds, subjectId]);
 
   const key = makeSheetKey(activeSession, activeTerm, classId, subjectId);
   const existing = db.extraSheets[key];
@@ -951,10 +1002,10 @@ export const ExtraResultPage: React.FC = () => {
             }}
             className="w-full rounded border border-slate-200 px-3 py-2"
           >
-            {db.classes.length === 0 ? (
+            {availableClasses.length === 0 ? (
               <option value="">No classes available</option>
             ) : (
-              db.classes.map((c) => (
+              availableClasses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -972,14 +1023,14 @@ export const ExtraResultPage: React.FC = () => {
             }}
             className="w-full rounded border border-slate-200 px-3 py-2"
           >
-            {(cls?.subjectIds || []).length === 0 ? (
+            {availableSubjectIds.length === 0 ? (
               <option value="">No subjects allocated</option>
             ) : (
-              (cls?.subjectIds || []).map((sid) => {
+              availableSubjectIds.map((sid) => {
                 const sub = db.subjects.find((s) => s.id === sid);
                 return (
                   <option key={sid} value={sid}>
-                    {sub?.name}
+                    {sub?.name || sid}
                   </option>
                 );
               })
@@ -1065,11 +1116,29 @@ export const ExtraResultPage: React.FC = () => {
 
 /* 7. A-REMARK RESULT PAGE */
 export const RemarkResultPage: React.FC = () => {
-  const { db, saveStudentRemark } = usePortal();
+  const { db, session, currentStaff, saveStudentRemark } = usePortal();
+  const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
 
-  const [classId, setClassId] = useState(db.classes[8]?.id || db.classes[0]?.id || '');
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const [classId, setClassId] = useState(availableClasses[0]?.id || db.classes[0]?.id || '');
+
+  useEffect(() => {
+    if (availableClasses.length > 0 && !availableClasses.some((c) => c.id === classId)) {
+      setClassId(availableClasses[0].id);
+    }
+  }, [availableClasses, classId]);
+
   const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
 
   const [drafts, setDrafts] = useState<
@@ -1092,10 +1161,10 @@ export const RemarkResultPage: React.FC = () => {
           onChange={(e) => setClassId(e.target.value)}
           className="w-full max-w-sm rounded-lg border border-slate-200 px-3 py-2"
         >
-          {db.classes.length === 0 ? (
+          {availableClasses.length === 0 ? (
             <option value="">No classes available</option>
           ) : (
-            db.classes.map((c) => (
+            availableClasses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
@@ -1171,9 +1240,20 @@ export const RemarkResultPage: React.FC = () => {
 
 /* 8. A-CLASS ASSESS PAGE */
 export const ClassAssessPage: React.FC = () => {
-  const { db, setActivePage } = usePortal();
+  const { db, session, currentStaff, setActivePage } = usePortal();
+  const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
+
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   return (
     <div className="space-y-5">
@@ -1195,13 +1275,13 @@ export const ClassAssessPage: React.FC = () => {
         </button>
       </div>
 
-      {db.classes.length === 0 ? (
+      {availableClasses.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
-          No classes created yet. Add classes under Admin Panel → Class first.
+          No classes assigned yet. Contact the administrator.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {db.classes.map((cls) => {
+          {availableClasses.map((cls) => {
             const summary = computeClassResults(db, activeSession, activeTerm, cls.id);
             const pct =
               cls.subjectIds.length > 0 && summary

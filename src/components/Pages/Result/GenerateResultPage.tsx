@@ -26,15 +26,26 @@ export const GenerateResultPage: React.FC = () => {
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
 
+  const currentStaff = usePortal().currentStaff;
+  const availableClasses = useMemo(() => {
+    if (canPublish) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, canPublish, currentStaff]);
+
   const classSummaries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return db.classes
+    return availableClasses
       .map((c) => computeClassResults(db, activeSession, activeTerm, c.id))
       .filter((item): item is ComputedClassSummary => Boolean(item))
       .filter((item) =>
         !q ? true : item.schoolClass.name.toLowerCase().includes(q)
       );
-  }, [db, activeSession, activeTerm, search]);
+  }, [db, activeSession, activeTerm, search, availableClasses]);
 
   return (
     <div className="space-y-5">

@@ -65,8 +65,20 @@ export const SubjectAssessPage: React.FC = () => {
   const [draftScores, setDraftScores] = useState<Record<string, StudentScoreEntry>>({});
   const [viewTarget, setViewTarget] = useState<AssessRow | null>(null);
 
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
   // By-Student Result Input State
-  const [selectedStudentClassId, setSelectedStudentClassId] = useState(db.classes[0]?.id || '');
+  const [selectedStudentClassId, setSelectedStudentClassId] = useState(
+    availableClasses[0]?.id || db.classes[0]?.id || ''
+  );
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [studentDraftScores, setStudentDraftScores] = useState<Record<string, StudentScoreEntry>>(
     {}
@@ -74,12 +86,12 @@ export const SubjectAssessPage: React.FC = () => {
 
   // Ensure valid class selected for By-Student mode
   useEffect(() => {
-    if (!selectedStudentClassId || !db.classes.some((c) => c.id === selectedStudentClassId)) {
-      if (db.classes[0]) {
-        setSelectedStudentClassId(db.classes[0].id);
+    if (!selectedStudentClassId || !availableClasses.some((c) => c.id === selectedStudentClassId)) {
+      if (availableClasses[0]) {
+        setSelectedStudentClassId(availableClasses[0].id);
       }
     }
-  }, [db.classes, selectedStudentClassId]);
+  }, [availableClasses, selectedStudentClassId]);
 
   const studentsInSelectedClass = useMemo(() => {
     return db.students
@@ -116,16 +128,6 @@ export const SubjectAssessPage: React.FC = () => {
     }
     setStudentDraftScores(next);
   }, [selectedStudent, selectedStudentClass, db.scoreSheets, activeSession, activeTerm]);
-
-  const availableClasses = useMemo(() => {
-    if (isAdmin) return db.classes;
-    if (!currentStaff) return [];
-    return db.classes.filter(
-      (c) =>
-        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
-        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
-    );
-  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   const rows: AssessRow[] = useMemo(() => {
     const list: AssessRow[] = [];
@@ -446,32 +448,34 @@ export const SubjectAssessPage: React.FC = () => {
         </div>
 
         {/* Mode Switcher */}
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
-          <button
-            type="button"
-            onClick={() => setEntryMode('by-subject')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              entryMode === 'by-subject'
-                ? 'bg-[#52C4A9] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            Class Result (By Subject)
-          </button>
-          <button
-            type="button"
-            onClick={() => setEntryMode('by-student')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              entryMode === 'by-student'
-                ? 'bg-[#52C4A9] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Student Result Input (Per Student)
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setEntryMode('by-subject')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                entryMode === 'by-subject'
+                  ? 'bg-[#52C4A9] text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Class Result (By Subject)
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode('by-student')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                entryMode === 'by-student'
+                  ? 'bg-[#52C4A9] text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              Student Result Input (Per Student)
+            </button>
+          </div>
+        )}
       </div>
 
       {entryMode === 'by-subject' ? (
@@ -703,10 +707,10 @@ export const SubjectAssessPage: React.FC = () => {
                 onChange={(e) => setSelectedStudentClassId(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-teal-500 focus:outline-none"
               >
-                {db.classes.length === 0 ? (
+                {availableClasses.length === 0 ? (
                   <option value="">No classes available</option>
                 ) : (
-                  db.classes.map((c) => (
+                  availableClasses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.group})
                     </option>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Lock, Printer, Search, Users } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { GradeRule, OfficialBehaviourTraits, ScoreComponentConfig, TermName } from '../../../types/portal';
@@ -498,19 +498,30 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 };
 
 export const CheckResultPage: React.FC = () => {
-  const { db, setActivePage } = usePortal();
+  const { db, session: authSession, currentStaff, setActivePage } = usePortal();
+  const isAdmin = authSession?.role === 'admin';
+
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   const [session, setSession] = useState(db.schoolInfo.activeSession);
   const [term, setTerm] = useState<TermName>(db.schoolInfo.activeTerm);
 
   const initialGeneratedClassId = useMemo(() => {
-    const firstGen = db.classes.find(
+    const firstGen = availableClasses.find(
       (c) =>
         computeClassResults(db, db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
           ?.isGenerated
     );
-    return firstGen?.id || db.classes[0]?.id || '';
-  }, [db]);
+    return firstGen?.id || availableClasses[0]?.id || '';
+  }, [db, availableClasses]);
 
   const [classId, setClassId] = useState(initialGeneratedClassId);
   const [studentId, setStudentId] = useState(db.students[0]?.id || '');
@@ -519,7 +530,7 @@ export const CheckResultPage: React.FC = () => {
 
   const classStatusById = useMemo(() => {
     const map: Record<string, { isComplete: boolean; isGenerated: boolean }> = {};
-    for (const c of db.classes) {
+    for (const c of availableClasses) {
       const s = computeClassResults(db, session, term, c.id);
       map[c.id] = {
         isComplete: Boolean(s?.isComplete),
@@ -527,7 +538,13 @@ export const CheckResultPage: React.FC = () => {
       };
     }
     return map;
-  }, [db, session, term]);
+  }, [db, session, term, availableClasses]);
+
+  useEffect(() => {
+    if (availableClasses.length > 0 && !availableClasses.some((c) => c.id === classId)) {
+      setClassId(availableClasses[0].id);
+    }
+  }, [availableClasses, classId]);
 
   const classStudents = useMemo(
     () => db.students.filter((s) => s.classId === classId && s.mode === 'Active'),
@@ -540,8 +557,9 @@ export const CheckResultPage: React.FC = () => {
     if (!q) return;
     const found = db.students.find(
       (s) =>
-        s.serialNumber.toLowerCase() === q ||
-        getStudentFullName(s).toLowerCase().includes(q)
+        availableClasses.some((c) => c.id === s.classId) &&
+        (s.serialNumber.toLowerCase() === q ||
+          getStudentFullName(s).toLowerCase().includes(q))
     );
     if (found) {
       setClassId(found.classId);
@@ -674,10 +692,10 @@ export const CheckResultPage: React.FC = () => {
             onChange={(e) => setClassId(e.target.value)}
             className="w-full rounded border border-slate-200 px-2.5 py-2"
           >
-            {db.classes.length === 0 ? (
+            {availableClasses.length === 0 ? (
               <option value="">No classes available</option>
             ) : (
-              db.classes.map((c) => {
+              availableClasses.map((c) => {
                 const st = classStatusById[c.id];
                 return (
                   <option key={c.id} value={c.id}>
@@ -888,10 +906,33 @@ export const CheckResultPage: React.FC = () => {
 };
 
 export const TranscriptPage: React.FC = () => {
-  const { db } = usePortal();
-  const [studentId, setStudentId] = useState(db.students[0]?.id || '');
+  const { db, session: authSession, currentStaff } = usePortal();
+  const isAdmin = authSession?.role === 'admin';
 
-  const student = db.students.find((s) => s.id === studentId);
+  const availableStudents = useMemo(() => {
+    if (isAdmin) return db.students.filter((s) => s.mode === 'Active');
+    if (!currentStaff) return [];
+    const staffClassIds = db.classes
+      .filter(
+        (c) =>
+          db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+          db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+      )
+      .map((c) => c.id);
+    return db.students.filter(
+      (s) => s.mode === 'Active' && staffClassIds.includes(s.classId)
+    );
+  }, [db.students, db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const [studentId, setStudentId] = useState(availableStudents[0]?.id || '');
+
+  useEffect(() => {
+    if (availableStudents.length > 0 && !availableStudents.some((s) => s.id === studentId)) {
+      setStudentId(availableStudents[0].id);
+    }
+  }, [availableStudents, studentId]);
+
+  const student = availableStudents.find((s) => s.id === studentId);
   const cls = student ? db.classes.find((c) => c.id === student.classId) : null;
 
   const terms: TermName[] = ['1st Term', '2nd Term', '3rd Term'];
@@ -968,10 +1009,10 @@ export const TranscriptPage: React.FC = () => {
           onChange={(e) => setStudentId(e.target.value)}
           className="w-full max-w-md rounded-lg border border-slate-200 px-3 py-2 text-sm"
         >
-          {db.students.length === 0 ? (
-            <option value="">No students admitted yet</option>
+          {availableStudents.length === 0 ? (
+            <option value="">No students in assigned classes</option>
           ) : (
-            db.students.map((s) => (
+            availableStudents.map((s) => (
               <option key={s.id} value={s.id}>
                 {getStudentFullName(s)} ({s.serialNumber})
               </option>

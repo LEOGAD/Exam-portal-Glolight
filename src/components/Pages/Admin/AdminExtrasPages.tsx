@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Download,
   Heart,
@@ -1115,22 +1115,62 @@ const makeBlankQuestion = (): DraftQuestion => ({
 });
 
 export const CbtPage: React.FC = () => {
-  const { db, saveCbtAssessment, deleteCbtAssessment, showToast } = usePortal();
+  const { db, session, currentStaff, saveCbtAssessment, deleteCbtAssessment, showToast } = usePortal();
+  const isAdmin = session?.role === 'admin';
+
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
   const [title, setTitle] = useState('');
-  const [classId, setClassId] = useState(db.classes[0]?.id || '');
-  const [subjectId, setSubjectId] = useState(db.subjects[0]?.id || '');
+  const [classId, setClassId] = useState(availableClasses[0]?.id || db.classes[0]?.id || '');
+
+  const cls = db.classes.find((c) => c.id === classId);
+
+  const availableSubjects = useMemo(() => {
+    if (!cls) return [];
+    const classSubs = cls.subjectIds
+      .map((id) => db.subjects.find((s) => s.id === id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    if (isAdmin) return classSubs;
+    if (!currentStaff) return [];
+    const isClassTeacher = db.classTeacherAllocations.some(
+      (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+    );
+    if (isClassTeacher) return classSubs;
+    return classSubs.filter((s) =>
+      db.subjectAllocations.some(
+        (sa) => sa.classId === classId && sa.subjectId === s.id && sa.staffId === currentStaff.id
+      )
+    );
+  }, [cls, classId, db.subjects, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
+  const [subjectId, setSubjectId] = useState(availableSubjects[0]?.id || '');
   const [duration, setDuration] = useState(30);
   const [questions, setQuestions] = useState<DraftQuestion[]>([makeBlankQuestion()]);
   const [previewTest, setPreviewTest] = useState<CbtAssessment | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [submittedScore, setSubmittedScore] = useState<number | null>(null);
 
-  const selectedClassId = db.classes.some((c) => c.id === classId)
+  const selectedClassId = availableClasses.some((c) => c.id === classId)
     ? classId
-    : db.classes[0]?.id || '';
-  const selectedSubjectId = db.subjects.some((s) => s.id === subjectId)
+    : availableClasses[0]?.id || '';
+  const selectedSubjectId = availableSubjects.some((s) => s.id === subjectId)
     ? subjectId
-    : db.subjects[0]?.id || '';
+    : availableSubjects[0]?.id || '';
+
+  const visibleCbtAssessments = useMemo(() => {
+    if (isAdmin) return db.cbtAssessments;
+    return db.cbtAssessments.filter((cbt) =>
+      availableClasses.some((c) => c.id === cbt.classId)
+    );
+  }, [db.cbtAssessments, availableClasses, isAdmin]);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1186,13 +1226,18 @@ export const CbtPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <select
               value={selectedClassId}
-              onChange={(e) => setClassId(e.target.value)}
+              onChange={(e) => {
+                setClassId(e.target.value);
+                const newCls = db.classes.find((c) => c.id === e.target.value);
+                const firstSub = newCls?.subjectIds[0] || '';
+                setSubjectId(firstSub);
+              }}
               className="w-full rounded-lg border border-slate-200 px-3 py-2"
             >
-              {db.classes.length === 0 ? (
+              {availableClasses.length === 0 ? (
                 <option value="">No classes available</option>
               ) : (
-                db.classes.map((c) => (
+                availableClasses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -1204,10 +1249,10 @@ export const CbtPage: React.FC = () => {
               onChange={(e) => setSubjectId(e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2"
             >
-              {db.subjects.length === 0 ? (
+              {availableSubjects.length === 0 ? (
                 <option value="">No subjects available</option>
               ) : (
-                db.subjects.map((s) => (
+                availableSubjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
                   </option>
@@ -1337,12 +1382,12 @@ export const CbtPage: React.FC = () => {
         </form>
 
         <div className="lg:col-span-7 space-y-4">
-          {db.cbtAssessments.length === 0 ? (
+          {visibleCbtAssessments.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
               No CBT assessments created yet. Add classes and subjects first, then build an exam on the left.
             </div>
           ) : (
-            db.cbtAssessments.map((cbt) => {
+            visibleCbtAssessments.map((cbt) => {
               const cls = db.classes.find((c) => c.id === cbt.classId);
               const sub = db.subjects.find((s) => s.id === cbt.subjectId);
               return (

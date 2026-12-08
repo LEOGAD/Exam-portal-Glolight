@@ -1,31 +1,48 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Download, Lock, Printer } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { TermName } from '../../../types/portal';
 import { computeClassResults, exportRowsToCsv, formatOrdinal } from '../../../utils/examEngine';
 
 export const BroadsheetPage: React.FC = () => {
-  const { db, setActivePage } = usePortal();
+  const { db, session: authSession, currentStaff, setActivePage } = usePortal();
+  const isAdmin = authSession?.role === 'admin';
+
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   const [session, setSession] = useState(db.schoolInfo.activeSession);
   const [term, setTerm] = useState<TermName>(db.schoolInfo.activeTerm);
   const initialGeneratedClassId = useMemo(() => {
-    const firstGen = db.classes.find(
+    const firstGen = availableClasses.find(
       (c) =>
         computeClassResults(db, db.schoolInfo.activeSession, db.schoolInfo.activeTerm, c.id)
           ?.isGenerated
     );
-    return firstGen?.id || db.classes[0]?.id || '';
-  }, [db]);
+    return firstGen?.id || availableClasses[0]?.id || '';
+  }, [db, availableClasses]);
   const [classId, setClassId] = useState(initialGeneratedClassId);
   const [subclass, setSubclass] = useState('ALL');
   const [showMatrix, setShowMatrix] = useState(false);
+
+  useEffect(() => {
+    if (availableClasses.length > 0 && !availableClasses.some((c) => c.id === classId)) {
+      setClassId(availableClasses[0].id);
+    }
+  }, [availableClasses, classId]);
 
   const selectedClass = db.classes.find((c) => c.id === classId);
 
   const classStatusById = useMemo(() => {
     const map: Record<string, { isComplete: boolean; isGenerated: boolean }> = {};
-    for (const c of db.classes) {
+    for (const c of availableClasses) {
       const s = computeClassResults(db, session, term, c.id);
       map[c.id] = {
         isComplete: Boolean(s?.isComplete),
@@ -33,7 +50,7 @@ export const BroadsheetPage: React.FC = () => {
       };
     }
     return map;
-  }, [db, session, term]);
+  }, [db, session, term, availableClasses]);
 
   const selectedClassSummary = useMemo(() => {
     if (!classId) return null;
@@ -140,10 +157,10 @@ export const BroadsheetPage: React.FC = () => {
                 }}
                 className="flex-1 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 focus:border-teal-500 focus:outline-none"
               >
-                {db.classes.length === 0 ? (
+                {availableClasses.length === 0 ? (
                   <option value="">No classes available</option>
                 ) : (
-                  db.classes.map((c) => {
+                  availableClasses.map((c) => {
                     const st = classStatusById[c.id];
                     return (
                       <option key={c.id} value={c.id}>

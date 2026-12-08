@@ -1,23 +1,40 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Award, BarChart3, Download, Lock, TrendingUp } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { computeClassResults, exportRowsToCsv, formatOrdinal } from '../../../utils/examEngine';
 
 export const ResultSummaryPage: React.FC = () => {
-  const { db } = usePortal();
+  const { db, session: authSession, currentStaff } = usePortal();
+  const isAdmin = authSession?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
 
+  const availableClasses = useMemo(() => {
+    if (isAdmin) return db.classes;
+    if (!currentStaff) return [];
+    return db.classes.filter(
+      (c) =>
+        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
+        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+    );
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+
   const [selectedClassId, setSelectedClassId] = useState(
-    db.classes[8]?.id || db.classes[0]?.id || ''
+    availableClasses[0]?.id || db.classes[0]?.id || ''
   );
+
+  useEffect(() => {
+    if (availableClasses.length > 0 && !availableClasses.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId(availableClasses[0].id);
+    }
+  }, [availableClasses, selectedClassId]);
 
   const allSummaries = useMemo(
     () =>
-      db.classes
+      availableClasses
         .map((c) => computeClassResults(db, activeSession, activeTerm, c.id))
         .filter((x): x is NonNullable<typeof x> => Boolean(x)),
-    [db, activeSession, activeTerm]
+    [db, activeSession, activeTerm, availableClasses]
   );
 
   const activeSummary = useMemo(

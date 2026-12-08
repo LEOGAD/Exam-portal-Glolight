@@ -13,6 +13,7 @@ import {
   makeSheetKey,
   makeStudentTermKey,
 } from '../../../utils/examEngine';
+import { readResizedImageDataUrl } from '../../../utils/portalSync';
 
 /* 1. GRADE SETTING PAGE */
 export const GradeSettingPage: React.FC = () => {
@@ -384,14 +385,18 @@ export const SchoolHeadSettingPage: React.FC = () => {
   const { db, updateHeadSettings, updateSchoolInfo } = usePortal();
   const [form, setForm] = useState(db.headSettings);
 
-  const handleStampUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleStampUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      updateSchoolInfo({ stampUrl: String(reader.result || '') });
-    };
-    reader.readAsDataURL(file);
+    const dataUrl = await readResizedImageDataUrl(file, 480);
+    if (dataUrl) updateSchoolInfo({ stampUrl: dataUrl });
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const dataUrl = await readResizedImageDataUrl(file, 420);
+    if (dataUrl) updateSchoolInfo({ logoUrl: dataUrl });
   };
 
   return (
@@ -399,7 +404,7 @@ export const SchoolHeadSettingPage: React.FC = () => {
       <div>
         <h1 className="font-display text-xl font-bold text-slate-800">School Head Setting</h1>
         <p className="mt-0.5 text-xs text-slate-500">
-          Configure Principal / Head of School identity, official stamp with signature image, and automatic remark brackets.
+          Configure Principal / Head of School identity, School Logo, Official Stamp with Signature, and automatic remark brackets.
         </p>
       </div>
 
@@ -444,49 +449,92 @@ export const SchoolHeadSettingPage: React.FC = () => {
           </label>
         </div>
 
-        {/* School Stamp with Signature Upload */}
-        <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="font-bold text-slate-800">
-                Official School Stamp with Signature (Appears on Result Sheets)
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Upload a scanned/transparent PNG or JPG image of your school stamp &amp; authorized signature.
-              </p>
+        {/* School Logo & School Stamp with Signature Uploads */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-800">School Logo / Crest</p>
+                <p className="text-[11px] text-slate-500">
+                  Shown on Report Sheets, Login Page, and Dashboard.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white hover:bg-slate-900 cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" />
+                  {db.schoolInfo.logoUrl ? 'Change Logo' : 'Upload Logo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLogoUpload}
+                    className="hidden"
+                  />
+                </label>
+                {db.schoolInfo.logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateSchoolInfo({ logoUrl: '' })}
+                    className="rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700 cursor-pointer">
-                <Upload className="h-3.5 w-3.5" />
-                {db.schoolInfo.stampUrl ? 'Replace Stamp Image' : 'Upload Stamp + Signature'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleStampUpload}
-                  className="hidden"
+            {db.schoolInfo.logoUrl && (
+              <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-white p-3">
+                <img
+                  src={db.schoolInfo.logoUrl}
+                  alt="School Logo Preview"
+                  className="h-20 w-20 object-contain"
                 />
-              </label>
-              {db.schoolInfo.stampUrl && (
-                <button
-                  type="button"
-                  onClick={() => updateSchoolInfo({ stampUrl: '' })}
-                  className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
-                >
-                  Remove
-                </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
-          {db.schoolInfo.stampUrl && (
-            <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-white p-3">
-              <img
-                src={db.schoolInfo.stampUrl}
-                alt="School Stamp with Signature Preview"
-                className="h-24 max-w-[200px] object-contain"
-              />
+          <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-800">
+                  Official School Stamp with Signature
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Appears at the bottom of every Result Sheet.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700 cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" />
+                  {db.schoolInfo.stampUrl ? 'Replace Stamp' : 'Upload Stamp + Sign'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleStampUpload}
+                    className="hidden"
+                  />
+                </label>
+                {db.schoolInfo.stampUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateSchoolInfo({ stampUrl: '' })}
+                    className="rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
-          )}
+
+            {db.schoolInfo.stampUrl && (
+              <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-white p-3">
+                <img
+                  src={db.schoolInfo.stampUrl}
+                  alt="School Stamp with Signature Preview"
+                  className="h-20 max-w-[180px] object-contain"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2 pt-2">

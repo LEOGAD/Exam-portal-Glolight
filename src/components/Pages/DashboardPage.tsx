@@ -97,13 +97,22 @@ export const DashboardPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header Row */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-800">
-            {db.schoolInfo.name}
-          </h1>
-          <p className="mt-1 text-xs font-medium tracking-wide text-slate-500">
-            {db.schoolInfo.address}
-          </p>
+        <div className="flex items-center gap-3.5">
+          {db.schoolInfo.logoUrl && (
+            <img
+              src={db.schoolInfo.logoUrl}
+              alt={db.schoolInfo.name}
+              className="h-12 w-12 rounded-lg border border-slate-200 bg-white object-contain p-1 shrink-0"
+            />
+          )}
+          <div>
+            <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-800">
+              {db.schoolInfo.name}
+            </h1>
+            <p className="mt-1 text-xs font-medium tracking-wide text-slate-500">
+              {db.schoolInfo.address}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">

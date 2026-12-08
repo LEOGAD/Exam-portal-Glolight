@@ -12,6 +12,7 @@ import {
 import { usePortal } from '../../../context/PortalContext';
 import { CbtAssessment, TermName } from '../../../types/portal';
 import { getStudentFullName } from '../../../utils/examEngine';
+import { readResizedImageDataUrl } from '../../../utils/portalSync';
 
 /* 1. NEXT TERM PAGE */
 export const NextTermPage: React.FC = () => {
@@ -521,20 +522,17 @@ export const SettingsPage: React.FC = () => {
   const [stampUrl, setStampUrl] = useState(db.schoolInfo.stampUrl || '');
   const [newSess, setNewSess] = useState('');
 
-  const handleImageUpload = (
+  const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     field: 'logoUrl' | 'stampUrl',
     setter: (val: string) => void
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      setter(dataUrl);
-      updateSchoolInfo({ [field]: dataUrl });
-    };
-    reader.readAsDataURL(file);
+    const dataUrl = await readResizedImageDataUrl(file, field === 'logoUrl' ? 420 : 480);
+    if (!dataUrl) return;
+    setter(dataUrl);
+    updateSchoolInfo({ [field]: dataUrl });
   };
 
   const handleExportBackup = () => {

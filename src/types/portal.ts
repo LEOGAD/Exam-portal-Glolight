@@ -1,4 +1,30 @@
-export type ClassGroup = 'NURSERY' | 'PRIMARY' | 'SECONDARY';
+export type ClassGroup = 'NURSERY' | 'PRIMARY' | 'JUNIOR' | 'SENIOR' | 'SECONDARY';
+
+export type SubjectGroup =
+  | 'NURSERY'
+  | 'PRIMARY'
+  | 'JUNIOR'
+  | 'SENIOR'
+  | 'SECONDARY'
+  | 'NURSERY & PRIMARY'
+  | 'PRIMARY & SECONDARY'
+  | 'JUNIOR & SENIOR'
+  | 'PRIMARY, JUNIOR & SENIOR'
+  | 'NURSERY, PRIMARY, JUNIOR & SENIOR'
+  | 'NURSERY, PRIMARY & SECONDARY'
+  | 'BOTH'
+  | 'ALL';
+
+export function doesSubjectMatchClassGroup(subjectGroup: string, classGroup: ClassGroup): boolean {
+  const sg = (subjectGroup || 'BOTH').toUpperCase();
+  const cg = classGroup.toUpperCase();
+  if (sg === 'BOTH' || sg === 'ALL' || sg === 'NURSERY, PRIMARY, JUNIOR & SENIOR' || sg === 'NURSERY, PRIMARY & SECONDARY') return true;
+  if (sg === cg) return true;
+  if ((cg === 'JUNIOR' || cg === 'SENIOR') && (sg === 'SECONDARY' || sg === 'JUNIOR & SENIOR')) return true;
+  if (sg.includes(cg)) return true;
+  return false;
+}
+
 export type TermName = '1st Term' | '2nd Term' | '3rd Term';
 export type UserRole = 'admin' | 'staff';
 
@@ -122,7 +148,7 @@ export interface Subject {
   id: string;
   name: string;
   shortForm: string;
-  group: 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH';
+  group: SubjectGroup;
 }
 
 export interface SubjectAllocation {

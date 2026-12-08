@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, Edit3, Plus, Search, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { Subject } from '../../../types/portal';
+import { Subject, SubjectGroup, doesSubjectMatchClassGroup } from '../../../types/portal';
 
 export const SubjectsPage: React.FC = () => {
   const { db, addSubject, updateSubject, deleteSubject, setActivePage } = usePortal();
 
-  const [groupFilter, setGroupFilter] = useState<'ALL' | 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH'>('ALL');
+  const [groupFilter, setGroupFilter] = useState<'ALL' | SubjectGroup>('ALL');
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(10);
@@ -16,12 +16,16 @@ export const SubjectsPage: React.FC = () => {
   const [editing, setEditing] = useState<Subject | null>(null);
   const [subName, setSubName] = useState('');
   const [shortForm, setShortForm] = useState('');
-  const [group, setGroup] = useState<'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH'>('BOTH');
+  const [group, setGroup] = useState<SubjectGroup>('BOTH');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return db.subjects.filter((s) => {
-      if (groupFilter !== 'ALL' && s.group !== groupFilter) return false;
+      if (groupFilter !== 'ALL') {
+        if (s.group !== groupFilter && !doesSubjectMatchClassGroup(s.group, groupFilter as any)) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         s.name.toLowerCase().includes(q) ||
@@ -106,7 +110,7 @@ export const SubjectsPage: React.FC = () => {
                   onClick={() => setGroupMenuOpen(false)}
                 />
                 <div className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-lg">
-                  {(['ALL', 'BOTH', 'NURSERY', 'PRIMARY', 'SECONDARY'] as const).map((g) => (
+                  {(['ALL', 'BOTH', 'NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'SECONDARY', 'NURSERY & PRIMARY', 'PRIMARY & SECONDARY', 'JUNIOR & SENIOR', 'PRIMARY, JUNIOR & SENIOR', 'NURSERY, PRIMARY, JUNIOR & SENIOR'] as const).map((g) => (
                     <button
                       key={g}
                       type="button"
@@ -342,13 +346,20 @@ export const SubjectsPage: React.FC = () => {
                 <label className="block font-semibold text-slate-700 mb-1">Group</label>
                 <select
                   value={group}
-                  onChange={(e) => setGroup(e.target.value as 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH')}
+                  onChange={(e) => setGroup(e.target.value as SubjectGroup)}
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                 >
-                  <option value="BOTH">BOTH</option>
+                  <option value="BOTH">BOTH (All Sections)</option>
                   <option value="NURSERY">NURSERY</option>
-                  <option value="PRIMARY">PRIMARY</option>
-                  <option value="SECONDARY">SECONDARY</option>
+                  <option value="PRIMARY">PRIMARY (Basic)</option>
+                  <option value="JUNIOR">JUNIOR SECONDARY</option>
+                  <option value="SENIOR">SENIOR SECONDARY</option>
+                  <option value="SECONDARY">SECONDARY (Junior & Senior)</option>
+                  <option value="NURSERY & PRIMARY">NURSERY & PRIMARY</option>
+                  <option value="PRIMARY & SECONDARY">PRIMARY & SECONDARY</option>
+                  <option value="JUNIOR & SENIOR">JUNIOR & SENIOR</option>
+                  <option value="PRIMARY, JUNIOR & SENIOR">PRIMARY, JUNIOR & SENIOR</option>
+                  <option value="NURSERY, PRIMARY, JUNIOR & SENIOR">NURSERY, PRIMARY, JUNIOR & SENIOR</option>
                 </select>
               </div>
               <div className="flex justify-end gap-2 pt-2">

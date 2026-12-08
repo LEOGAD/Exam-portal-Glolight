@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { StudentScoreEntry } from '../../../types/portal';
+import { ClassGroup, StudentScoreEntry } from '../../../types/portal';
 import {
   computeEntryTotal,
   doesStudentOfferSubject,
@@ -28,7 +28,7 @@ import {
 interface AssessRow {
   classId: string;
   className: string;
-  classGroup: 'NURSERY' | 'PRIMARY' | 'SECONDARY';
+  classGroup: ClassGroup;
   subjectId: string;
   subjectName: string;
   status: 'Not Submitted' | 'Draft' | 'Submitted';

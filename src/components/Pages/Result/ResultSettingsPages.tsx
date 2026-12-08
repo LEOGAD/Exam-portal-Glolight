@@ -39,7 +39,7 @@ export const GradeSettingPage: React.FC = () => {
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs">
-            {(['NURSERY', 'PRIMARY', 'SECONDARY'] as ClassGroup[]).map((g) => (
+            {(['NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'SECONDARY'] as ClassGroup[]).map((g) => (
               <button
                 key={g}
                 type="button"
@@ -211,7 +211,7 @@ export const ScoreSettingPage: React.FC = () => {
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-5 max-w-2xl">
         <div className="flex items-center justify-between">
           <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs">
-            {(['NURSERY', 'PRIMARY', 'SECONDARY'] as ClassGroup[]).map((g) => (
+            {(['NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'SECONDARY'] as ClassGroup[]).map((g) => (
               <button
                 key={g}
                 type="button"

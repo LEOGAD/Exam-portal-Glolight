@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { ClassGroup, SchoolClass, TermName } from '../../../types/portal';
+import { ClassGroup, SchoolClass, TermName, doesSubjectMatchClassGroup } from '../../../types/portal';
 
 export const ClassesPage: React.FC = () => {
   const {
@@ -227,6 +227,8 @@ export const ClassesPage: React.FC = () => {
                             >
                               <option value="NURSERY">NURSERY</option>
                               <option value="PRIMARY">PRIMARY</option>
+                              <option value="JUNIOR">JUNIOR</option>
+                              <option value="SENIOR">SENIOR</option>
                               <option value="SECONDARY">SECONDARY</option>
                             </select>
                             <button
@@ -385,6 +387,8 @@ export const ClassesPage: React.FC = () => {
                 >
                   <option value="NURSERY">NURSERY</option>
                   <option value="PRIMARY">PRIMARY</option>
+                  <option value="JUNIOR">JUNIOR</option>
+                  <option value="SENIOR">SENIOR</option>
                   <option value="SECONDARY">SECONDARY</option>
                 </select>
               </div>
@@ -637,7 +641,7 @@ export const ClassesPage: React.FC = () => {
                       db.subjects
                         .filter(
                           (s) =>
-                            s.group === 'BOTH' || s.group === allocateModalCls.group
+                            doesSubjectMatchClassGroup(s.group, allocateModalCls.group)
                         )
                         .map((s) => s.id)
                     )

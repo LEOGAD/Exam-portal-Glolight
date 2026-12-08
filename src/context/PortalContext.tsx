@@ -22,6 +22,7 @@ import {
   StudentResultSetting,
   StudentScoreEntry,
   Subject,
+  SubjectGroup,
   TermName,
 } from '../types/portal';
 import {
@@ -135,7 +136,7 @@ interface PortalContextValue {
   removeSubclassFromClass: (classId: string, subclassName: string) => void;
   toggleClassTerm: (classId: string, term: TermName) => void;
   updateClassSubjects: (classId: string, subjectIds: string[]) => void;
-  addSubject: (name: string, shortForm: string, group: 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH') => Subject;
+  addSubject: (name: string, shortForm: string, group: SubjectGroup) => Subject;
   updateSubject: (id: string, patch: Partial<Subject>) => void;
   deleteSubject: (id: string) => void;
 
@@ -1217,7 +1218,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addSubject = (
     name: string,
     shortForm: string,
-    group: 'NURSERY' | 'PRIMARY' | 'SECONDARY' | 'BOTH'
+    group: SubjectGroup
   ): Subject => {
     const newSubject: Subject = {
       id: `sub-${Date.now()}`,

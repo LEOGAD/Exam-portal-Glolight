@@ -309,13 +309,12 @@ function loadInitialActivePage(): PortalPageId {
 }
 
 async function pushDbToServer(data: PortalDatabase): Promise<{ ok: boolean; error?: string }> {
-  let supabaseError: string | undefined;
   if (isSupabaseClientConfigured()) {
     const res = await upsertPortalDbToSupabase(data);
     if (res.ok) {
       return { ok: true };
     }
-    supabaseError = res.error;
+    return { ok: false, error: res.error || 'Failed to save to Supabase.' };
   }
   try {
     const res = await fetch('/api/portal-db', {
@@ -329,17 +328,15 @@ async function pushDbToServer(data: PortalDatabase): Promise<{ ok: boolean; erro
         const body = (await res.json()) as { error?: string };
         if (body?.error) apiError = body.error;
       } catch {
-        // Response may be HTML on static hosts like Netlify
+        // Response may be HTML on static hosts like Vercel/Netlify
       }
-      return { ok: false, error: supabaseError || apiError };
+      return { ok: false, error: apiError };
     }
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error:
-        supabaseError ||
-        (err instanceof Error ? err.message : 'Unable to reach database server'),
+      error: err instanceof Error ? err.message : 'Unable to reach database server',
     };
   }
 }

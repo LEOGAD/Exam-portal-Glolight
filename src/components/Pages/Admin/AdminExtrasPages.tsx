@@ -564,6 +564,7 @@ export const SettingsPage: React.FC = () => {
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   return (
@@ -801,7 +802,7 @@ export const SettingsPage: React.FC = () => {
                 Import JSON Backup
                 <input
                   type="file"
-                  accept="application/json"
+                  accept=".json,application/json"
                   onChange={handleImportBackup}
                   className="hidden"
                 />

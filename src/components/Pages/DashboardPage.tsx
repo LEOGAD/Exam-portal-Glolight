@@ -136,12 +136,25 @@ export const DashboardPage: React.FC = () => {
             />
           )}
           <div>
-            <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-800">
-              {db.schoolInfo.name}
-            </h1>
-            <p className="mt-1 text-xs font-medium tracking-wide text-slate-500">
-              {db.schoolInfo.address}
-            </p>
+            {!isAdmin && currentStaff ? (
+              <div className="space-y-0.5">
+                <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-800">
+                  You are welcome, <span className="text-teal-700">{currentStaff.fullName}</span>, good to see you again!
+                </h1>
+                <p className="text-xs font-medium text-slate-500">
+                  {db.schoolInfo.name} · Staff Portal
+                </p>
+              </div>
+            ) : (
+              <>
+                <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-800">
+                  {db.schoolInfo.name}
+                </h1>
+                <p className="mt-1 text-xs font-medium tracking-wide text-slate-500">
+                  {db.schoolInfo.address}
+                </p>
+              </>
+            )}
           </div>
         </div>
 

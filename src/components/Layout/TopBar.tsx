@@ -32,21 +32,9 @@ export const TopBar: React.FC = () => {
   };
 
   return (
-    <header className="no-print sticky top-0 z-40 flex h-14 w-full items-center justify-between gap-4 bg-[#0B0F17] px-4 text-white shadow-sm">
+    <header className="no-print sticky top-0 z-40 flex h-14 w-full items-center justify-between gap-2.5 bg-[#0B0F17] px-3 sm:px-4 text-white shadow-sm">
       {/* Left: Brand & Sidebar Toggle */}
-      <div className="flex items-center gap-5 shrink-0">
-        <button
-          type="button"
-          onClick={() => setActivePage('dashboard')}
-          className="inline-flex items-baseline gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <span className="font-display text-base sm:text-lg font-extrabold tracking-[0.14em] text-[#2DD4BF]">
-            GLOLIGHT
-          </span>
-          <span className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
-            by Leo
-          </span>
-        </button>
+      <div className="flex items-center gap-2 sm:gap-4 shrink-0">
         <button
           type="button"
           onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -55,24 +43,36 @@ export const TopBar: React.FC = () => {
         >
           <Menu className="h-5 w-5" />
         </button>
+        <button
+          type="button"
+          onClick={() => setActivePage('dashboard')}
+          className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <span className="font-display text-sm sm:text-lg font-extrabold tracking-[0.1em] text-[#2DD4BF]">
+            GLOLIGHT
+          </span>
+          <span className="hidden xs:inline text-[10px] sm:text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+            by Leo
+          </span>
+        </button>
       </div>
 
       {/* Center: Command Palette Search Bar */}
-      <div className="flex-1 max-w-md mx-auto">
+      <div className="flex-1 max-w-xs sm:max-w-md mx-2">
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="flex w-full items-center justify-between gap-3 rounded-full border-2 border-[#2DD4BF]/70 bg-white px-2.5 py-1 text-left shadow-[0_0_16px_rgba(45,212,191,0.22)] hover:border-[#2DD4BF] transition-all cursor-pointer"
+          className="flex w-full items-center justify-between gap-2 rounded-full border-2 border-[#2DD4BF]/70 bg-white px-2.5 py-1 text-left shadow-[0_0_12px_rgba(45,212,191,0.22)] hover:border-[#2DD4BF] transition-all cursor-pointer"
         >
-          <span className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#20C997] text-white">
-              <Search className="h-3.5 w-3.5" />
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#20C997] text-white">
+              <Search className="h-3 w-3" />
             </span>
-            <span className="text-xs font-medium text-slate-500 truncate">
-              Jump to any page
+            <span className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+              Jump to page...
             </span>
           </span>
-          <kbd className="hidden sm:inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-500 shrink-0">
+          <kbd className="hidden md:inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-500 shrink-0">
             Ctrl K
           </kbd>
         </button>

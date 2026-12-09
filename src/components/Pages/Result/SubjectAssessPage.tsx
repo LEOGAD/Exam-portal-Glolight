@@ -516,7 +516,7 @@ export const SubjectAssessPage: React.FC = () => {
     if (!inputTarget || !modalDirty || inputTarget.isGenerated) return;
     const timer = window.setTimeout(() => {
       flushModalAutoSave();
-    }, 400);
+    }, 180);
     return () => window.clearTimeout(timer);
   }, [inputTarget, modalDirty, draftScores, flushModalAutoSave]);
 
@@ -758,7 +758,7 @@ export const SubjectAssessPage: React.FC = () => {
     }
     const timer = window.setTimeout(() => {
       flushStudentAutoSave();
-    }, 350);
+    }, 180);
     return () => window.clearTimeout(timer);
   }, [
     entryMode,

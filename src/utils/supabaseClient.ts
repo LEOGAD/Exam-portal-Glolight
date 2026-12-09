@@ -3,9 +3,9 @@ import { PortalDatabase } from '../types/portal';
 
 const PORTAL_TABLE = 'portal_state';
 const PORTAL_ROW_ID = 'main';
-const VERSION_TIMEOUT_MS = 15_000;
-const READ_TIMEOUT_MS = 30_000;
-const WRITE_TIMEOUT_MS = 45_000;
+const VERSION_TIMEOUT_MS = 3_500;
+const READ_TIMEOUT_MS = 10_000;
+const WRITE_TIMEOUT_MS = 10_000;
 
 function normalizeSupabaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -298,6 +298,7 @@ export async function upsertPortalDbToSupabase(
 
 let syncChannel: RealtimeChannel | null = null;
 let syncChannelSubscribed = false;
+let pendingBroadcastVer = 0;
 
 export async function broadcastPortalSync(updatedAtNum: number): Promise<void> {
   const sb = getSupabaseClient();
@@ -311,22 +312,7 @@ export async function broadcastPortalSync(updatedAtNum: number): Promise<void> {
       });
       return;
     }
-    const tempChannel = sb.channel('portal_state_global_sync');
-    tempChannel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        void tempChannel
-          .send({
-            type: 'broadcast',
-            event: 'db_sync',
-            payload: { ver: updatedAtNum },
-          })
-          .finally(() => {
-            setTimeout(() => {
-              void sb.removeChannel(tempChannel);
-            }, 300);
-          });
-      }
-    });
+    pendingBroadcastVer = Math.max(pendingBroadcastVer, updatedAtNum);
   } catch {
     // Broadcast is best-effort; version polling remains active as guarantee
   }
@@ -373,6 +359,15 @@ export function subscribePortalDbChanges(
     })
     .subscribe((status) => {
       syncChannelSubscribed = status === 'SUBSCRIBED';
+      if (syncChannelSubscribed && pendingBroadcastVer > 0) {
+        const verToSend = pendingBroadcastVer;
+        pendingBroadcastVer = 0;
+        void channel.send({
+          type: 'broadcast',
+          event: 'db_sync',
+          payload: { ver: verToSend },
+        });
+      }
     });
 
   syncChannel = channel;

@@ -99,7 +99,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
   const handlePassportUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const resized = await readResizedImageDataUrl(file, 180, 'image/jpeg');
+    const resized = await readResizedImageDataUrl(file, 96, 'image/jpeg', 3_200);
     if (resized) {
       setPassportUrl(resized);
     }

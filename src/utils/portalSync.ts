@@ -206,40 +206,92 @@ export function parseStaffInviteHash(hash: string): StaffInviteBundle | null {
   return null;
 }
 
-function encodeCanvasSmart(
+function encodeCanvasAtQuality(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
   preferredMime: 'image/png' | 'image/jpeg',
-  jpegQuality: number
+  quality: number
 ): string {
-  if (preferredMime === 'image/jpeg') {
-    return canvas.toDataURL('image/jpeg', jpegQuality);
+  const candidates: string[] = [];
+  try {
+    const webp = canvas.toDataURL('image/webp', quality);
+    if (webp.startsWith('data:image/webp')) {
+      candidates.push(webp);
+    }
+  } catch {
+    // WebP encoding unsupported in this browser
   }
-  // If PNG has no real transparency (e.g. scanned stamp/logo on white paper), JPEG is 8-15x smaller
+
+  if (preferredMime === 'image/jpeg') {
+    const jpg = canvas.toDataURL('image/jpeg', quality);
+    candidates.push(jpg);
+    return candidates.reduce((best, cur) => (cur.length < best.length ? cur : best), jpg);
+  }
+
+  let hasTransparency = false;
   try {
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let hasTransparency = false;
     for (let i = 3; i < imgData.length; i += 16) {
       if (imgData[i] < 245) {
         hasTransparency = true;
         break;
       }
     }
-    if (!hasTransparency) {
-      const jpgOut = canvas.toDataURL('image/jpeg', 0.82);
-      const pngOut = canvas.toDataURL('image/png');
-      return jpgOut.length < pngOut.length ? jpgOut : pngOut;
-    }
   } catch {
-    // Fallback to PNG if getImageData fails
+    // Assume opaque fallback
   }
-  return canvas.toDataURL('image/png');
+
+  if (!hasTransparency) {
+    candidates.push(canvas.toDataURL('image/jpeg', Math.min(0.55, quality + 0.08)));
+  }
+  const pngOut = canvas.toDataURL('image/png');
+  candidates.push(pngOut);
+  return candidates.reduce((best, cur) => (cur.length < best.length ? cur : best), pngOut);
+}
+
+function compressImageToTarget(
+  img: HTMLImageElement,
+  maxDim: number,
+  maxChars: number,
+  preferredMime: 'image/png' | 'image/jpeg'
+): string {
+  const steps: { dimScale: number; quality: number }[] = [
+    { dimScale: 1, quality: 0.45 },
+    { dimScale: 1, quality: 0.32 },
+    { dimScale: 0.82, quality: 0.25 },
+    { dimScale: 0.68, quality: 0.2 },
+  ];
+
+  let smallest = '';
+  for (const step of steps) {
+    const targetDim = Math.max(48, Math.round(maxDim * step.dimScale));
+    const scale = Math.min(1, targetDim / Math.max(img.width || 1, img.height || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) break;
+    if (preferredMime === 'image/jpeg') {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const out = encodeCanvasAtQuality(canvas, ctx, preferredMime, step.quality);
+    if (!smallest || out.length < smallest.length) {
+      smallest = out;
+    }
+    if (smallest.length <= maxChars) {
+      return smallest;
+    }
+  }
+  return smallest;
 }
 
 export function readResizedImageDataUrl(
   file: File,
-  maxDim = 320,
-  mimeType: 'image/png' | 'image/jpeg' = 'image/png'
+  maxDim = 160,
+  mimeType: 'image/png' | 'image/jpeg' = 'image/png',
+  maxChars = 8_000
 ): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -252,26 +304,12 @@ export function readResizedImageDataUrl(
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const maxKeepBytes = mimeType === 'image/jpeg' ? 20_000 : 65_000;
-        if (scale >= 1 && rawDataUrl.length < maxKeepBytes) {
+        if (scale >= 1 && rawDataUrl.length <= maxChars) {
           resolve(rawDataUrl);
           return;
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawDataUrl);
-          return;
-        }
-        if (mimeType === 'image/jpeg') {
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const out = encodeCanvasSmart(canvas, ctx, mimeType, 0.72);
-        resolve(out.length < rawDataUrl.length ? out : rawDataUrl);
+        const out = compressImageToTarget(img, maxDim, maxChars, mimeType);
+        resolve(out && out.length < rawDataUrl.length ? out : rawDataUrl);
       };
       img.onerror = () => resolve(rawDataUrl);
       img.src = rawDataUrl;
@@ -283,8 +321,8 @@ export function readResizedImageDataUrl(
 
 export function shrinkOversizedDataUrl(
   rawDataUrl: string,
-  maxDim = 180,
-  maxChars = 25_000,
+  maxDim = 96,
+  maxChars = 3_200,
   mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg'
 ): Promise<string> {
   if (!rawDataUrl || rawDataUrl.length <= maxChars || !rawDataUrl.startsWith('data:image/')) {
@@ -293,22 +331,8 @@ export function shrinkOversizedDataUrl(
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(rawDataUrl);
-        return;
-      }
-      if (mimeType === 'image/jpeg') {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const out = encodeCanvasSmart(canvas, ctx, mimeType, 0.68);
-      resolve(out.length < rawDataUrl.length ? out : rawDataUrl);
+      const out = compressImageToTarget(img, maxDim, maxChars, mimeType);
+      resolve(out && out.length < rawDataUrl.length ? out : rawDataUrl);
     };
     img.onerror = () => resolve(rawDataUrl);
     img.src = rawDataUrl;

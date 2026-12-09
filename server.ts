@@ -2,9 +2,12 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
+const gzipAsync = promisify(zlib.gzip);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -241,10 +244,177 @@ async function writeSupabaseDb(
   return { ok: true, payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb } };
 }
 
+function mergeEntityListsServer(
+  localArr: unknown,
+  remoteArr: unknown
+): Record<string, unknown>[] {
+  const localList = Array.isArray(localArr) ? (localArr as Record<string, unknown>[]) : [];
+  const remoteList = Array.isArray(remoteArr) ? (remoteArr as Record<string, unknown>[]) : [];
+  const map = new Map<string, Record<string, unknown>>();
+  for (const item of remoteList) {
+    if (item && typeof item.id === 'string') {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of localList) {
+    if (item && typeof item.id === 'string') {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeScoreSheetsServer(
+  localSheets: unknown,
+  remoteSheets: unknown
+): Record<string, Record<string, unknown>> {
+  const lMap =
+    localSheets && typeof localSheets === 'object'
+      ? (localSheets as Record<string, Record<string, unknown>>)
+      : {};
+  const rMap =
+    remoteSheets && typeof remoteSheets === 'object'
+      ? (remoteSheets as Record<string, Record<string, unknown>>)
+      : {};
+  const keys = new Set([...Object.keys(rMap), ...Object.keys(lMap)]);
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const k of keys) {
+    const r = rMap[k];
+    const l = lMap[k];
+    if (l && r) {
+      const rScores =
+        r.scores && typeof r.scores === 'object' ? (r.scores as Record<string, unknown>) : {};
+      const lScores =
+        l.scores && typeof l.scores === 'object' ? (l.scores as Record<string, unknown>) : {};
+      out[k] = {
+        ...r,
+        ...l,
+        status:
+          l.status === 'Submitted' || r.status === 'Submitted'
+            ? l.status === 'Not Submitted'
+              ? 'Submitted'
+              : l.status
+            : l.status || r.status,
+        scores: { ...rScores, ...lScores },
+      };
+    } else if (l || r) {
+      out[k] = (l || r)!;
+    }
+  }
+  return out;
+}
+
+function mergeRecordMapServer(localRec: unknown, remoteRec: unknown): Record<string, unknown> {
+  const l =
+    localRec && typeof localRec === 'object' ? (localRec as Record<string, unknown>) : {};
+  const r =
+    remoteRec && typeof remoteRec === 'object' ? (remoteRec as Record<string, unknown>) : {};
+  return { ...r, ...l };
+}
+
+function mergeBeaconDb(
+  localDb: Record<string, unknown>,
+  remoteDb: Record<string, unknown>
+): Record<string, unknown> {
+  const entityKeys = [
+    'classes',
+    'subjects',
+    'students',
+    'parents',
+    'staff',
+    'subjectAllocations',
+    'classTeacherAllocations',
+    'posts',
+    'smsLogs',
+    'admissionInquiries',
+    'cbtAssessments',
+    'notifications',
+  ];
+  const merged: Record<string, unknown> = {
+    ...remoteDb,
+    ...localDb,
+    metaUpdatedAt: Date.now(),
+  };
+  for (const key of entityKeys) {
+    merged[key] = mergeEntityListsServer(localDb[key], remoteDb[key]);
+  }
+  merged.scoreSheets = mergeScoreSheetsServer(localDb.scoreSheets, remoteDb.scoreSheets);
+  merged.extraSheets = mergeScoreSheetsServer(localDb.extraSheets, remoteDb.extraSheets);
+  merged.behaviours = mergeRecordMapServer(localDb.behaviours, remoteDb.behaviours);
+  merged.remarks = mergeRecordMapServer(localDb.remarks, remoteDb.remarks);
+  merged.generatedResults = mergeRecordMapServer(
+    localDb.generatedResults,
+    remoteDb.generatedResults
+  );
+  return merged;
+}
+
+interface CachedPortalSnapshot {
+  updatedAtNum: number;
+  json: string;
+  gzip: Buffer | null;
+}
+
+let cachedPortalSnapshot: CachedPortalSnapshot | null = null;
+
+async function updatePortalSnapshotCache(payload: StoredPayload): Promise<CachedPortalSnapshot> {
+  const updatedAtNum = payload.updatedAtNum || 0;
+  if (cachedPortalSnapshot && cachedPortalSnapshot.updatedAtNum === updatedAtNum && updatedAtNum > 0) {
+    return cachedPortalSnapshot;
+  }
+  const responseBody = {
+    exists: true,
+    db: payload.db,
+    updatedAt: payload.updatedAt,
+    updatedAtNum,
+  };
+  const json = JSON.stringify(responseBody);
+  const gzip = json.length > 1024 ? await gzipAsync(Buffer.from(json, 'utf8')) : null;
+  cachedPortalSnapshot = { updatedAtNum, json, gzip };
+  return cachedPortalSnapshot;
+}
+
+function sendPrebuiltJson(
+  req: express.Request,
+  res: express.Response,
+  snapshot: CachedPortalSnapshot
+): void {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (acceptEncoding.includes('gzip') && snapshot.gzip) {
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(snapshot.gzip);
+    return;
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.send(snapshot.json);
+}
+
+async function sendCompressedJson(
+  req: express.Request,
+  res: express.Response,
+  payload: unknown
+): Promise<void> {
+  const json = JSON.stringify(payload);
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (acceptEncoding.includes('gzip') && json.length > 1024) {
+    const gz = await gzipAsync(Buffer.from(json, 'utf8'));
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(gz);
+    return;
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.send(json);
+}
+
 async function startServer() {
   const app = express();
 
   app.use(express.json({ limit: '25mb' }));
+  app.use(express.text({ limit: '25mb', type: 'text/plain' }));
 
   app.get('/api/health', async (_req, res) => {
     if (!supabaseServer) {
@@ -315,31 +485,56 @@ async function startServer() {
     }
   });
 
-  app.get('/api/portal-db', async (_req, res) => {
+  app.get('/api/portal-db', async (req, res) => {
     try {
+      if (supabaseServer) {
+        const ver = await readSupabaseVersion();
+        if (ver && !ver.exists) {
+          cachedPortalSnapshot = null;
+          await sendCompressedJson(req, res, {
+            exists: false,
+            db: null,
+            updatedAt: null,
+            updatedAtNum: 0,
+          });
+          return;
+        }
+        if (
+          ver?.exists &&
+          ver.updatedAtNum > 0 &&
+          cachedPortalSnapshot &&
+          cachedPortalSnapshot.updatedAtNum === ver.updatedAtNum
+        ) {
+          sendPrebuiltJson(req, res, cachedPortalSnapshot);
+          return;
+        }
+      }
+
       const stored = supabaseServer ? await readSupabaseDb() : readStoredDb();
       if (!stored) {
-        res.json({ exists: false, db: null, updatedAt: null, updatedAtNum: 0 });
+        await sendCompressedJson(req, res, {
+          exists: false,
+          db: null,
+          updatedAt: null,
+          updatedAtNum: 0,
+        });
         return;
       }
-      res.json({
-        exists: true,
-        db: stored.db,
-        updatedAt: stored.updatedAt,
-        updatedAtNum: stored.updatedAtNum || 0,
-      });
+      const snapshot = await updatePortalSnapshotCache(stored);
+      sendPrebuiltJson(req, res, snapshot);
     } catch {
       const fallback = readStoredDb();
       if (!fallback) {
-        res.json({ exists: false, db: null, updatedAt: null, updatedAtNum: 0 });
+        await sendCompressedJson(req, res, {
+          exists: false,
+          db: null,
+          updatedAt: null,
+          updatedAtNum: 0,
+        });
         return;
       }
-      res.json({
-        exists: true,
-        db: fallback.db,
-        updatedAt: fallback.updatedAt,
-        updatedAtNum: fallback.updatedAtNum || 0,
-      });
+      const snapshot = await updatePortalSnapshotCache(fallback);
+      sendPrebuiltJson(req, res, snapshot);
     }
   });
 
@@ -370,6 +565,7 @@ async function startServer() {
       }
 
       const saved = writeResult.payload;
+      void updatePortalSnapshotCache(saved).catch(() => {});
       if (supabaseServer) {
         try {
           writeStoredDb(saved.db);
@@ -387,6 +583,71 @@ async function startServer() {
         ok: false,
         error: err instanceof Error ? err.message : 'Failed to persist portal database.',
       });
+    }
+  });
+
+  app.post('/api/portal-db/beacon', async (req, res) => {
+    let parsedBody = req.body as
+      | { db?: Record<string, unknown>; expectedUpdatedAt?: number }
+      | string
+      | null;
+    if (typeof parsedBody === 'string') {
+      try {
+        parsedBody = JSON.parse(parsedBody) as {
+          db?: Record<string, unknown>;
+          expectedUpdatedAt?: number;
+        };
+      } catch {
+        parsedBody = null;
+      }
+    }
+    const db = parsedBody && typeof parsedBody === 'object' ? parsedBody.db : undefined;
+    const expectedUpdatedAt =
+      parsedBody &&
+      typeof parsedBody === 'object' &&
+      typeof parsedBody.expectedUpdatedAt === 'number' &&
+      Number.isFinite(parsedBody.expectedUpdatedAt)
+        ? parsedBody.expectedUpdatedAt
+        : undefined;
+
+    if (!db || typeof db !== 'object' || !db.schoolInfo || !Array.isArray(db.classes)) {
+      res.status(400).json({ ok: false, error: 'Invalid beacon payload.' });
+      return;
+    }
+
+    try {
+      let writeResult = supabaseServer
+        ? await writeSupabaseDb(db, expectedUpdatedAt)
+        : ({ ok: true, payload: writeStoredDb(db) } as const);
+
+      if (!writeResult.ok && supabaseServer) {
+        const merged = mergeBeaconDb(db, writeResult.remoteDb);
+        writeResult = await writeSupabaseDb(merged, writeResult.remoteUpdatedAtNum);
+        if (!writeResult.ok) {
+          const reMerged = mergeBeaconDb(db, writeResult.remoteDb);
+          writeResult = await writeSupabaseDb(reMerged);
+        }
+      }
+
+      if (writeResult.ok) {
+        void updatePortalSnapshotCache(writeResult.payload).catch(() => {});
+        if (supabaseServer) {
+          try {
+            writeStoredDb(writeResult.payload.db);
+          } catch {
+            // Local backup mirror is best-effort only
+          }
+        }
+      }
+
+      res.status(204).end();
+    } catch {
+      try {
+        writeStoredDb(db);
+      } catch {
+        // Ignore fallback failure
+      }
+      res.status(204).end();
     }
   });
 

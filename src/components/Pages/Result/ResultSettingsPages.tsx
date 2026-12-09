@@ -495,14 +495,14 @@ export const SchoolHeadSettingPage: React.FC = () => {
   const handleStampUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readResizedImageDataUrl(file, 320);
+    const dataUrl = await readResizedImageDataUrl(file, 160, 'image/jpeg', 8_000);
     if (dataUrl) updateSchoolInfo({ stampUrl: dataUrl });
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readResizedImageDataUrl(file, 280);
+    const dataUrl = await readResizedImageDataUrl(file, 140, 'image/png', 8_000);
     if (dataUrl) updateSchoolInfo({ logoUrl: dataUrl });
   };
 
@@ -1209,10 +1209,22 @@ export const ExtraResultPage: React.FC = () => {
   const key = makeSheetKey(activeSession, activeTerm, classId, subjectId);
   const existing = db.extraSheets[key];
   const [scores, setScores] = useState<Record<string, number>>(existing?.scores || {});
+  const [extraDirty, setExtraDirty] = useState(false);
 
   const students = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
 
+  useEffect(() => {
+    if (!extraDirty) {
+      setScores(existing?.scores || {});
+      if (existing) {
+        setTitle(existing.title);
+        setMaxScore(existing.maxScore);
+      }
+    }
+  }, [existing, extraDirty]);
+
   const handleLoad = (cId: string, sId: string) => {
+    setExtraDirty(false);
     const k = makeSheetKey(activeSession, activeTerm, cId, sId);
     const rec = db.extraSheets[k];
     setScores(rec?.scores || {});
@@ -1365,12 +1377,13 @@ export const ExtraResultPage: React.FC = () => {
                         disabled={isClassGenerated}
                         value={scores[stu.id] ?? 0}
                         onFocus={(e) => e.target.select()}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setExtraDirty(true);
                           setScores((prev) => ({
                             ...prev,
                             [stu.id]: Math.min(maxScore, Math.max(0, Number(e.target.value) || 0)),
-                          }))
-                        }
+                          }));
+                        }}
                         className="w-24 rounded border border-slate-300 px-2.5 py-1.5 text-center font-mono font-bold disabled:bg-slate-100 disabled:text-slate-500"
                       />
                     </td>
@@ -1383,9 +1396,10 @@ export const ExtraResultPage: React.FC = () => {
         <button
           type="button"
           disabled={isClassGenerated || !classId || !subjectId || students.length === 0}
-          onClick={() =>
-            saveExtraScores(activeSession, activeTerm, classId, subjectId, title, maxScore, scores)
-          }
+          onClick={() => {
+            setExtraDirty(false);
+            saveExtraScores(activeSession, activeTerm, classId, subjectId, title, maxScore, scores);
+          }}
           className="rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
           Save Extra Assessment Scores
@@ -1579,9 +1593,14 @@ export const RemarkResultPage: React.FC = () => {
                   <button
                     type="button"
                     disabled={isClassGenerated}
-                    onClick={() =>
-                      saveStudentRemark(activeSession, activeTerm, stu.id, current)
-                    }
+                    onClick={() => {
+                      saveStudentRemark(activeSession, activeTerm, stu.id, current);
+                      setDrafts((p) => {
+                        const next = { ...p };
+                        delete next[stu.id];
+                        return next;
+                      });
+                    }}
                     className="rounded bg-[#52C4A9] px-3 py-1 font-semibold text-white hover:bg-[#40b398] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
                     Save Remark

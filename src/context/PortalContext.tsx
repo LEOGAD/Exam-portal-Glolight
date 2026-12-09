@@ -53,6 +53,7 @@ const DIRTY_STORAGE_KEY = 'glolight_exam_portal_dirty_v1';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
 const SESSION_STORAGE_KEY = 'glolight_exam_portal_session_v1';
 const ACTIVE_PAGE_STORAGE_KEY = 'glolight_exam_portal_active_page_v1';
+const LOCAL_BROADCAST_CHANNEL = 'glolight_portal_db_sync';
 
 const VALID_PORTAL_PAGES = new Set<PortalPageId>([
   'dashboard',
@@ -385,14 +386,30 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isDirtyRef = useRef<boolean>(loadInitialDirtyFlag());
   const inFlightPushRef = useRef<Promise<boolean> | null>(null);
   const pendingRepushRef = useRef<boolean>(false);
+  const inFlightRefreshRef = useRef<Promise<PortalDatabase> | null>(null);
+  const pendingRefreshForceRef = useRef<boolean>(false);
   const lastVersionCheckAtRef = useRef<number>(0);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef<number>(0);
   const mediaCleanupDoneRef = useRef<boolean>(false);
+  const tabIdRef = useRef<string>(`tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  const localBcRef = useRef<BroadcastChannel | null>(null);
   const showToastRef = useRef<
     (message: string, type?: 'success' | 'error' | 'info') => void
   >(() => {});
+
+  const notifySameBrowserTabs = useCallback((metaUpdatedAt: number, dirty: boolean) => {
+    try {
+      localBcRef.current?.postMessage({
+        sender: tabIdRef.current,
+        metaUpdatedAt,
+        dirty,
+      });
+    } catch {
+      // BroadcastChannel unavailable
+    }
+  }, []);
 
   const registerPushedVersion = (ver: number) => {
     if (!ver) return;
@@ -418,7 +435,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     dbRef.current = stamped;
     persistDbToLocalStorage(stamped, true);
     setDbRaw(stamped);
-  }, []);
+    notifySameBrowserTabs(stamped.metaUpdatedAt || 0, true);
+  }, [notifySameBrowserTabs]);
 
   const flushPushToServer = useCallback(async (forceOverwrite = false): Promise<boolean> => {
     if (pushTimerRef.current) {
@@ -452,7 +470,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ): Promise<{ ok: boolean; conflict?: boolean; nextCandidate?: PortalDatabase }> => {
             try {
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 40_000);
+              const timeout = setTimeout(() => controller.abort(), 12_000);
               const res = await fetch('/api/portal-db', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -505,6 +523,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
                 lastServerReachableRef.current = true;
                 retryCountRef.current = 0;
+                notifySameBrowserTabs(ver, isDirtyRef.current);
                 if (isSupabaseClientConfigured()) {
                   void broadcastPortalSync(ver);
                 }
@@ -548,6 +567,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 lastServerReachableRef.current = true;
                 retryCountRef.current = 0;
                 pushedThisRound = true;
+                notifySameBrowserTabs(res.updatedAtNum, isDirtyRef.current);
                 void broadcastPortalSync(res.updatedAtNum);
                 break;
               }
@@ -631,8 +651,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (!lastSuccess && isDirtyRef.current) {
-        const delays = [4000, 8000, 15000, 25000];
-        const delay = delays[Math.min(retryCountRef.current, delays.length - 1)] ?? 25000;
+        const delays = [1500, 3000, 6000, 12000];
+        const delay = delays[Math.min(retryCountRef.current, delays.length - 1)] ?? 12000;
         if (retryCountRef.current === 3 && lastErrorMessage) {
           showToastRef.current(
             `Database sync delayed (${lastErrorMessage}). Changes are saved locally and will keep retrying automatically.`,
@@ -657,183 +677,204 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const refreshFromServer = useCallback(
     async (forceFull = false): Promise<PortalDatabase> => {
-      try {
-        const now = Date.now();
-        if (!forceFull && now - lastVersionCheckAtRef.current < 800 && lastSyncedVersionRef.current > 0) {
-          return dbRef.current;
+      if (inFlightRefreshRef.current) {
+        if (forceFull) {
+          pendingRefreshForceRef.current = true;
         }
-        lastVersionCheckAtRef.current = now;
+        return inFlightRefreshRef.current;
+      }
 
-        const fetchVersionViaApi = async () => {
+      const run = (async (): Promise<PortalDatabase> => {
+        let currentForce = forceFull;
+        do {
+          pendingRefreshForceRef.current = false;
           try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 8000);
-            const verRes = await fetch('/api/portal-db/version', { signal: controller.signal });
-            clearTimeout(timeout);
-            if (!verRes.ok) return null;
-            const ver = (await verRes.json()) as { exists?: boolean; updatedAtNum?: number };
-            return { ok: true, exists: Boolean(ver.exists), updatedAtNum: ver.updatedAtNum || 0 };
-          } catch {
-            return null;
-          }
-        };
+            const now = Date.now();
+            if (!currentForce && now - lastVersionCheckAtRef.current < 250 && lastSyncedVersionRef.current > 0) {
+              return dbRef.current;
+            }
+            lastVersionCheckAtRef.current = now;
 
-        const fetchDbViaApi = async (): Promise<{
-          exists?: boolean;
-          db?: Partial<PortalDatabase> | null;
-          updatedAtNum?: number;
-          error?: string;
-        } | null> => {
-          try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 25_000);
-            const res = await fetch('/api/portal-db', { signal: controller.signal });
-            clearTimeout(timeout);
-            if (!res.ok) return null;
-            return (await res.json()) as {
+            const fetchVersionViaApi = async () => {
+              try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 3_500);
+                const verRes = await fetch('/api/portal-db/version', { signal: controller.signal });
+                clearTimeout(timeout);
+                if (!verRes.ok) return null;
+                const ver = (await verRes.json()) as { exists?: boolean; updatedAtNum?: number };
+                return { ok: true, exists: Boolean(ver.exists), updatedAtNum: ver.updatedAtNum || 0 };
+              } catch {
+                return null;
+              }
+            };
+
+            const fetchDbViaApi = async (): Promise<{
               exists?: boolean;
               db?: Partial<PortalDatabase> | null;
               updatedAtNum?: number;
-            };
-          } catch {
-            return null;
-          }
-        };
-
-        // Fast lightweight version check before pulling full JSONB payload
-        if (!forceFull && lastSyncedVersionRef.current > 0) {
-          let ver: { ok: boolean; exists: boolean; updatedAtNum: number } | null = null;
-          if (isSupabaseClientConfigured()) {
-            const sbVer = await fetchPortalVersionFromSupabase();
-            if (sbVer?.ok) {
-              ver = sbVer;
-            }
-          }
-          if (!ver) {
-            ver = await fetchVersionViaApi();
-          }
-
-          if (ver?.ok) {
-            lastServerReachableRef.current = true;
-            if (ver.exists && ver.updatedAtNum <= lastSyncedVersionRef.current) {
-              if (isDirtyRef.current && !inFlightPushRef.current) {
-                void flushPushToServer();
+              error?: string;
+            } | null> => {
+              try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 10_000);
+                const res = await fetch('/api/portal-db', { signal: controller.signal });
+                clearTimeout(timeout);
+                if (!res.ok) return null;
+                return (await res.json()) as {
+                  exists?: boolean;
+                  db?: Partial<PortalDatabase> | null;
+                  updatedAtNum?: number;
+                };
+              } catch {
+                return null;
               }
-              return dbRef.current;
+            };
+
+            // Fast lightweight version check before pulling full JSONB payload
+            if (!currentForce && lastSyncedVersionRef.current > 0) {
+              let ver: { ok: boolean; exists: boolean; updatedAtNum: number } | null = null;
+              if (isSupabaseClientConfigured()) {
+                const sbVer = await fetchPortalVersionFromSupabase();
+                if (sbVer?.ok) {
+                  ver = sbVer;
+                }
+              }
+              if (!ver) {
+                ver = await fetchVersionViaApi();
+              }
+
+              if (ver?.ok) {
+                lastServerReachableRef.current = true;
+                if (ver.exists && ver.updatedAtNum <= lastSyncedVersionRef.current) {
+                  if (isDirtyRef.current && !inFlightPushRef.current) {
+                    void flushPushToServer();
+                  }
+                  continue;
+                }
+              } else {
+                lastServerReachableRef.current = false;
+                continue;
+              }
             }
-          } else {
+
+            let data: {
+              exists?: boolean;
+              db?: Partial<PortalDatabase> | null;
+              updatedAtNum?: number;
+              error?: string;
+            } | null = null;
+
+            if (isSupabaseClientConfigured()) {
+              data = await fetchPortalDbFromSupabase();
+            }
+            if (!data || data.error) {
+              data = await fetchDbViaApi();
+            }
+            if (!data || data.error) {
+              lastServerReachableRef.current = false;
+              continue;
+            }
+            lastServerReachableRef.current = true;
+
+            const localDb = dbRef.current;
+            const localHasData = hasCustomPortalData(localDb);
+            const localTime = localDb.metaUpdatedAt || 0;
+
+            if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
+              const serverDb = hydrateDatabase(data.db);
+              const serverHasData = hasCustomPortalData(serverDb);
+              const remoteVer = data.updatedAtNum || serverDb.metaUpdatedAt || 0;
+
+              // Ignore older snapshot arriving out-of-order when already synced past it
+              if (
+                !currentForce &&
+                !isDirtyRef.current &&
+                lastSyncedVersionRef.current > 0 &&
+                remoteVer > 0 &&
+                remoteVer <= lastSyncedVersionRef.current
+              ) {
+                continue;
+              }
+
+              if (!serverHasData && localHasData) {
+                lastSyncedVersionRef.current = remoteVer;
+                lastSyncedDbRef.current = serverDb;
+                isDirtyRef.current = true;
+                await flushPushToServer();
+                continue;
+              }
+
+              if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= remoteVer) {
+                lastSyncedVersionRef.current = remoteVer;
+                lastSyncedDbRef.current = serverDb;
+                isDirtyRef.current = true;
+                await flushPushToServer();
+                continue;
+              }
+
+              // Local cache is already at exact same version as server and has no unsaved edits
+              if (
+                !isDirtyRef.current &&
+                (!localHasData || (remoteVer > 0 && localTime === remoteVer))
+              ) {
+                lastSyncedDbRef.current = serverDb;
+                lastSyncedVersionRef.current = remoteVer;
+                dbRef.current = serverDb;
+                persistDbToLocalStorage(serverDb, false);
+                setDbRaw(serverDb);
+                continue;
+              }
+
+              // Safe merge: if local has pending un-confirmed edits (isDirtyRef), preserve local additions!
+              if (isDirtyRef.current) {
+                const merged = mergePortalDatabases(
+                  lastSyncedDbRef.current,
+                  localDb,
+                  serverDb,
+                  true
+                );
+
+                lastSyncedDbRef.current = serverDb;
+                lastSyncedVersionRef.current = remoteVer;
+                isDirtyRef.current = true;
+                dbRef.current = merged;
+                persistDbToLocalStorage(merged, true);
+                setDbRaw(merged);
+                notifySameBrowserTabs(merged.metaUpdatedAt || 0, true);
+                await flushPushToServer();
+                continue;
+              }
+
+              // Server is authoritative when local has no pending dirty edits
+              isDirtyRef.current = false;
+              lastSyncedDbRef.current = serverDb;
+              lastSyncedVersionRef.current = remoteVer;
+              dbRef.current = serverDb;
+              persistDbToLocalStorage(serverDb, false);
+              setDbRaw(serverDb);
+              notifySameBrowserTabs(remoteVer || serverDb.metaUpdatedAt || 0, false);
+              continue;
+            }
+
+            if (data && !data.exists && (localHasData || localTime > 0)) {
+              isDirtyRef.current = true;
+              await flushPushToServer();
+            }
+          } catch {
             lastServerReachableRef.current = false;
-            return dbRef.current;
           }
-        }
+          currentForce = true;
+        } while (pendingRefreshForceRef.current);
+        return dbRef.current;
+      })().finally(() => {
+        inFlightRefreshRef.current = null;
+      });
 
-        let data: {
-          exists?: boolean;
-          db?: Partial<PortalDatabase> | null;
-          updatedAtNum?: number;
-          error?: string;
-        } | null = null;
-
-        if (isSupabaseClientConfigured()) {
-          data = await fetchPortalDbFromSupabase();
-        }
-        if (!data || data.error) {
-          data = await fetchDbViaApi();
-        }
-        if (!data || data.error) {
-          lastServerReachableRef.current = false;
-          return dbRef.current;
-        }
-        lastServerReachableRef.current = true;
-
-        const localDb = dbRef.current;
-        const localHasData = hasCustomPortalData(localDb);
-        const localTime = localDb.metaUpdatedAt || 0;
-
-        if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
-          const serverDb = hydrateDatabase(data.db);
-          const serverHasData = hasCustomPortalData(serverDb);
-          const remoteVer = data.updatedAtNum || serverDb.metaUpdatedAt || 0;
-
-          // Ignore older snapshot arriving out-of-order when already synced past it
-          if (
-            !forceFull &&
-            !isDirtyRef.current &&
-            lastSyncedVersionRef.current > 0 &&
-            remoteVer > 0 &&
-            remoteVer <= lastSyncedVersionRef.current
-          ) {
-            return dbRef.current;
-          }
-
-          if (!serverHasData && localHasData) {
-            lastSyncedVersionRef.current = remoteVer;
-            lastSyncedDbRef.current = serverDb;
-            isDirtyRef.current = true;
-            await flushPushToServer();
-            return dbRef.current;
-          }
-
-          if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= remoteVer) {
-            lastSyncedVersionRef.current = remoteVer;
-            lastSyncedDbRef.current = serverDb;
-            isDirtyRef.current = true;
-            await flushPushToServer();
-            return dbRef.current;
-          }
-
-          // Local cache is already at exact same version as server and has no unsaved edits
-          if (
-            !isDirtyRef.current &&
-            (!localHasData || (remoteVer > 0 && localTime === remoteVer))
-          ) {
-            lastSyncedDbRef.current = serverDb;
-            lastSyncedVersionRef.current = remoteVer;
-            dbRef.current = serverDb;
-            persistDbToLocalStorage(serverDb, false);
-            setDbRaw(serverDb);
-            return serverDb;
-          }
-
-          // Safe merge: if local has pending un-confirmed edits (isDirtyRef), preserve local additions!
-          if (isDirtyRef.current) {
-            const merged = mergePortalDatabases(
-              lastSyncedDbRef.current,
-              localDb,
-              serverDb,
-              true
-            );
-
-            lastSyncedDbRef.current = serverDb;
-            lastSyncedVersionRef.current = remoteVer;
-            isDirtyRef.current = true;
-            dbRef.current = merged;
-            persistDbToLocalStorage(merged, true);
-            setDbRaw(merged);
-            await flushPushToServer();
-            return dbRef.current;
-          }
-
-          // Server is authoritative when local has no pending dirty edits
-          isDirtyRef.current = false;
-          lastSyncedDbRef.current = serverDb;
-          lastSyncedVersionRef.current = remoteVer;
-          dbRef.current = serverDb;
-          persistDbToLocalStorage(serverDb, false);
-          setDbRaw(serverDb);
-          return serverDb;
-        }
-
-        if (data && !data.exists && (localHasData || localTime > 0)) {
-          isDirtyRef.current = true;
-          await flushPushToServer();
-        }
-      } catch {
-        lastServerReachableRef.current = false;
-      }
-      return dbRef.current;
+      inFlightRefreshRef.current = run;
+      return run;
     },
-    [flushPushToServer]
+    [flushPushToServer, notifySameBrowserTabs]
   );
 
   const runOneTimeMediaOptimization = useCallback(() => {
@@ -842,13 +883,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const current = dbRef.current;
     const hasBloatedPassports = current.students.some(
-      (s) => s.passportUrl && s.passportUrl.length > 25_000
+      (s) => s.passportUrl && s.passportUrl.length > 3_500
     );
     const hasBloatedLogo = Boolean(
-      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 75_000
+      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 9_000
     );
     const hasBloatedStamp = Boolean(
-      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 75_000
+      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 9_000
     );
 
     if (!hasBloatedPassports && !hasBloatedLogo && !hasBloatedStamp) return;
@@ -857,13 +898,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextStudents = hasBloatedPassports
         ? await Promise.all(
             current.students.map(async (s) =>
-              s.passportUrl && s.passportUrl.length > 25_000
+              s.passportUrl && s.passportUrl.length > 3_500
                 ? {
                     ...s,
                     passportUrl: await shrinkOversizedDataUrl(
                       s.passportUrl,
-                      180,
-                      25_000,
+                      96,
+                      3_200,
                       'image/jpeg'
                     ),
                   }
@@ -874,11 +915,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const nextLogo =
         hasBloatedLogo && current.schoolInfo.logoUrl
-          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 280, 75_000, 'image/png')
+          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 140, 8_000, 'image/png')
           : current.schoolInfo.logoUrl || '';
       const nextStamp =
         hasBloatedStamp && current.schoolInfo.stampUrl
-          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 320, 75_000, 'image/png')
+          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 160, 8_000, 'image/jpeg')
           : current.schoolInfo.stampUrl || '';
 
       setDb((prev) => {
@@ -887,19 +928,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...prev,
           students: prev.students.map((s) => {
             const shrunk = passportMap.get(s.id);
-            return shrunk && s.passportUrl.length > 25_000 && shrunk.length < s.passportUrl.length
+            return shrunk && s.passportUrl.length > 3_500 && shrunk.length < s.passportUrl.length
               ? { ...s, passportUrl: shrunk }
               : s;
           }),
           schoolInfo: {
             ...prev.schoolInfo,
             logoUrl:
-              (prev.schoolInfo.logoUrl?.length || 0) > 75_000 &&
+              (prev.schoolInfo.logoUrl?.length || 0) > 9_000 &&
               nextLogo.length < (prev.schoolInfo.logoUrl?.length || 0)
                 ? nextLogo
                 : prev.schoolInfo.logoUrl,
             stampUrl:
-              (prev.schoolInfo.stampUrl?.length || 0) > 75_000 &&
+              (prev.schoolInfo.stampUrl?.length || 0) > 9_000 &&
               nextStamp.length < (prev.schoolInfo.stampUrl?.length || 0)
                 ? nextStamp
                 : prev.schoolInfo.stampUrl,
@@ -999,7 +1040,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           runOneTimeMediaOptimization();
         } else {
           // If server was still starting up, automatically retry hydration in the background
-          const retryDelays = [3000, 6000, 12000, 20000];
+          const retryDelays = [1500, 3000, 6000, 12000];
           for (const delay of retryDelays) {
             await new Promise((r) => setTimeout(r, delay));
             if (!active || lastServerReachableRef.current) break;
@@ -1037,15 +1078,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         void refreshFromServer(true);
       }
     };
-    const flushNow = () => {
-      persistDbToLocalStorage(dbRef.current);
-      if (serverReadyRef.current && isDirtyRef.current) {
-        void flushPushToServer();
+    const flushNow = (useBeacon = false) => {
+      persistDbToLocalStorage(dbRef.current, isDirtyRef.current ? true : undefined);
+      if (isDirtyRef.current) {
+        if (
+          useBeacon &&
+          typeof navigator !== 'undefined' &&
+          typeof navigator.sendBeacon === 'function'
+        ) {
+          try {
+            const payload = JSON.stringify({
+              db: dbRef.current,
+              expectedUpdatedAt: lastSyncedVersionRef.current,
+            });
+            navigator.sendBeacon(
+              '/api/portal-db/beacon',
+              new Blob([payload], { type: 'application/json' })
+            );
+          } catch {
+            // Ignore beacon serialization errors and fall back to async push
+          }
+        }
+        if (serverReadyRef.current) {
+          void flushPushToServer();
+        }
       }
     };
+    const onUnload = () => flushNow(true);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        flushNow();
+        flushNow(false);
       } else if (document.visibilityState === 'visible') {
         if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
           void flushPushToServer();
@@ -1058,23 +1120,81 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const syncInterval = setInterval(() => {
       if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
         void flushPushToServer();
-      } else if (document.visibilityState === 'visible') {
+      } else if (document.visibilityState === 'visible' && !inFlightRefreshRef.current) {
         void refreshFromServer(false);
       }
-    }, 4000);
+    }, 1500);
+
+    const applyLocalSiblingSync = () => {
+      try {
+        const raw = localStorage.getItem(DB_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<PortalDatabase>;
+        if (!parsed || !parsed.schoolInfo || !Array.isArray(parsed.classes)) return;
+        const siblingDb = hydrateDatabase(parsed);
+        const siblingVer = siblingDb.metaUpdatedAt || 0;
+        const curVer = dbRef.current.metaUpdatedAt || 0;
+        if (siblingVer > 0 && siblingVer <= curVer) return;
+        const siblingDirty = loadInitialDirtyFlag();
+        if (isDirtyRef.current) {
+          const merged = mergePortalDatabases(lastSyncedDbRef.current, dbRef.current, siblingDb, false);
+          dbRef.current = merged;
+          setDbRaw(merged);
+          persistDbToLocalStorage(merged, true);
+          return;
+        }
+        dbRef.current = siblingDb;
+        setDbRaw(siblingDb);
+        if (!siblingDirty && siblingVer > 0) {
+          lastSyncedDbRef.current = siblingDb;
+          lastSyncedVersionRef.current = siblingVer;
+        }
+      } catch {
+        // Ignore malformed localStorage read
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DB_STORAGE_KEY) {
+        applyLocalSiblingSync();
+      }
+    };
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel(LOCAL_BROADCAST_CHANNEL);
+        localBcRef.current = bc;
+        bc.onmessage = (ev: MessageEvent<{ sender?: string; metaUpdatedAt?: number }>) => {
+          if (ev.data?.sender && ev.data.sender !== tabIdRef.current) {
+            applyLocalSiblingSync();
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
 
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
-    window.addEventListener('pagehide', flushNow);
-    window.addEventListener('beforeunload', flushNow);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       clearInterval(syncInterval);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
-      window.removeEventListener('pagehide', flushNow);
-      window.removeEventListener('beforeunload', flushNow);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (bc) {
+        bc.close();
+        if (localBcRef.current === bc) {
+          localBcRef.current = null;
+        }
+      }
     };
   }, [refreshFromServer, flushPushToServer]);
 
@@ -1161,7 +1281,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushTimerRef.current = setTimeout(() => {
       pushTimerRef.current = null;
       void flushPushToServer();
-    }, 30);
+    }, 0);
 
     return () => {
       if (pushTimerRef.current) {
@@ -1389,6 +1509,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const switchToStaffView = (staffId: string) => {
     const staffMember = db.staff.find((s) => s.id === staffId);
     if (!staffMember) return;
+    if (isDirtyRef.current && serverReadyRef.current) {
+      void flushPushToServer();
+    } else {
+      void refreshFromServer();
+    }
     setSession({
       role: 'staff',
       staffId: staffMember.id,
@@ -1400,6 +1525,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const switchBackToAdmin = () => {
+    if (isDirtyRef.current && serverReadyRef.current) {
+      void flushPushToServer();
+    } else {
+      void refreshFromServer();
+    }
     setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
     setActivePage('dashboard');
     showToast('Returned to Administrator Portal', 'info');

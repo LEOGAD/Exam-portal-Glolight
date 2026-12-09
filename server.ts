@@ -1,7 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -9,6 +11,43 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(__dirname, '.data');
 const DB_FILE = path.join(DATA_DIR, 'portal-db.json');
+
+function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const dashMatch = parsed.pathname.match(/\/dashboard\/project\/([a-z0-9]+)/i);
+    if (parsed.hostname.endsWith('supabase.com') && dashMatch?.[1]) {
+      return `https://${dashMatch[1]}.supabase.co`;
+    }
+    return parsed.origin;
+  } catch {
+    return trimmed;
+  }
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(
+  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || ''
+);
+const SUPABASE_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  ''
+).trim();
+const PORTAL_TABLE = 'portal_state';
+const PORTAL_ROW_ID = 'main';
+
+const supabaseServer: SupabaseClient | null =
+  SUPABASE_URL && SUPABASE_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_KEY, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      })
+    : null;
 
 interface StoredPayload {
   updatedAt: string;
@@ -44,29 +83,117 @@ function writeStoredDb(db: Record<string, unknown>): StoredPayload {
   return payload;
 }
 
+async function readSupabaseDb(): Promise<StoredPayload | null> {
+  if (!supabaseServer) return null;
+  const { data, error } = await supabaseServer
+    .from(PORTAL_TABLE)
+    .select('data, updated_at_iso')
+    .eq('id', PORTAL_ROW_ID)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (!data || !data.data || typeof data.data !== 'object') {
+    return null;
+  }
+  return {
+    db: data.data as Record<string, unknown>,
+    updatedAt: (data.updated_at_iso as string) || new Date().toISOString(),
+  };
+}
+
+async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPayload> {
+  if (!supabaseServer) {
+    return writeStoredDb(db);
+  }
+  const updatedAtIso = new Date().toISOString();
+  const updatedAtNum =
+    typeof db.metaUpdatedAt === 'number' ? db.metaUpdatedAt : Date.now();
+  const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
+    {
+      id: PORTAL_ROW_ID,
+      data: db,
+      updated_at: updatedAtNum,
+      updated_at_iso: updatedAtIso,
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    throw new Error(error.message);
+  }
+  return { updatedAt: updatedAtIso, db };
+}
+
 async function startServer() {
   const app = express();
 
   app.use(express.json({ limit: '25mb' }));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
-  });
-
-  app.get('/api/portal-db', (_req, res) => {
-    const stored = readStoredDb();
-    if (!stored) {
-      res.json({ exists: false, db: null, updatedAt: null });
+  app.get('/api/health', async (_req, res) => {
+    if (!supabaseServer) {
+      res.json({ ok: true, storage: 'local-file' });
       return;
     }
-    res.json({
-      exists: true,
-      db: stored.db,
-      updatedAt: stored.updatedAt,
-    });
+    try {
+      const { data, error } = await supabaseServer
+        .from(PORTAL_TABLE)
+        .select('id, updated_at_iso')
+        .eq('id', PORTAL_ROW_ID)
+        .maybeSingle();
+      if (error) {
+        res.json({
+          ok: true,
+          storage: 'supabase',
+          tableReady: false,
+          errorCode: error.code || null,
+          errorMessage: error.message,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        storage: 'supabase',
+        tableReady: true,
+        hasRow: Boolean(data),
+        updatedAt: (data?.updated_at_iso as string) || null,
+      });
+    } catch (err) {
+      res.json({
+        ok: true,
+        storage: 'supabase',
+        tableReady: false,
+        errorMessage: err instanceof Error ? err.message : 'Supabase check failed',
+      });
+    }
   });
 
-  app.put('/api/portal-db', (req, res) => {
+  app.get('/api/portal-db', async (_req, res) => {
+    try {
+      const stored = supabaseServer ? await readSupabaseDb() : readStoredDb();
+      if (!stored) {
+        res.json({ exists: false, db: null, updatedAt: null });
+        return;
+      }
+      res.json({
+        exists: true,
+        db: stored.db,
+        updatedAt: stored.updatedAt,
+      });
+    } catch {
+      const fallback = readStoredDb();
+      if (!fallback) {
+        res.json({ exists: false, db: null, updatedAt: null });
+        return;
+      }
+      res.json({
+        exists: true,
+        db: fallback.db,
+        updatedAt: fallback.updatedAt,
+      });
+    }
+  });
+
+  app.put('/api/portal-db', async (req, res) => {
     const body = req.body as { db?: Record<string, unknown> } | null;
     const db = body?.db;
     if (!db || typeof db !== 'object' || !db.schoolInfo || !Array.isArray(db.classes)) {
@@ -74,7 +201,14 @@ async function startServer() {
       return;
     }
     try {
-      const saved = writeStoredDb(db);
+      const saved = supabaseServer ? await writeSupabaseDb(db) : writeStoredDb(db);
+      if (supabaseServer) {
+        try {
+          writeStoredDb(db);
+        } catch {
+          // Local backup mirror is best-effort only
+        }
+      }
       res.json({ ok: true, updatedAt: saved.updatedAt });
     } catch (err) {
       res.status(500).json({

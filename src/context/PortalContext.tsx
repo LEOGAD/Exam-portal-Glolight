@@ -34,6 +34,12 @@ import {
   makeStudentTermKey,
 } from '../utils/examEngine';
 import { hashPasswordSha256, parseStaffInviteHash } from '../utils/portalSync';
+import {
+  fetchPortalDbFromSupabase,
+  isSupabaseClientConfigured,
+  subscribePortalDbChanges,
+  upsertPortalDbToSupabase,
+} from '../utils/supabaseClient';
 
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
@@ -299,6 +305,12 @@ function loadInitialActivePage(): PortalPageId {
 }
 
 async function pushDbToServer(data: PortalDatabase): Promise<void> {
+  if (isSupabaseClientConfigured()) {
+    const savedToSupabase = await upsertPortalDbToSupabase(data);
+    if (savedToSupabase) {
+      return;
+    }
+  }
   try {
     await fetch('/api/portal-db', {
       method: 'PUT',
@@ -339,16 +351,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch('/api/portal-db', { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) return dbRef.current;
+      let data: { exists?: boolean; db?: Partial<PortalDatabase> | null } | null = null;
 
-      const data = (await res.json()) as {
-        exists?: boolean;
-        db?: Partial<PortalDatabase> | null;
-      };
+      if (isSupabaseClientConfigured()) {
+        data = await fetchPortalDbFromSupabase();
+      }
+
+      if (!data) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch('/api/portal-db', { signal: controller.signal });
+        clearTimeout(timeout);
+        if (!res.ok) return dbRef.current;
+
+        data = (await res.json()) as {
+          exists?: boolean;
+          db?: Partial<PortalDatabase> | null;
+        };
+      }
 
       const localDb = dbRef.current;
       const localHasData = hasCustomPortalData(localDb);
@@ -370,20 +390,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return localDb;
         }
 
-        if (localHasData && localTime > serverTime) {
+        if (localTime > serverTime && (localHasData || localTime > 0)) {
           await pushDbToServer(localDb);
           return localDb;
         }
 
-        if (serverHasData || !localHasData) {
+        if (serverTime > localTime || (!localHasData && localTime === 0 && serverHasData)) {
           skipNextServerPushRef.current = true;
           setDbRaw(serverDb);
           dbRef.current = serverDb;
           return serverDb;
         }
+        return localDb;
       }
 
-      if (!data.exists && localHasData) {
+      if (!data.exists && (localHasData || localTime > 0)) {
         await pushDbToServer(localDb);
       }
     } catch {
@@ -481,15 +502,43 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [refreshFromServer]);
 
-  // Refresh latest staff/school DB when returning to Login tab
+  // Refresh latest staff/school DB when returning to browser tab
   useEffect(() => {
-    if (session) return;
     const onFocus = () => {
       void refreshFromServer();
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [session, refreshFromServer]);
+  }, [refreshFromServer]);
+
+  // Live cross-device sync via Supabase Realtime when configured
+  useEffect(() => {
+    if (!isSupabaseClientConfigured()) return;
+    const unsubscribe = subscribePortalDbChanges((remoteRaw) => {
+      if (!remoteRaw || !remoteRaw.schoolInfo || !Array.isArray(remoteRaw.classes)) return;
+      const remoteDb = hydrateDatabase(remoteRaw);
+      const remoteTime = remoteDb.metaUpdatedAt || 0;
+      const localTime = dbRef.current.metaUpdatedAt || 0;
+      if (remoteTime > localTime) {
+        skipNextServerPushRef.current = true;
+        setDbRaw(remoteDb);
+        dbRef.current = remoteDb;
+        setSession((prevSession) => {
+          if (
+            prevSession?.role === 'staff' &&
+            prevSession.staffId &&
+            !remoteDb.staff.some((s) => s.id === prevSession.staffId)
+          ) {
+            return prevSession.impersonatedByAdmin
+              ? { role: 'admin', displayName: 'ADMINISTRATOR' }
+              : null;
+          }
+          return prevSession;
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     try {

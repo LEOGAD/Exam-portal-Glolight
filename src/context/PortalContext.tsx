@@ -353,6 +353,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const dbRef = useRef(db);
   const serverReadyRef = useRef(false);
+  const lastServerReachableRef = useRef(false);
   const lastSyncedDbRef = useRef<PortalDatabase | null>(null);
   const lastSyncedVersionRef = useRef<number>(0);
   const recentPushedVersionsRef = useRef<Set<number>>(new Set());
@@ -559,6 +560,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (isSupabaseClientConfigured()) {
             const ver = await fetchPortalVersionFromSupabase();
             if (ver?.ok) {
+              lastServerReachableRef.current = true;
               if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
                 if (isDirtyRef.current && !inFlightPushRef.current) {
                   void flushPushToServer();
@@ -566,6 +568,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 return dbRef.current;
               }
             } else {
+              lastServerReachableRef.current = false;
               return dbRef.current;
             }
           } else {
@@ -574,6 +577,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const verRes = await fetch('/api/portal-db/version', { signal: controller.signal });
             clearTimeout(timeout);
             if (verRes.ok) {
+              lastServerReachableRef.current = true;
               const ver = (await verRes.json()) as { exists?: boolean; updatedAtNum?: number };
               if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
                 if (isDirtyRef.current && !inFlightPushRef.current) {
@@ -581,6 +585,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
                 return dbRef.current;
               }
+            } else {
+              lastServerReachableRef.current = false;
+              return dbRef.current;
             }
           }
         }
@@ -594,21 +601,27 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isSupabaseClientConfigured()) {
           data = await fetchPortalDbFromSupabase();
-          if (data?.error) {
+          if (!data || data.error) {
+            lastServerReachableRef.current = false;
             return dbRef.current;
           }
+          lastServerReachableRef.current = true;
         } else {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 25_000);
           const res = await fetch('/api/portal-db', { signal: controller.signal });
           clearTimeout(timeout);
-          if (!res.ok) return dbRef.current;
+          if (!res.ok) {
+            lastServerReachableRef.current = false;
+            return dbRef.current;
+          }
 
           data = (await res.json()) as {
             exists?: boolean;
             db?: Partial<PortalDatabase> | null;
             updatedAtNum?: number;
           };
+          lastServerReachableRef.current = true;
         }
 
         const localDb = dbRef.current;
@@ -683,7 +696,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           await flushPushToServer();
         }
       } catch {
-        // Static preview or offline fallback
+        lastServerReachableRef.current = false;
       }
       return dbRef.current;
     },
@@ -846,7 +859,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await refreshFromServer(true);
       if (active) {
         serverReadyRef.current = true;
-        runOneTimeMediaOptimization();
+        if (lastServerReachableRef.current) {
+          runOneTimeMediaOptimization();
+        } else {
+          // If server was still starting up, automatically retry hydration in the background
+          const retryDelays = [3000, 6000, 12000, 20000];
+          for (const delay of retryDelays) {
+            await new Promise((r) => setTimeout(r, delay));
+            if (!active || lastServerReachableRef.current) break;
+            await refreshFromServer(true);
+            if (active && lastServerReachableRef.current) {
+              runOneTimeMediaOptimization();
+              break;
+            }
+          }
+        }
       }
     })();
     return () => {
@@ -1042,7 +1069,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     username: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    const latestDb = await refreshFromServer();
+    let latestDb = await refreshFromServer(!lastServerReachableRef.current);
+    if (!lastServerReachableRef.current) {
+      await new Promise((r) => setTimeout(r, 1200));
+      latestDb = await refreshFromServer(true);
+    }
+    if (!lastServerReachableRef.current && !hasCustomPortalData(latestDb)) {
+      return {
+        ok: false,
+        error: 'Unable to reach the school database right now. Please wait a few seconds and try again.',
+      };
+    }
     const cleanUser = username.trim().toLowerCase();
     const expectedUser = (latestDb.adminUsername || 'admin').toLowerCase();
     const schoolEmail = (latestDb.schoolInfo.email || '').trim().toLowerCase();
@@ -1070,7 +1107,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     identifier: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    const latestDb = await refreshFromServer();
+    let latestDb = await refreshFromServer(!lastServerReachableRef.current);
+    if (!lastServerReachableRef.current && latestDb.staff.length === 0) {
+      await new Promise((r) => setTimeout(r, 1200));
+      latestDb = await refreshFromServer(true);
+    }
     const clean = identifier
       .replace(/^(username|login|staff code|code|name)\s*:\s*/i, '')
       .replace(/\s+/g, ' ')
@@ -1115,6 +1156,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     if (!staffMember) {
+      if (latestDb.staff.length === 0 && !lastServerReachableRef.current) {
+        return {
+          ok: false,
+          error:
+            'Unable to reach the school database right now. Please wait a few seconds and try signing in again.',
+        };
+      }
       return {
         ok: false,
         error:

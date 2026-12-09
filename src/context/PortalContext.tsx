@@ -108,7 +108,7 @@ interface PortalContextValue {
   currentStaff: Staff | null;
 
   // Students
-  admitStudent: (student: Omit<Student, 'id' | 'admittedAt'>) => Student;
+  admitStudent: (student: Omit<Student, 'id' | 'admittedAt'>) => Student | null;
   updateStudent: (id: string, patch: Partial<Student>) => void;
   deleteStudent: (id: string) => void;
   deleteStudents: (ids: string[]) => void;
@@ -810,8 +810,44 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { ok: true };
   };
 
+  const isClassGeneratedInTerm = (
+    sessionName: string,
+    term: TermName,
+    classId: string
+  ): boolean => {
+    const genKey = makeClassTermKey(sessionName, term, classId);
+    return dbRef.current.generatedResults[genKey]?.status === 'Ready';
+  };
+
+  const isClassGeneratedActive = (classId: string): boolean =>
+    isClassGeneratedInTerm(
+      dbRef.current.schoolInfo.activeSession,
+      dbRef.current.schoolInfo.activeTerm,
+      classId
+    );
+
+  const blockIfClassGenerated = (
+    classId: string,
+    sessionName: string = dbRef.current.schoolInfo.activeSession,
+    term: TermName = dbRef.current.schoolInfo.activeTerm
+  ): boolean => {
+    if (!classId || !isClassGeneratedInTerm(sessionName, term, classId)) {
+      return false;
+    }
+    const clsName =
+      dbRef.current.classes.find((c) => c.id === classId)?.name || 'This class';
+    showToast(
+      `${clsName} result (${sessionName} ${term}) is generated and locked. Re-open (ungenerate) it first before editing.`,
+      'error'
+    );
+    return true;
+  };
+
   // Students
-  const admitStudent = (studentData: Omit<Student, 'id' | 'admittedAt'>): Student => {
+  const admitStudent = (studentData: Omit<Student, 'id' | 'admittedAt'>): Student | null => {
+    if (blockIfClassGenerated(studentData.classId)) {
+      return null;
+    }
     const num = String(db.students.length + 10).padStart(4, '0');
     const newStudent: Student = {
       ...studentData,
@@ -819,25 +855,38 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       serialNumber: studentData.serialNumber.trim() || `S/26/${num}`,
       admittedAt: new Date().toISOString().slice(0, 10),
     };
-    setDb((prev) => {
-      const genKey = makeClassTermKey(
-        prev.schoolInfo.activeSession,
-        prev.schoolInfo.activeTerm,
-        newStudent.classId
-      );
-      const nextGenerated = { ...prev.generatedResults };
-      delete nextGenerated[genKey];
-      return {
-        ...prev,
-        students: [newStudent, ...prev.students],
-        generatedResults: nextGenerated,
-      };
-    });
+    setDb((prev) => ({
+      ...prev,
+      students: [newStudent, ...prev.students],
+    }));
     showToast(`Student ${newStudent.lastName} ${newStudent.firstName} admitted`);
     return newStudent;
   };
 
   const updateStudent = (id: string, patch: Partial<Student>) => {
+    const existing = dbRef.current.students.find((s) => s.id === id);
+    if (existing) {
+      const cls = dbRef.current.classes.find((c) => c.id === existing.classId);
+      const existingSubjects = [...getStudentOfferedSubjectIds(existing, cls)].sort();
+      const patchSubjects =
+        patch.subjectIds !== undefined ? [...patch.subjectIds].sort() : null;
+      const subjectsChanged =
+        patchSubjects !== null &&
+        (patchSubjects.length !== existingSubjects.length ||
+          patchSubjects.some((sid, idx) => sid !== existingSubjects[idx]));
+
+      const affectsAcademicMembership =
+        (patch.classId !== undefined && patch.classId !== existing.classId) ||
+        (patch.subclass !== undefined && patch.subclass !== existing.subclass) ||
+        (patch.mode !== undefined && patch.mode !== existing.mode) ||
+        subjectsChanged;
+      if (affectsAcademicMembership) {
+        if (blockIfClassGenerated(existing.classId)) return;
+        if (patch.classId && patch.classId !== existing.classId) {
+          if (blockIfClassGenerated(patch.classId)) return;
+        }
+      }
+    }
     setDb((prev) => ({
       ...prev,
       students: prev.students.map((s) => (s.id === id ? { ...s, ...patch } : s)),
@@ -848,6 +897,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteStudents = (ids: string[]) => {
     const idSet = new Set(ids);
     if (idSet.size === 0) return;
+
+    const affectedGenerated = dbRef.current.students.find(
+      (s) => idSet.has(s.id) && isClassGeneratedActive(s.classId)
+    );
+    if (affectedGenerated) {
+      blockIfClassGenerated(affectedGenerated.classId);
+      return;
+    }
 
     setDb((prev) => {
       const nextScoreSheets = { ...prev.scoreSheets };
@@ -919,6 +976,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const toggleStudentMode = (id: string) => {
+    const stu = dbRef.current.students.find((s) => s.id === id);
+    if (stu && blockIfClassGenerated(stu.classId)) return;
     setDb((prev) => ({
       ...prev,
       students: prev.students.map((s) =>
@@ -928,6 +987,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateStudentSubjects = (studentId: string, subjectIds: string[]) => {
+    const stu = dbRef.current.students.find((s) => s.id === studentId);
+    if (stu && blockIfClassGenerated(stu.classId)) return;
     setDb((prev) => ({
       ...prev,
       students: prev.students.map((s) => {
@@ -1011,6 +1072,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const bulkPromoteStudents = (fromClassId: string, toClassId: string): number => {
+    if (blockIfClassGenerated(fromClassId) || blockIfClassGenerated(toClassId)) {
+      return 0;
+    }
     const targetClass = db.classes.find((c) => c.id === toClassId);
     if (!targetClass) return 0;
     let count = 0;
@@ -1213,6 +1277,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateClass = (id: string, patch: Partial<SchoolClass>) => {
+    if (blockIfClassGenerated(id)) return;
     setDb((prev) => ({
       ...prev,
       classes: prev.classes.map((c) => (c.id === id ? { ...c, ...patch } : c)),
@@ -1221,6 +1286,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteClass = (id: string) => {
+    if (blockIfClassGenerated(id)) return;
     setDb((prev) => ({
       ...prev,
       classes: prev.classes.filter((c) => c.id !== id),
@@ -1231,6 +1297,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const addSubclassToClass = (classId: string, subclassName: string) => {
+    if (blockIfClassGenerated(classId)) return;
     const clean = subclassName.toUpperCase().trim();
     if (!clean) return;
     setDb((prev) => ({
@@ -1245,6 +1312,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const removeSubclassFromClass = (classId: string, subclassName: string) => {
+    if (blockIfClassGenerated(classId)) return;
     setDb((prev) => ({
       ...prev,
       classes: prev.classes.map((c) =>
@@ -1256,6 +1324,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const toggleClassTerm = (classId: string, term: TermName) => {
+    if (blockIfClassGenerated(classId)) return;
     setDb((prev) => ({
       ...prev,
       classes: prev.classes.map((c) => {
@@ -1272,26 +1341,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateClassSubjects = (classId: string, subjectIds: string[]) => {
+    if (blockIfClassGenerated(classId)) return;
     setDb((prev) => {
       const oldClass = prev.classes.find((c) => c.id === classId);
       const oldSubs = oldClass?.subjectIds || [];
       const addedSubs = subjectIds.filter((id) => !oldSubs.includes(id));
       const removedSet = new Set(oldSubs.filter((id) => !subjectIds.includes(id)));
 
-      const nextGenerated = { ...prev.generatedResults };
-      if (addedSubs.length > 0) {
-        const genKey = makeClassTermKey(
-          prev.schoolInfo.activeSession,
-          prev.schoolInfo.activeTerm,
-          classId
-        );
-        delete nextGenerated[genKey];
-      }
-
       return {
         ...prev,
         classes: prev.classes.map((c) => (c.id === classId ? { ...c, subjectIds } : c)),
-        generatedResults: nextGenerated,
         students: prev.students.map((stu) => {
           if (stu.classId !== classId) return stu;
           const excluded = new Set(stu.excludedSubjectIds || []);
@@ -1339,6 +1398,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteSubject = (id: string) => {
+    const generatedCls = dbRef.current.classes.find(
+      (c) => c.subjectIds.includes(id) && isClassGeneratedActive(c.id)
+    );
+    if (generatedCls) {
+      blockIfClassGenerated(generatedCls.id);
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       subjects: prev.subjects.filter((s) => s.id !== id),
@@ -1478,6 +1544,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     maxScore: number,
     scores: Record<string, number>
   ) => {
+    if (blockIfClassGenerated(classId, sessionName, term)) return;
     const key = makeSheetKey(sessionName, term, classId, subjectId);
     setDb((prev) => ({
       ...prev,
@@ -1505,6 +1572,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     studentId: string,
     record: Omit<StudentBehaviourRecord, 'key'>
   ) => {
+    const stu = dbRef.current.students.find((s) => s.id === studentId);
+    if (stu && blockIfClassGenerated(stu.classId, sessionName, term)) return;
     const key = makeStudentTermKey(sessionName, term, studentId);
     setDb((prev) => ({
       ...prev,
@@ -1522,6 +1591,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     studentId: string,
     record: Omit<StudentRemarkRecord, 'key'>
   ) => {
+    const stu = dbRef.current.students.find((s) => s.id === studentId);
+    if (stu && blockIfClassGenerated(stu.classId, sessionName, term)) return;
     const key = makeStudentTermKey(sessionName, term, studentId);
     setDb((prev) => ({
       ...prev,
@@ -1578,6 +1649,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateScoreSettings = (group: ClassGroup, components: ScoreComponentConfig[]) => {
+    const generatedCls = dbRef.current.classes.find(
+      (c) => c.group === group && isClassGeneratedActive(c.id)
+    );
+    if (generatedCls) {
+      blockIfClassGenerated(generatedCls.id);
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       scoreSettings: { ...prev.scoreSettings, [group]: components },
@@ -1586,6 +1664,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateGradeSettings = (group: ClassGroup, rules: GradeRule[]) => {
+    const generatedCls = dbRef.current.classes.find(
+      (c) => c.group === group && isClassGeneratedActive(c.id)
+    );
+    if (generatedCls) {
+      blockIfClassGenerated(generatedCls.id);
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       gradeSettings: { ...prev.gradeSettings, [group]: rules },
@@ -1704,6 +1789,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const approveAdmissionInquiry = (id: string) => {
     const inq = db.admissionInquiries.find((i) => i.id === id);
     if (!inq) return;
+    if (blockIfClassGenerated(inq.desiredClassId)) return;
     const parts = inq.applicantName.trim().split(/\s+/);
     const lastName = parts[0] || inq.applicantName;
     const firstName = parts.slice(1).join(' ') || 'STUDENT';

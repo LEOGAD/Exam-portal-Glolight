@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, X } from 'lucide-react';
+import { Lock, Plus, Search, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { ClassGroup, SchoolClass, TermName, doesSubjectMatchClassGroup } from '../../../types/portal';
+import { isClassResultGenerated } from '../../../utils/examEngine';
 
 export const ClassesPage: React.FC = () => {
   const {
@@ -39,6 +40,17 @@ export const ClassesPage: React.FC = () => {
   const [editingNameVal, setEditingNameVal] = useState('');
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupVal, setEditingGroupVal] = useState<ClassGroup>('PRIMARY');
+
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+
+  const generatedClassNames = useMemo(
+    () =>
+      db.classes
+        .filter((c) => isClassResultGenerated(db, activeSession, activeTerm, c.id))
+        .map((c) => c.name),
+    [db, activeSession, activeTerm]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -108,6 +120,25 @@ export const ClassesPage: React.FC = () => {
           </button>
         </div>
 
+        {generatedClassNames.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <div className="flex items-start gap-2">
+              <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                <strong>Generated classes are locked ({activeSession} {activeTerm}):</strong>{' '}
+                {generatedClassNames.join(', ')}. Re-open (ungenerate) a class result on Generate Result before editing its settings, subjects, or subclasses.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActivePage('generate-result')}
+              className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700 cursor-pointer shrink-0"
+            >
+              Manage on Generate Result
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-xs text-slate-600">
             <span>Show</span>
@@ -159,10 +190,16 @@ export const ClassesPage: React.FC = () => {
                 filtered.slice(0, pageSize).map((cls) => {
                   // Keep live reference from db
                   const liveCls = db.classes.find((c) => c.id === cls.id) || cls;
+                  const isGenerated = isClassResultGenerated(
+                    db,
+                    activeSession,
+                    activeTerm,
+                    liveCls.id
+                  );
                   return (
                     <tr key={liveCls.id} className="hover:bg-slate-50/70">
                       <td className="py-3.5 px-3 font-medium">
-                        {editingNameId === liveCls.id ? (
+                        {editingNameId === liveCls.id && !isGenerated ? (
                           <div className="inline-flex items-center gap-1">
                             <input
                               type="text"
@@ -202,6 +239,14 @@ export const ClassesPage: React.FC = () => {
                               ×
                             </button>
                           </div>
+                        ) : isGenerated ? (
+                          <div className="inline-flex items-center gap-2">
+                            <span className="font-semibold text-slate-700">{liveCls.name}</span>
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              <Lock className="h-2.5 w-2.5" />
+                              Generated
+                            </span>
+                          </div>
                         ) : (
                           <button
                             type="button"
@@ -217,7 +262,7 @@ export const ClassesPage: React.FC = () => {
                         )}
                       </td>
                       <td className="py-3.5 px-3">
-                        {editingGroupId === liveCls.id ? (
+                        {editingGroupId === liveCls.id && !isGenerated ? (
                           <div className="inline-flex items-center gap-1">
                             <select
                               autoFocus
@@ -249,6 +294,8 @@ export const ClassesPage: React.FC = () => {
                               ×
                             </button>
                           </div>
+                        ) : isGenerated ? (
+                          <span className="text-slate-500 font-medium">{liveCls.group}</span>
                         ) : (
                           <button
                             type="button"
@@ -264,7 +311,7 @@ export const ClassesPage: React.FC = () => {
                         )}
                       </td>
                       <td className="py-3.5 px-3 tabular-nums">
-                        {editingAvgId === liveCls.id ? (
+                        {editingAvgId === liveCls.id && !isGenerated ? (
                           <div className="inline-flex items-center gap-1">
                             <input
                               type="number"
@@ -285,6 +332,8 @@ export const ClassesPage: React.FC = () => {
                               Save
                             </button>
                           </div>
+                        ) : isGenerated ? (
+                          <span className="text-slate-500 font-medium">{liveCls.promotionalAverage}</span>
                         ) : (
                           <button
                             type="button"
@@ -303,18 +352,28 @@ export const ClassesPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setTermsModalCls(liveCls)}
-                          className="rounded-full border border-emerald-500 bg-white px-4 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs hover:bg-emerald-50 cursor-pointer"
+                          className={`rounded-full border px-4 py-1 text-[11px] font-semibold shadow-xs cursor-pointer ${
+                            isGenerated
+                              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50'
+                          }`}
                         >
-                          Select Terms
+                          {isGenerated ? 'Terms (Locked)' : 'Select Terms'}
                         </button>
                       </td>
                       <td className="py-3.5 px-3">
                         <button
                           type="button"
                           onClick={() => setSubclassModalCls(liveCls)}
-                          className="rounded-full border border-emerald-500 bg-white px-4 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs hover:bg-emerald-50 cursor-pointer tabular-nums"
+                          className={`rounded-full border px-4 py-1 text-[11px] font-semibold shadow-xs cursor-pointer tabular-nums ${
+                            isGenerated
+                              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50'
+                          }`}
                         >
-                          Assign Subclass ({liveCls.subclasses.length})
+                          {isGenerated
+                            ? `Subclass (${liveCls.subclasses.length}) · Locked`
+                            : `Assign Subclass (${liveCls.subclasses.length})`}
                         </button>
                       </td>
                       <td className="py-3.5 px-3">
@@ -324,17 +383,28 @@ export const ClassesPage: React.FC = () => {
                             setAllocateModalCls(liveCls);
                             setTempSubjectIds(liveCls.subjectIds);
                           }}
-                          className="rounded-full border border-blue-500 bg-white px-4 py-1 text-[11px] font-semibold text-blue-600 shadow-xs hover:bg-blue-50 cursor-pointer tabular-nums"
+                          className={`rounded-full border px-4 py-1 text-[11px] font-semibold shadow-xs cursor-pointer tabular-nums ${
+                            isGenerated
+                              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-blue-500 bg-white text-blue-600 hover:bg-blue-50'
+                          }`}
                         >
-                          Allocate Subjects ({liveCls.subjectIds.length})
+                          {isGenerated
+                            ? `Subjects (${liveCls.subjectIds.length}) · Locked`
+                            : `Allocate Subjects (${liveCls.subjectIds.length})`}
                         </button>
                       </td>
                       <td className="py-3.5 px-3 text-right">
                         <button
                           type="button"
+                          disabled={isGenerated}
                           onClick={() => deleteClass(liveCls.id)}
-                          title="Delete Class"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#EF4444] text-white hover:bg-rose-600 cursor-pointer"
+                          title={
+                            isGenerated
+                              ? 'Locked: re-open (ungenerate) class result before deleting'
+                              : 'Delete Class'
+                          }
+                          className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#EF4444] text-white hover:bg-rose-600 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -426,297 +496,359 @@ export const ClassesPage: React.FC = () => {
       )}
 
       {/* Create Subclass Modal */}
-      {createSubOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-display text-base font-bold text-slate-800">Create Subclass</h3>
-              <button
-                type="button"
-                onClick={() => setCreateSubOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Select Class</label>
-                <select
-                  value={subTargetClassId}
-                  onChange={(e) => setSubTargetClassId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+      {createSubOpen && (() => {
+        const subTargetLocked = subTargetClassId
+          ? isClassResultGenerated(db, activeSession, activeTerm, subTargetClassId)
+          : false;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-display text-base font-bold text-slate-800">Create Subclass</h3>
+                <button
+                  type="button"
+                  onClick={() => setCreateSubOpen(false)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
-                  {db.classes.length === 0 ? (
-                    <option value="">No classes available — add a class first</option>
-                  ) : (
-                    db.classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))
-                  )}
-                </select>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Subclass Arm (e.g. A, B, GOLD, SILVER)
-                </label>
-                <input
-                  value={subName}
-                  onChange={(e) => setSubName(e.target.value)}
-                  placeholder="e.g. A"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
+              <div className="mt-4 space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Select Class</label>
+                  <select
+                    value={subTargetClassId}
+                    onChange={(e) => setSubTargetClassId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    {db.classes.length === 0 ? (
+                      <option value="">No classes available — add a class first</option>
+                    ) : (
+                      db.classes.map((c) => {
+                        const locked = isClassResultGenerated(db, activeSession, activeTerm, c.id);
+                        return (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                            {locked ? ' (Generated · Locked)' : ''}
+                          </option>
+                        );
+                      })
+                    )}
+                  </select>
+                </div>
+                {subTargetLocked && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                    <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                    <span>
+                      This class result is generated. Re-open it on Generate Result before adding subclasses.
+                    </span>
+                  </div>
+                )}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Subclass Arm (e.g. A, B, GOLD, SILVER)
+                  </label>
+                  <input
+                    disabled={subTargetLocked}
+                    value={subName}
+                    onChange={(e) => setSubName(e.target.value)}
+                    placeholder="e.g. A"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                </div>
               </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCreateSubOpen(false)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!subTargetClassId || !subName.trim()}
-                onClick={() => {
-                  addSubclassToClass(subTargetClassId, subName);
-                  setCreateSubOpen(false);
-                }}
-                className="rounded-lg bg-[#7BC143] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
-              >
-                Add Subclass
-              </button>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateSubOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={subTargetLocked || !subTargetClassId || !subName.trim()}
+                  onClick={() => {
+                    addSubclassToClass(subTargetClassId, subName);
+                    setCreateSubOpen(false);
+                  }}
+                  className="rounded-lg bg-[#7BC143] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  Add Subclass
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Select Terms Modal */}
-      {termsModalCls && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-display text-base font-bold text-slate-800">
-                Enabled Result Terms — {termsModalCls.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setTermsModalCls(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-2 text-xs">
-              {(['1st Term', '2nd Term', '3rd Term'] as TermName[]).map((term) => {
-                const live = db.classes.find((c) => c.id === termsModalCls.id) || termsModalCls;
-                const enabled = live.enabledTerms.includes(term);
-                return (
-                  <label
-                    key={term}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 p-3 cursor-pointer"
-                  >
-                    <span className="font-semibold text-slate-700">{term}</span>
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={() => toggleClassTerm(live.id, term)}
-                      className="h-4 w-4 text-teal-600"
-                    />
-                  </label>
-                );
-              })}
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setTermsModalCls(null)}
-                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Manage Subclasses Modal */}
-      {subclassModalCls && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-display text-base font-bold text-slate-800">
-                Subclasses — {subclassModalCls.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSubclassModalCls(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3 text-xs">
-              <div className="flex gap-2">
-                <input
-                  value={subName}
-                  onChange={(e) => setSubName(e.target.value)}
-                  placeholder="New subclass arm (e.g. A)"
-                  className="flex-1 rounded-lg border border-slate-200 px-3 py-2"
-                />
+      {termsModalCls && (() => {
+        const termsLocked = isClassResultGenerated(db, activeSession, activeTerm, termsModalCls.id);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-display text-base font-bold text-slate-800">
+                  Enabled Result Terms — {termsModalCls.name}
+                </h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (subName.trim()) {
-                      addSubclassToClass(subclassModalCls.id, subName);
-                      setSubName('');
-                    }
-                  }}
-                  className="rounded-lg bg-[#7BC143] px-4 py-2 font-semibold text-white cursor-pointer"
+                  onClick={() => setTermsModalCls(null)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
-                  Add
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {(db.classes.find((c) => c.id === subclassModalCls.id)?.subclasses || []).map(
-                  (sc) => (
-                    <span
-                      key={sc}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700"
-                    >
-                      {sc}
-                      <button
-                        type="button"
-                        onClick={() => removeSubclassFromClass(subclassModalCls.id, sc)}
-                        className="text-rose-500 hover:text-rose-700 cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  )
-                )}
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setSubclassModalCls(null)}
-                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Allocate Subjects Modal */}
-      {allocateModalCls && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-display text-base font-bold text-slate-800">
-                Allocate Subjects — {allocateModalCls.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setAllocateModalCls(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 flex items-center justify-between text-xs">
-              <span className="text-slate-600 tabular-nums">
-                Selected: <strong>{tempSubjectIds.length}</strong> subjects
-              </span>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTempSubjectIds(
-                      db.subjects
-                        .filter(
-                          (s) =>
-                            doesSubjectMatchClassGroup(s.group, allocateModalCls.group)
-                        )
-                        .map((s) => s.id)
-                    )
-                  }
-                  className="font-semibold text-teal-600 hover:underline cursor-pointer"
-                >
-                  Select Group Subjects ({allocateModalCls.group})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTempSubjectIds([])}
-                  className="font-semibold text-rose-500 hover:underline cursor-pointer"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
-              {db.subjects.length === 0 ? (
-                <p className="col-span-full py-6 text-center text-xs text-slate-400">
-                  No subjects created yet. Add subjects under Admin Panel → Subject first.
-                </p>
-              ) : (
-                db.subjects.map((sub) => {
-                  const checked = tempSubjectIds.includes(sub.id);
+              {termsLocked && (
+                <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                  <span>Generated &amp; locked. Re-open class result before changing enabled terms.</span>
+                </div>
+              )}
+              <div className="mt-4 space-y-2 text-xs">
+                {(['1st Term', '2nd Term', '3rd Term'] as TermName[]).map((term) => {
+                  const live = db.classes.find((c) => c.id === termsModalCls.id) || termsModalCls;
+                  const enabled = live.enabledTerms.includes(term);
                   return (
                     <label
-                      key={sub.id}
-                      className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs cursor-pointer ${
-                        checked
-                          ? 'border-blue-400 bg-blue-50/70 font-semibold text-blue-900'
-                          : 'border-slate-200 text-slate-600'
+                      key={term}
+                      className={`flex items-center justify-between rounded-lg border border-slate-200 p-3 ${
+                        termsLocked ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
                       }`}
                     >
-                      <span className="flex items-center gap-2 truncate">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setTempSubjectIds((prev) =>
-                              checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id]
-                            )
-                          }
-                          className="h-3.5 w-3.5 text-blue-600"
-                        />
-                        <span className="truncate">{sub.name}</span>
-                      </span>
-                      <span className="text-[10px] text-slate-400 shrink-0 ml-2">{sub.group}</span>
+                      <span className="font-semibold text-slate-700">{term}</span>
+                      <input
+                        type="checkbox"
+                        disabled={termsLocked}
+                        checked={enabled}
+                        onChange={() => toggleClassTerm(live.id, term)}
+                        className="h-4 w-4 text-teal-600"
+                      />
                     </label>
                   );
-                })
-              )}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setAllocateModalCls(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  updateClassSubjects(allocateModalCls.id, tempSubjectIds);
-                  setAllocateModalCls(null);
-                }}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-              >
-                Save Class Subjects
-              </button>
+                })}
+              </div>
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setTermsModalCls(null)}
+                  className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Manage Subclasses Modal */}
+      {subclassModalCls && (() => {
+        const subModalLocked = isClassResultGenerated(db, activeSession, activeTerm, subclassModalCls.id);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-display text-base font-bold text-slate-800">
+                  Subclasses — {subclassModalCls.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSubclassModalCls(null)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {subModalLocked && (
+                <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                  <span>Generated &amp; locked. Re-open class result before modifying subclasses.</span>
+                </div>
+              )}
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="flex gap-2">
+                  <input
+                    disabled={subModalLocked}
+                    value={subName}
+                    onChange={(e) => setSubName(e.target.value)}
+                    placeholder="New subclass arm (e.g. A)"
+                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={subModalLocked || !subName.trim()}
+                    onClick={() => {
+                      if (subName.trim()) {
+                        addSubclassToClass(subclassModalCls.id, subName);
+                        setSubName('');
+                      }
+                    }}
+                    className="rounded-lg bg-[#7BC143] px-4 py-2 font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {(db.classes.find((c) => c.id === subclassModalCls.id)?.subclasses || []).map(
+                    (sc) => (
+                      <span
+                        key={sc}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700"
+                      >
+                        {sc}
+                        {!subModalLocked && (
+                          <button
+                            type="button"
+                            onClick={() => removeSubclassFromClass(subclassModalCls.id, sc)}
+                            className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    )
+                  )}
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSubclassModalCls(null)}
+                  className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Allocate Subjects Modal */}
+      {allocateModalCls && (() => {
+        const allocLocked = isClassResultGenerated(db, activeSession, activeTerm, allocateModalCls.id);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-display text-base font-bold text-slate-800">
+                  Allocate Subjects — {allocateModalCls.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setAllocateModalCls(null)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {allocLocked && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <span className="flex items-center gap-2">
+                    <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                    <span>
+                      This class result is generated and locked. Re-open it before changing allocated subjects.
+                    </span>
+                  </span>
+                </div>
+              )}
+              <div className="mt-3 flex items-center justify-between text-xs">
+                <span className="text-slate-600 tabular-nums">
+                  Selected: <strong>{tempSubjectIds.length}</strong> subjects
+                </span>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    disabled={allocLocked}
+                    onClick={() =>
+                      setTempSubjectIds(
+                        db.subjects
+                          .filter(
+                            (s) =>
+                              doesSubjectMatchClassGroup(s.group, allocateModalCls.group)
+                          )
+                          .map((s) => s.id)
+                      )
+                    }
+                    className="font-semibold text-teal-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Select Group Subjects ({allocateModalCls.group})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={allocLocked}
+                    onClick={() => setTempSubjectIds([])}
+                    className="font-semibold text-rose-500 hover:underline disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
+                {db.subjects.length === 0 ? (
+                  <p className="col-span-full py-6 text-center text-xs text-slate-400">
+                    No subjects created yet. Add subjects under Admin Panel → Subject first.
+                  </p>
+                ) : (
+                  db.subjects.map((sub) => {
+                    const checked = tempSubjectIds.includes(sub.id);
+                    return (
+                      <label
+                        key={sub.id}
+                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
+                          allocLocked ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'
+                        } ${
+                          checked
+                            ? 'border-blue-400 bg-blue-50/70 font-semibold text-blue-900'
+                            : 'border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <input
+                            type="checkbox"
+                            disabled={allocLocked}
+                            checked={checked}
+                            onChange={() =>
+                              setTempSubjectIds((prev) =>
+                                checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id]
+                              )
+                            }
+                            className="h-3.5 w-3.5 text-blue-600"
+                          />
+                          <span className="truncate">{sub.name}</span>
+                        </span>
+                        <span className="text-[10px] text-slate-400 shrink-0 ml-2">{sub.group}</span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAllocateModalCls(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+                >
+                  {allocLocked ? 'Close' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={allocLocked}
+                  onClick={() => {
+                    updateClassSubjects(allocateModalCls.id, tempSubjectIds);
+                    setAllocateModalCls(null);
+                  }}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  Save Class Subjects
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

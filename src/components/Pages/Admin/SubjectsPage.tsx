@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, Edit3, Plus, Search, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { Subject, SubjectGroup, doesSubjectMatchClassGroup } from '../../../types/portal';
+import { isClassResultGenerated } from '../../../utils/examEngine';
 
 export const SubjectsPage: React.FC = () => {
   const { db, addSubject, updateSubject, deleteSubject, setActivePage } = usePortal();
@@ -207,47 +208,64 @@ export const SubjectsPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                paginated.map((sub) => (
-                  <tr key={sub.id} className="hover:bg-slate-50/70">
-                    <td className="py-3.5 px-3">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(sub)}
-                        className="text-blue-600 underline decoration-dashed underline-offset-4 hover:text-blue-800 cursor-pointer"
-                      >
-                        {sub.name}
-                      </button>
-                    </td>
-                    <td className="py-3.5 px-3 text-center">
-                      <span className="text-blue-600 underline decoration-dashed underline-offset-4 font-mono">
-                        {sub.shortForm}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3 text-center">
-                      <span className="text-blue-600 underline decoration-dashed underline-offset-4">
-                        {sub.group}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3 text-right space-x-1.5 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(sub)}
-                        title="Edit Subject"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteSubject(sub.id)}
-                        title="Delete Subject"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#EF4444] text-white hover:bg-rose-600 cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                paginated.map((sub) => {
+                  const usedInGeneratedCls = db.classes.find(
+                    (c) =>
+                      c.subjectIds.includes(sub.id) &&
+                      isClassResultGenerated(
+                        db,
+                        db.schoolInfo.activeSession,
+                        db.schoolInfo.activeTerm,
+                        c.id
+                      )
+                  );
+                  return (
+                    <tr key={sub.id} className="hover:bg-slate-50/70">
+                      <td className="py-3.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(sub)}
+                          className="text-blue-600 underline decoration-dashed underline-offset-4 hover:text-blue-800 cursor-pointer"
+                        >
+                          {sub.name}
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-3 text-center">
+                        <span className="text-blue-600 underline decoration-dashed underline-offset-4 font-mono">
+                          {sub.shortForm}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 text-center">
+                        <span className="text-blue-600 underline decoration-dashed underline-offset-4">
+                          {sub.group}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(sub)}
+                          title="Edit Subject"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(usedInGeneratedCls)}
+                          onClick={() => deleteSubject(sub.id)}
+                          title={
+                            usedInGeneratedCls
+                              ? `Locked: offered by generated class ${usedInGeneratedCls.name}`
+                              : 'Delete Subject'
+                          }
+                          className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#EF4444] text-white hover:bg-rose-600 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

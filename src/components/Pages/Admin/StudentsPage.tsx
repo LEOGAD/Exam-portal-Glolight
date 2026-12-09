@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, Lock, Plus, Search, Trash2, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { Student } from '../../../types/portal';
 import {
@@ -7,6 +7,7 @@ import {
   exportRowsToCsv,
   getStudentFullName,
   getStudentOfferedSubjectIds,
+  isClassResultGenerated,
 } from '../../../utils/examEngine';
 import { AdmitStudentModal } from '../../Modals/AdmitStudentModal';
 
@@ -86,6 +87,20 @@ export const StudentsPage: React.FC = () => {
         return sortAsc ? na.localeCompare(nb) : nb.localeCompare(na);
       });
   }, [db.students, classFilter, subclassFilter, search, sortAsc]);
+
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+
+  const selectedHasLocked = useMemo(
+    () =>
+      selectedIds.some((sid) => {
+        const stu = db.students.find((item) => item.id === sid);
+        return stu
+          ? isClassResultGenerated(db, activeSession, activeTerm, stu.classId)
+          : false;
+      }),
+    [selectedIds, db, activeSession, activeTerm]
+  );
 
   const displayed = filteredStudents.slice(0, pageSize);
 
@@ -248,8 +263,14 @@ export const StudentsPage: React.FC = () => {
             {selectedIds.length > 0 && (
               <button
                 type="button"
+                disabled={selectedHasLocked}
+                title={
+                  selectedHasLocked
+                    ? 'Cannot bulk delete: one or more selected students belong to a generated class'
+                    : 'Delete selected students'
+                }
                 onClick={() => setBulkDeleteConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete Selected ({selectedIds.length})
@@ -321,6 +342,12 @@ export const StudentsPage: React.FC = () => {
               ) : (
                 displayed.map((stu, idx) => {
                   const cls = db.classes.find((c) => c.id === stu.classId);
+                  const isStuClassLocked = isClassResultGenerated(
+                    db,
+                    activeSession,
+                    activeTerm,
+                    stu.classId
+                  );
                   const settingCount =
                     (stu.resultSetting.exemptFromPosition ? 1 : 0) +
                     (stu.resultSetting.holdResult ? 1 : 0) +
@@ -382,9 +409,14 @@ export const StudentsPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setClassFilter(stu.classId)}
-                          className="text-blue-600 underline decoration-dashed underline-offset-4 hover:text-blue-800 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-blue-600 underline decoration-dashed underline-offset-4 hover:text-blue-800 cursor-pointer"
                         >
-                          {cls?.name || 'N/A'}
+                          <span>{cls?.name || 'N/A'}</span>
+                          {isStuClassLocked && (
+                            <span title="Class result generated & locked">
+                              <Lock className="h-3 w-3 text-amber-600" />
+                            </span>
+                          )}
                         </button>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-blue-600 underline decoration-dashed underline-offset-4">
@@ -397,9 +429,14 @@ export const StudentsPage: React.FC = () => {
                             setSubjectModalStu(stu);
                             setTempSubjects(getStudentOfferedSubjectIds(stu, cls));
                           }}
-                          className="rounded-full border border-emerald-500 bg-white px-3.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs hover:bg-emerald-50 transition-colors cursor-pointer tabular-nums"
+                          className={`rounded-full border px-3.5 py-1 text-[11px] font-semibold shadow-xs transition-colors cursor-pointer tabular-nums ${
+                            isStuClassLocked
+                              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50'
+                          }`}
                         >
                           Subjects ({getStudentOfferedSubjectIds(stu, cls).length})
+                          {isStuClassLocked ? ' · Locked' : ''}
                         </button>
                       </td>
                       <td className="py-3 px-3 font-mono text-slate-600 tabular-nums whitespace-nowrap">
@@ -422,8 +459,14 @@ export const StudentsPage: React.FC = () => {
                       <td className="py-3 px-3 whitespace-nowrap">
                         <button
                           type="button"
+                          disabled={isStuClassLocked}
+                          title={
+                            isStuClassLocked
+                              ? 'Locked: re-open class result before changing student mode'
+                              : 'Toggle Active / Suspended'
+                          }
                           onClick={() => toggleStudentMode(stu.id)}
-                          className={`font-semibold underline decoration-dashed underline-offset-4 cursor-pointer ${
+                          className={`font-semibold underline decoration-dashed underline-offset-4 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                             stu.mode === 'Active' ? 'text-teal-600' : 'text-rose-500'
                           }`}
                         >
@@ -444,9 +487,14 @@ export const StudentsPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            title="Delete Student"
+                            disabled={isStuClassLocked}
+                            title={
+                              isStuClassLocked
+                                ? 'Locked: re-open class result before deleting student'
+                                : 'Delete Student'
+                            }
                             onClick={() => setDeleteTargetStu(stu)}
-                            className="inline-flex items-center justify-center rounded border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            className="inline-flex items-center justify-center rounded border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -485,13 +533,14 @@ export const StudentsPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
+                                disabled={isStuClassLocked}
                                 onClick={() => {
                                   setOpenRowMenuId(null);
                                   setDeleteTargetStu(stu);
                                 }}
-                                className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 font-semibold cursor-pointer"
+                                className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                               >
-                                Delete Student
+                                {isStuClassLocked ? 'Delete (Locked)' : 'Delete Student'}
                               </button>
                             </div>
                           </>
@@ -520,112 +569,135 @@ export const StudentsPage: React.FC = () => {
       />
 
       {/* Student Subjects Modal */}
-      {subjectModalStu && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-display text-base font-bold text-slate-800">
-                Assign Subjects — {getStudentFullName(subjectModalStu)}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSubjectModalStu(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
-              Unchecking a subject removes it <strong>only from {getStudentFullName(subjectModalStu)}</strong> and will not affect any other students in the same class.
-            </div>
-            <div className="mt-3 flex items-center justify-between text-xs">
-              <span className="text-slate-500">
-                Selected: <strong className="text-slate-800">{tempSubjects.length}</strong> subjects
-              </span>
-              <div className="flex gap-3">
+      {subjectModalStu && (() => {
+        const stuSubjectsLocked = isClassResultGenerated(
+          db,
+          activeSession,
+          activeTerm,
+          subjectModalStu.classId
+        );
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-display text-base font-bold text-slate-800">
+                  Assign Subjects — {getStudentFullName(subjectModalStu)}
+                </h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
-                    if (cls) setTempSubjects(cls.subjectIds);
-                  }}
-                  className="font-semibold text-teal-600 hover:underline cursor-pointer"
+                  onClick={() => setSubjectModalStu(null)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
-                  Sync with Class Subjects
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {stuSubjectsLocked ? (
+                <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                  <span>
+                    This student&apos;s class result is generated and locked. Re-open (ungenerate) the class result before modifying subjects.
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                  Unchecking a subject removes it <strong>only from {getStudentFullName(subjectModalStu)}</strong> and will not affect any other students in the same class.
+                </div>
+              )}
+              <div className="mt-3 flex items-center justify-between text-xs">
+                <span className="text-slate-500">
+                  Selected: <strong className="text-slate-800">{tempSubjects.length}</strong> subjects
+                </span>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    disabled={stuSubjectsLocked}
+                    onClick={() => {
+                      const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
+                      if (cls) setTempSubjects(cls.subjectIds);
+                    }}
+                    className="font-semibold text-teal-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Sync with Class Subjects
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stuSubjectsLocked}
+                    onClick={() => setTempSubjects([])}
+                    className="font-semibold text-rose-500 hover:underline disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
+                {[...db.subjects]
+                  .sort((a, b) => {
+                    const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
+                    const aInCls = cls?.subjectIds.includes(a.id) ? 0 : 1;
+                    const bInCls = cls?.subjectIds.includes(b.id) ? 0 : 1;
+                    if (aInCls !== bInCls) return aInCls - bInCls;
+                    return a.name.localeCompare(b.name);
+                  })
+                  .map((sub) => {
+                  const checked = tempSubjects.includes(sub.id);
+                  const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
+                  const inClass = cls?.subjectIds.includes(sub.id);
+                  return (
+                    <label
+                      key={sub.id}
+                      className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+                        stuSubjectsLocked ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
+                        checked
+                          ? 'border-teal-400 bg-teal-50 font-semibold text-teal-900'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={stuSubjectsLocked}
+                        checked={checked}
+                        onChange={() =>
+                          setTempSubjects((prev) =>
+                            checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id]
+                          )
+                        }
+                        className="h-3.5 w-3.5 text-teal-600"
+                      />
+                      <span className="truncate flex-1">{sub.name}</span>
+                      {inClass && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500 shrink-0">
+                          CLASS
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSubjectModalStu(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+                >
+                  {stuSubjectsLocked ? 'Close' : 'Cancel'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTempSubjects([])}
-                  className="font-semibold text-rose-500 hover:underline cursor-pointer"
+                  disabled={stuSubjectsLocked}
+                  onClick={() => {
+                    updateStudentSubjects(subjectModalStu.id, tempSubjects);
+                    setSubjectModalStu(null);
+                  }}
+                  className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  Clear All
+                  Save Subjects
                 </button>
               </div>
             </div>
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
-              {[...db.subjects]
-                .sort((a, b) => {
-                  const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
-                  const aInCls = cls?.subjectIds.includes(a.id) ? 0 : 1;
-                  const bInCls = cls?.subjectIds.includes(b.id) ? 0 : 1;
-                  if (aInCls !== bInCls) return aInCls - bInCls;
-                  return a.name.localeCompare(b.name);
-                })
-                .map((sub) => {
-                const checked = tempSubjects.includes(sub.id);
-                const cls = db.classes.find((c) => c.id === subjectModalStu.classId);
-                const inClass = cls?.subjectIds.includes(sub.id);
-                return (
-                  <label
-                    key={sub.id}
-                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs cursor-pointer ${
-                      checked
-                        ? 'border-teal-400 bg-teal-50 font-semibold text-teal-900'
-                        : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setTempSubjects((prev) =>
-                          checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id]
-                        )
-                      }
-                      className="h-3.5 w-3.5 text-teal-600"
-                    />
-                    <span className="truncate flex-1">{sub.name}</span>
-                    {inClass && (
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500 shrink-0">
-                        CLASS
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setSubjectModalStu(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  updateStudentSubjects(subjectModalStu.id, tempSubjects);
-                  setSubjectModalStu(null);
-                }}
-                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
-              >
-                Save Subjects
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Result Setting Modal */}
       {settingModalStu && (
@@ -762,80 +834,105 @@ export const StudentsPage: React.FC = () => {
       )}
 
       {/* Bulk Promote Modal */}
-      {promoteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-display text-base font-bold text-slate-800">
-                Bulk Promote Students
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPromoteModalOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  From Current Class
-                </label>
-                <select
-                  value={fromCls}
-                  onChange={(e) => setFromCls(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+      {promoteModalOpen && (() => {
+        const fromLocked = fromCls
+          ? isClassResultGenerated(db, activeSession, activeTerm, fromCls)
+          : false;
+        const toLocked = toCls
+          ? isClassResultGenerated(db, activeSession, activeTerm, toCls)
+          : false;
+        const promoteBlocked = fromLocked || toLocked;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-display text-base font-bold text-slate-800">
+                  Bulk Promote Students
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPromoteModalOpen(false)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
-                  <option value="">Choose source class</option>
-                  {db.classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Promote To Class
-                </label>
-                <select
-                  value={toCls}
-                  onChange={(e) => setToCls(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    From Current Class
+                  </label>
+                  <select
+                    value={fromCls}
+                    onChange={(e) => setFromCls(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="">Choose source class</option>
+                    {db.classes.map((c) => {
+                      const locked = isClassResultGenerated(db, activeSession, activeTerm, c.id);
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {locked ? ' (Generated · Locked)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Promote To Class
+                  </label>
+                  <select
+                    value={toCls}
+                    onChange={(e) => setToCls(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="">Choose destination class</option>
+                    {db.classes.map((c) => {
+                      const locked = isClassResultGenerated(db, activeSession, activeTerm, c.id);
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {locked ? ' (Generated · Locked)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                {promoteBlocked && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                    <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                    <span>
+                      Selected class result is generated and locked. Re-open it on Generate Result before promoting students.
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPromoteModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
                 >
-                  <option value="">Choose destination class</option>
-                  {db.classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={promoteBlocked || !fromCls || !toCls || fromCls === toCls}
+                  onClick={() => {
+                    bulkPromoteStudents(fromCls, toCls);
+                    setPromoteModalOpen(false);
+                  }}
+                  className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  Promote Students
+                </button>
               </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPromoteModalOpen(false)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!fromCls || !toCls || fromCls === toCls}
-                onClick={() => {
-                  bulkPromoteStudents(fromCls, toCls);
-                  setPromoteModalOpen(false);
-                }}
-                className="rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
-              >
-                Promote Students
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Single Student Delete Confirmation Modal */}
       {deleteTargetStu && (

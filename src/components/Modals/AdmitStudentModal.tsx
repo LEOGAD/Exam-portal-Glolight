@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { FolderOpen, X } from 'lucide-react';
+import { FolderOpen, Lock, X } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { Student } from '../../types/portal';
-import { getStudentOfferedSubjectIds } from '../../utils/examEngine';
+import { getStudentOfferedSubjectIds, isClassResultGenerated } from '../../utils/examEngine';
 
 interface AdmitStudentModalProps {
   open: boolean;
@@ -76,8 +76,17 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
   }, [open, editingStudent]);
 
   const selectedClass = db.classes.find((c) => c.id === classId);
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+  const originClassLocked = editingStudent
+    ? isClassResultGenerated(db, activeSession, activeTerm, editingStudent.classId)
+    : false;
+  const selectedClassLocked = classId
+    ? isClassResultGenerated(db, activeSession, activeTerm, classId)
+    : false;
 
   const handleClassChange = (newClassId: string) => {
+    if (originClassLocked) return;
     setClassId(newClassId);
     setSubclass('NONE');
     const cls = db.classes.find((c) => c.id === newClassId);
@@ -102,6 +111,14 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
     setError('');
     if (!lastName.trim() || !firstName.trim() || !classId || !gender || !religion || !dateOfBirth) {
       setError('Please complete all required fields marked with *.');
+      return;
+    }
+    if (!editingStudent && selectedClassLocked) {
+      setError('Selected class result is already generated and locked. Re-open it on Generate Result before admitting new students.');
+      return;
+    }
+    if (editingStudent && !originClassLocked && classId !== editingStudent.classId && selectedClassLocked) {
+      setError('Destination class result is already generated and locked. Re-open it first.');
       return;
     }
     if (!editingStudent && selectedSubjects.length === 0 && selectedClass) {
@@ -219,19 +236,32 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                 </label>
                 <div className="flex-1">
                   <select
+                    disabled={originClassLocked}
                     value={classId}
                     onChange={(e) => handleClassChange(e.target.value)}
-                    className="w-full rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-500 focus:outline-none"
+                    className="w-full rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-500 focus:outline-none disabled:opacity-65 disabled:cursor-not-allowed"
                   >
                     <option value="">
                       {db.classes.length === 0 ? 'No classes created yet' : 'Choose a Class'}
                     </option>
-                    {db.classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {db.classes.map((c) => {
+                      const locked = isClassResultGenerated(db, activeSession, activeTerm, c.id);
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {locked ? ' (Generated · Locked)' : ''}
+                        </option>
+                      );
+                    })}
                   </select>
+                  {(originClassLocked || (!editingStudent && selectedClassLocked)) && (
+                    <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                      <Lock className="h-3 w-3 shrink-0" />
+                      {originClassLocked
+                        ? 'Class & subjects are locked while this class result is generated. Profile details can still be updated.'
+                        : 'This class result is generated. Re-open it on Generate Result before admitting students into it.'}
+                    </p>
+                  )}
                   {db.classes.length === 0 && (
                     <p className="mt-1 text-[11px] text-amber-700">
                       Create at least one class under Admin Panel → Class before admitting students.
@@ -245,9 +275,10 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                   Select Subclass:
                 </label>
                 <select
+                  disabled={originClassLocked}
                   value={subclass}
                   onChange={(e) => setSubclass(e.target.value)}
-                  className="flex-1 rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-500 focus:outline-none"
+                  className="flex-1 rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-teal-500 focus:outline-none disabled:opacity-65 disabled:cursor-not-allowed"
                 >
                   <option value="NONE">NONE</option>
                   {(selectedClass?.subclasses || []).map((sc) => (
@@ -413,7 +444,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                   <span className="text-xs font-semibold text-slate-700">
                     Enrolled Subjects for {selectedClass?.name || 'Class'} ({selectedSubjects.length})
                   </span>
-                  {selectedClass && (
+                  {selectedClass && !originClassLocked && (
                     <button
                       type="button"
                       onClick={() => setSelectedSubjects(selectedClass.subjectIds)}
@@ -423,6 +454,14 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                     </button>
                   )}
                 </div>
+                {originClassLocked && (
+                  <div className="mb-3 flex items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                    <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                    <span>
+                      Subject enrollment is locked because this student&apos;s class result is generated.
+                    </span>
+                  </div>
+                )}
                 {db.subjects.length === 0 ? (
                   <p className="rounded border border-slate-200 bg-white p-3 text-center text-xs text-slate-400">
                     No subjects registered yet. You can admit the student now and allocate subjects later under Admin Panel → Subject.
@@ -434,7 +473,9 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                       return (
                         <label
                           key={sub.id}
-                          className={`flex items-center gap-2 rounded border px-3 py-2 text-xs cursor-pointer ${
+                          className={`flex items-center gap-2 rounded border px-3 py-2 text-xs ${
+                            originClassLocked ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+                          } ${
                             checked
                               ? 'border-teal-400 bg-teal-50 text-teal-900 font-semibold'
                               : 'border-slate-200 bg-white text-slate-600'
@@ -442,6 +483,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                         >
                           <input
                             type="checkbox"
+                            disabled={originClassLocked}
                             checked={checked}
                             onChange={() =>
                               setSelectedSubjects((prev) =>

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Download,
   Heart,
+  Lock,
   Plus,
   Printer,
   RotateCcw,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import { CbtAssessment, TermName } from '../../../types/portal';
-import { getStudentFullName } from '../../../utils/examEngine';
+import { getStudentFullName, isClassResultGenerated } from '../../../utils/examEngine';
 import { readResizedImageDataUrl } from '../../../utils/portalSync';
 
 /* 1. NEXT TERM PAGE */
@@ -23,6 +24,15 @@ export const NextTermPage: React.FC = () => {
 
   const [fromCls, setFromCls] = useState(db.classes[0]?.id || '');
   const [toCls, setToCls] = useState(db.classes[1]?.id || '');
+  const activeSession = db.schoolInfo.activeSession;
+  const activeTerm = db.schoolInfo.activeTerm;
+  const fromLocked = fromCls
+    ? isClassResultGenerated(db, activeSession, activeTerm, fromCls)
+    : false;
+  const toLocked = toCls
+    ? isClassResultGenerated(db, activeSession, activeTerm, toCls)
+    : false;
+  const promoteLocked = fromLocked || toLocked;
 
   return (
     <div className="space-y-5">
@@ -97,11 +107,15 @@ export const NextTermPage: React.FC = () => {
               {db.classes.length === 0 ? (
                 <option value="">No classes available</option>
               ) : (
-                db.classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({db.students.filter((s) => s.classId === c.id).length} students)
-                  </option>
-                ))
+                db.classes.map((c) => {
+                  const locked = isClassResultGenerated(db, activeSession, activeTerm, c.id);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({db.students.filter((s) => s.classId === c.id).length} students)
+                      {locked ? ' · Generated (Locked)' : ''}
+                    </option>
+                  );
+                })
               )}
             </select>
           </div>
@@ -115,19 +129,31 @@ export const NextTermPage: React.FC = () => {
               {db.classes.length === 0 ? (
                 <option value="">No classes available</option>
               ) : (
-                db.classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))
+                db.classes.map((c) => {
+                  const locked = isClassResultGenerated(db, activeSession, activeTerm, c.id);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {locked ? ' · Generated (Locked)' : ''}
+                    </option>
+                  );
+                })
               )}
             </select>
           </div>
+          {promoteLocked && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+              <span>
+                Selected class result is generated and locked for {activeSession} {activeTerm}. Re-open it on Generate Result first.
+              </span>
+            </div>
+          )}
           <button
             type="button"
-            disabled={!fromCls || !toCls || fromCls === toCls}
+            disabled={promoteLocked || !fromCls || !toCls || fromCls === toCls}
             onClick={() => bulkPromoteStudents(fromCls, toCls)}
-            className="rounded-lg bg-slate-900 px-5 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+            className="rounded-lg bg-slate-900 px-5 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Promote Students to Selected Class
           </button>
@@ -273,12 +299,27 @@ export const AdmissionPage: React.FC = () => {
               ) : (
                 db.admissionInquiries.map((inq) => {
                   const cls = db.classes.find((c) => c.id === inq.desiredClassId);
+                  const targetLocked = isClassResultGenerated(
+                    db,
+                    db.schoolInfo.activeSession,
+                    db.schoolInfo.activeTerm,
+                    inq.desiredClassId
+                  );
                   return (
                     <tr key={inq.id}>
                       <td className="py-3 px-3 font-semibold text-slate-800">
                         {inq.applicantName}
                       </td>
-                      <td className="py-3 px-3">{cls?.name}</td>
+                      <td className="py-3 px-3">
+                        <span className="inline-flex items-center gap-1">
+                          {cls?.name}
+                          {targetLocked && (
+                            <span title="Class result generated & locked">
+                              <Lock className="h-3 w-3 text-amber-600" />
+                            </span>
+                          )}
+                        </span>
+                      </td>
                       <td className="py-3 px-3 text-slate-600">
                         {inq.parentName} · {inq.parentPhone}
                       </td>
@@ -300,10 +341,16 @@ export const AdmissionPage: React.FC = () => {
                           <>
                             <button
                               type="button"
+                              disabled={targetLocked}
+                              title={
+                                targetLocked
+                                  ? 'Locked: re-open class result before admitting into this class'
+                                  : 'Approve and admit applicant'
+                              }
                               onClick={() => approveAdmissionInquiry(inq.id)}
-                              className="rounded bg-[#7BC143] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                              className="rounded bg-[#7BC143] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                             >
-                              Approve & Admit
+                              {targetLocked ? 'Class Locked' : 'Approve & Admit'}
                             </button>
                             <button
                               type="button"

@@ -753,108 +753,185 @@ export const SubjectAssessPage: React.FC = () => {
                   No subjects are currently active for {getStudentFullName(selectedStudent)}. Allocate subjects to {selectedStudentClass?.name} or restore removed subjects below.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-y border-slate-200 bg-slate-50 text-slate-700">
-                        <th className="py-2.5 px-3">Subject</th>
-                        {studentComponents
-                          .filter((c) => c.enabled)
-                          .map((comp) => (
-                            <th key={comp.key} className="py-2.5 px-2 text-center">
-                              {comp.label} <span className="text-slate-400">(/{comp.max})</span>
-                            </th>
-                          ))}
-                        <th className="py-2.5 px-3 text-center">Total (100)</th>
-                        <th className="py-2.5 px-3 text-center">Grade</th>
-                        <th className="py-2.5 px-3">Remark</th>
-                        <th className="py-2.5 px-3 text-right">Subject Enrollment</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 tabular-nums">
-                      {studentSubjectSplit.offered.map((sub) => {
-                        const entry = studentDraftScores[sub.id] || {
-                          ca1: 0,
-                          ca2: 0,
-                          ca3: 0,
-                          exam: 0,
-                        };
-                        const total = computeEntryTotal(entry, studentComponents);
-                        const rule = lookupGrade(total, studentGradeRules);
-                        const editable =
-                          selectedStudentClass &&
-                          canStaffEditSingleSubject(selectedStudentClass.id, sub.id);
+                <div className="space-y-4">
+                  {/* Desktop Table View */}
+                  <div className="hidden sm:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-y border-slate-200 bg-slate-50 text-slate-700">
+                          <th className="py-2.5 px-3">Subject</th>
+                          {studentComponents
+                            .filter((c) => c.enabled)
+                            .map((comp) => (
+                              <th key={comp.key} className="py-2.5 px-2 text-center">
+                                {comp.label} <span className="text-slate-400">(/{comp.max})</span>
+                              </th>
+                            ))}
+                          <th className="py-2.5 px-3 text-center">Total (100)</th>
+                          <th className="py-2.5 px-3 text-center">Grade</th>
+                          <th className="py-2.5 px-3">Remark</th>
+                          <th className="py-2.5 px-3 text-right">Subject Enrollment</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                        {studentSubjectSplit.offered.map((sub) => {
+                          const entry = studentDraftScores[sub.id] || {
+                            ca1: 0,
+                            ca2: 0,
+                            ca3: 0,
+                            exam: 0,
+                          };
+                          const total = computeEntryTotal(entry, studentComponents);
+                          const rule = lookupGrade(total, studentGradeRules);
+                          const editable =
+                            selectedStudentClass &&
+                            canStaffEditSingleSubject(selectedStudentClass.id, sub.id);
 
-                        return (
-                          <tr key={sub.id} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 px-3 font-semibold text-slate-800">
-                              {sub.name}
-                            </td>
-                            {studentComponents
-                              .filter((c) => c.enabled)
-                              .map((comp) => (
-                                <td key={comp.key} className="py-2 px-2 text-center">
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={comp.max}
-                                    step="0.5"
-                                    disabled={!editable}
-                                    value={entry[comp.key]}
-                                    onChange={(e) => {
-                                      const val = Math.min(
-                                        comp.max,
-                                        Math.max(0, Number(e.target.value) || 0)
-                                      );
-                                      setStudentDraftScores((prev) => ({
-                                        ...prev,
-                                        [sub.id]: {
-                                          ...entry,
-                                          [comp.key]: val,
-                                        },
-                                      }));
-                                    }}
-                                    className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                                  />
-                                </td>
-                              ))}
-                            <td className="py-2.5 px-3 text-center font-bold text-slate-900">
-                              {total}
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <span
-                                className={`font-bold ${
-                                  rule.grade === 'F9' ? 'text-rose-600' : 'text-teal-700'
-                                }`}
-                              >
-                                {rule.grade}
+                          return (
+                            <tr key={sub.id} className="hover:bg-slate-50/70">
+                              <td className="py-2.5 px-3 font-semibold text-slate-800">
+                                {sub.name}
+                              </td>
+                              {studentComponents
+                                .filter((c) => c.enabled)
+                                .map((comp) => (
+                                  <td key={comp.key} className="py-2 px-2 text-center">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={comp.max}
+                                      step="0.5"
+                                      disabled={!editable}
+                                      value={entry[comp.key]}
+                                      onChange={(e) => {
+                                        const val = Math.min(
+                                          comp.max,
+                                          Math.max(0, Number(e.target.value) || 0)
+                                        );
+                                        setStudentDraftScores((prev) => ({
+                                          ...prev,
+                                          [sub.id]: {
+                                            ...entry,
+                                            [comp.key]: val,
+                                          },
+                                        }));
+                                      }}
+                                      className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                    />
+                                  </td>
+                                ))}
+                              <td className="py-2.5 px-3 text-center font-bold text-slate-900">
+                                {total}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span
+                                  className={`font-bold ${
+                                    rule.grade === 'F9' ? 'text-rose-600' : 'text-teal-700'
+                                  }`}
+                                >
+                                  {rule.grade}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">
+                                {rule.remark}
+                              </td>
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleStudentSubjectExclusion(
+                                      selectedStudent.id,
+                                      sub.id,
+                                      false
+                                    )
+                                  }
+                                  title="Remove subject from this student only (other students in the class keep it)"
+                                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  <UserMinus className="h-3 w-3" />
+                                  Not Offering
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Card Stack View */}
+                  <div className="block sm:hidden space-y-3">
+                    {studentSubjectSplit.offered.map((sub) => {
+                      const entry = studentDraftScores[sub.id] || {
+                        ca1: 0,
+                        ca2: 0,
+                        ca3: 0,
+                        exam: 0,
+                      };
+                      const total = computeEntryTotal(entry, studentComponents);
+                      const rule = lookupGrade(total, studentGradeRules);
+                      const editable =
+                        selectedStudentClass &&
+                        canStaffEditSingleSubject(selectedStudentClass.id, sub.id);
+
+                      return (
+                        <div key={sub.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+                          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <h4 className="font-display text-sm font-bold text-slate-800">{sub.name}</h4>
+                            <div className="text-right">
+                              <span className="inline-block rounded-lg bg-teal-50 px-2.5 py-1 font-bold text-teal-700 text-xs">
+                                Total: {total}
                               </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">
-                              {rule.remark}
-                            </td>
-                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  toggleStudentSubjectExclusion(
-                                    selectedStudent.id,
-                                    sub.id,
-                                    false
-                                  )
-                                }
-                                title="Remove subject from this student only (other students in the class keep it)"
-                                className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
-                              >
-                                <UserMinus className="h-3 w-3" />
-                                Not Offering
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                              <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                                Grade: <span className={rule.grade === 'F9' ? 'text-rose-600 font-bold' : 'text-teal-700 font-bold'}>{rule.grade}</span> ({rule.remark})
+                              </div>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            {studentComponents.filter(c => c.enabled).map(comp => (
+                              <div key={comp.key} className="space-y-1">
+                                <label className="block text-[11px] font-semibold text-slate-600">
+                                  {comp.label} <span className="text-slate-400">({comp.max})</span>
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={comp.max}
+                                  step="0.5"
+                                  disabled={!editable}
+                                  value={entry[comp.key]}
+                                  onChange={(e) => {
+                                    const val = Math.min(comp.max, Math.max(0, Number(e.target.value) || 0));
+                                    setStudentDraftScores(prev => ({
+                                      ...prev,
+                                      [sub.id]: { ...entry, [comp.key]: val }
+                                    }));
+                                  }}
+                                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-center font-mono text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleStudentSubjectExclusion(
+                                  selectedStudent.id,
+                                  sub.id,
+                                  false
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            >
+                              <UserMinus className="h-3.5 w-3.5" />
+                              Not Offering
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -954,113 +1031,200 @@ export const SubjectAssessPage: React.FC = () => {
                   {inputTarget.subjectName}. Admit students or restore exempted students below.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-y border-slate-200 bg-slate-50 text-slate-700">
-                        <th className="py-2.5 px-3">Reg No</th>
-                        <th className="py-2.5 px-3">Student Name</th>
-                        {targetComponents
-                          .filter((c) => c.enabled)
-                          .map((comp) => (
-                            <th key={comp.key} className="py-2.5 px-2 text-center">
-                              {comp.label} <span className="text-slate-400">(/{comp.max})</span>
-                            </th>
-                          ))}
-                        <th className="py-2.5 px-3 text-center">Total (100)</th>
-                        <th className="py-2.5 px-3 text-center">Grade</th>
-                        <th className="py-2.5 px-3">Remark</th>
-                        <th className="py-2.5 px-3 text-right">Subject Opt-Out</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 tabular-nums">
-                      {targetStudents.map((stu) => {
-                        const entry = draftScores[stu.id] || {
-                          ca1: 0,
-                          ca2: 0,
-                          ca3: 0,
-                          exam: 0,
-                        };
-                        const total = computeEntryTotal(entry, targetComponents);
-                        const rule = lookupGrade(total, targetGradeRules);
+                <div className="space-y-4">
+                  {/* Desktop Table View */}
+                  <div className="hidden sm:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-y border-slate-200 bg-slate-50 text-slate-700">
+                          <th className="py-2.5 px-3">Reg No</th>
+                          <th className="py-2.5 px-3">Student Name</th>
+                          {targetComponents
+                            .filter((c) => c.enabled)
+                            .map((comp) => (
+                              <th key={comp.key} className="py-2.5 px-2 text-center">
+                                {comp.label} <span className="text-slate-400">(/{comp.max})</span>
+                              </th>
+                            ))}
+                          <th className="py-2.5 px-3 text-center">Total (100)</th>
+                          <th className="py-2.5 px-3 text-center">Grade</th>
+                          <th className="py-2.5 px-3">Remark</th>
+                          <th className="py-2.5 px-3 text-right">Subject Opt-Out</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                        {targetStudents.map((stu) => {
+                          const entry = draftScores[stu.id] || {
+                            ca1: 0,
+                            ca2: 0,
+                            ca3: 0,
+                            exam: 0,
+                          };
+                          const total = computeEntryTotal(entry, targetComponents);
+                          const rule = lookupGrade(total, targetGradeRules);
 
-                        return (
-                          <tr key={stu.id} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 px-3 font-mono text-slate-500">
-                              {stu.serialNumber}
-                            </td>
-                            <td className="py-2.5 px-3 font-semibold text-slate-800">
-                              {getStudentFullName(stu)}
-                            </td>
-                            {targetComponents
-                              .filter((c) => c.enabled)
-                              .map((comp) => (
-                                <td key={comp.key} className="py-2 px-2 text-center">
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={comp.max}
-                                    step="0.5"
-                                    value={entry[comp.key]}
-                                    onChange={(e) => {
-                                      const val = Math.min(
-                                        comp.max,
-                                        Math.max(0, Number(e.target.value) || 0)
-                                      );
-                                      setDraftScores((prev) => ({
-                                        ...prev,
-                                        [stu.id]: {
-                                          ...entry,
-                                          [comp.key]: val,
-                                        },
-                                      }));
-                                    }}
-                                    className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none"
-                                  />
-                                </td>
-                              ))}
-                            <td className="py-2.5 px-3 text-center font-bold text-slate-900">
-                              {total}
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <span
-                                className={`font-bold ${
-                                  rule.grade === 'F9' ? 'text-rose-600' : 'text-teal-700'
-                                }`}
-                              >
-                                {rule.grade}
+                          return (
+                            <tr key={stu.id} className="hover:bg-slate-50/70">
+                              <td className="py-2.5 px-3 font-mono text-slate-500">
+                                {stu.serialNumber}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-800">
+                                {getStudentFullName(stu)}
+                              </td>
+                              {targetComponents
+                                .filter((c) => c.enabled)
+                                .map((comp) => (
+                                  <td key={comp.key} className="py-2 px-2 text-center">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={comp.max}
+                                      step="0.5"
+                                      value={entry[comp.key]}
+                                      onChange={(e) => {
+                                        const val = Math.min(
+                                          comp.max,
+                                          Math.max(0, Number(e.target.value) || 0)
+                                        );
+                                        setDraftScores((prev) => ({
+                                          ...prev,
+                                          [stu.id]: {
+                                            ...entry,
+                                            [comp.key]: val,
+                                          },
+                                        }));
+                                      }}
+                                      className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none"
+                                    />
+                                  </td>
+                                ))}
+                              <td className="py-2.5 px-3 text-center font-bold text-slate-900">
+                                {total}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span
+                                  className={`font-bold ${
+                                    rule.grade === 'F9' ? 'text-rose-600' : 'text-teal-700'
+                                  }`}
+                                >
+                                  {rule.grade}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">
+                                {rule.remark}
+                              </td>
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    toggleStudentSubjectExclusion(
+                                      stu.id,
+                                      inputTarget.subjectId,
+                                      false
+                                    );
+                                    setDraftScores((prev) => {
+                                      const next = { ...prev };
+                                      delete next[stu.id];
+                                      return next;
+                                    });
+                                  }}
+                                  title="Remove this subject from this student only (other students in class keep it)"
+                                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  <UserMinus className="h-3 w-3" />
+                                  Not Offering
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Card Stack View */}
+                  <div className="block sm:hidden space-y-3">
+                    {targetStudents.map((stu) => {
+                      const entry = draftScores[stu.id] || {
+                        ca1: 0,
+                        ca2: 0,
+                        ca3: 0,
+                        exam: 0,
+                      };
+                      const total = computeEntryTotal(entry, targetComponents);
+                      const rule = lookupGrade(total, targetGradeRules);
+
+                      return (
+                        <div key={stu.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+                          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div>
+                              <span className="font-mono text-[11px] text-slate-500">{stu.serialNumber}</span>
+                              <h4 className="font-display text-sm font-bold text-slate-800">{getStudentFullName(stu)}</h4>
+                            </div>
+                            <div className="text-right">
+                              <span className="inline-block rounded-lg bg-teal-50 px-2.5 py-1 font-bold text-teal-700 text-sm">
+                                Total: {total}
                               </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">
-                              {rule.remark}
-                            </td>
-                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  toggleStudentSubjectExclusion(
-                                    stu.id,
-                                    inputTarget.subjectId,
-                                    false
-                                  );
-                                  setDraftScores((prev) => {
-                                    const next = { ...prev };
-                                    delete next[stu.id];
-                                    return next;
-                                  });
-                                }}
-                                title="Remove this subject from this student only (other students in class keep it)"
-                                className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
-                              >
-                                <UserMinus className="h-3 w-3" />
-                                Not Offering
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                              <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                                Grade: <span className={rule.grade === 'F9' ? 'text-rose-600 font-bold' : 'text-teal-700 font-bold'}>{rule.grade}</span> ({rule.remark})
+                              </div>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            {targetComponents.filter((c) => c.enabled).map((comp) => (
+                              <div key={comp.key} className="space-y-1">
+                                <label className="block text-[11px] font-semibold text-slate-600">
+                                  {comp.label} <span className="text-slate-400">({comp.max})</span>
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={comp.max}
+                                  step="0.5"
+                                  value={entry[comp.key]}
+                                  onChange={(e) => {
+                                    const val = Math.min(
+                                      comp.max,
+                                      Math.max(0, Number(e.target.value) || 0)
+                                    );
+                                    setDraftScores((prev) => ({
+                                      ...prev,
+                                      [stu.id]: {
+                                        ...entry,
+                                        [comp.key]: val,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-center font-mono text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                toggleStudentSubjectExclusion(
+                                  stu.id,
+                                  inputTarget.subjectId,
+                                  false
+                                );
+                                setDraftScores((prev) => {
+                                  const next = { ...prev };
+                                  delete next[stu.id];
+                                  return next;
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            >
+                              <UserMinus className="h-3.5 w-3.5" />
+                              Not Offering
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

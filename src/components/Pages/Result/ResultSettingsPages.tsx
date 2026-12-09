@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import {
   ClassGroup,
@@ -11,6 +11,7 @@ import {
 import {
   computeClassResults,
   getStudentFullName,
+  makeClassTermKey,
   makeSheetKey,
   makeStudentTermKey,
 } from '../../../utils/examEngine';
@@ -693,7 +694,7 @@ const TRAIT_ITEMS: { key: keyof OfficialBehaviourTraits; label: string }[] = [
 ];
 
 export const BehaviourPage: React.FC = () => {
-  const { db, session, currentStaff, saveStudentBehaviour } = usePortal();
+  const { db, session, currentStaff, saveStudentBehaviour, setActivePage } = usePortal();
   const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
@@ -811,6 +812,10 @@ export const BehaviourPage: React.FC = () => {
     });
   };
 
+  const isLocked = Boolean(
+    classId && db.generatedResults[makeClassTermKey(activeSession, activeTerm, classId)]?.status === 'Ready'
+  );
+
   return (
     <div className="space-y-5">
       <div>
@@ -865,6 +870,26 @@ export const BehaviourPage: React.FC = () => {
         </div>
       </div>
 
+      {isLocked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <div className="flex items-center gap-2 font-semibold">
+            <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              Class result for {activeSession} {activeTerm} is generated and locked. Re-open it on Generate Result to edit behaviour or attendance.
+            </span>
+          </div>
+          {(isAdmin || !db.staffSettings.requireAdminApprovalToPublish) && (
+            <button
+              type="button"
+              onClick={() => setActivePage('generate-result')}
+              className="rounded-md bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+            >
+              Re-open on Generate Result →
+            </button>
+          )}
+        </div>
+      )}
+
       {!currentStudentId || students.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
           {availableClasses.length === 0
@@ -880,9 +905,10 @@ export const BehaviourPage: React.FC = () => {
               </label>
               <input
                 type="number"
+                disabled={isLocked}
                 value={daysOpened}
                 onChange={(e) => setDaysOpened(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
             <div>
@@ -891,9 +917,10 @@ export const BehaviourPage: React.FC = () => {
               </label>
               <input
                 type="number"
+                disabled={isLocked}
                 value={daysPresent}
                 onChange={(e) => setDaysPresent(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
           </div>
@@ -905,8 +932,9 @@ export const BehaviourPage: React.FC = () => {
               </h3>
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={() => setTraits({ ...DEFAULT_TRAITS })}
-                className="rounded border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="rounded border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
               >
                 Set All to 5 (Excellent)
               </button>
@@ -919,11 +947,12 @@ export const BehaviourPage: React.FC = () => {
                 >
                   <span className="font-semibold text-[11px] text-slate-700">{label}</span>
                   <select
+                    disabled={isLocked}
                     value={traits[key]}
                     onChange={(e) =>
                       setTraits({ ...traits, [key]: Number(e.target.value) })
                     }
-                    className="rounded border border-slate-200 px-2 py-1 font-mono font-bold"
+                    className="rounded border border-slate-200 px-2 py-1 font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     {[5, 4, 3, 2, 1].map((n) => (
                       <option key={n} value={n}>
@@ -938,8 +967,9 @@ export const BehaviourPage: React.FC = () => {
 
           <button
             type="button"
+            disabled={isLocked}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 cursor-pointer"
           >
             <CheckCircle2 className="h-4 w-4" />
             Save Student Behaviour & Attendance
@@ -952,7 +982,7 @@ export const BehaviourPage: React.FC = () => {
 
 /* 6. A-EXTRA RESULT PAGE */
 export const ExtraResultPage: React.FC = () => {
-  const { db, session, currentStaff, saveExtraScores } = usePortal();
+  const { db, session, currentStaff, saveExtraScores, setActivePage } = usePortal();
   const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
@@ -1017,6 +1047,10 @@ export const ExtraResultPage: React.FC = () => {
     }
   };
 
+  const isLocked = Boolean(
+    classId && db.generatedResults[makeClassTermKey(activeSession, activeTerm, classId)]?.status === 'Ready'
+  );
+
   return (
     <div className="space-y-5">
       <div>
@@ -1080,9 +1114,10 @@ export const ExtraResultPage: React.FC = () => {
         <div>
           <label className="block font-semibold text-slate-700 mb-1">Assessment Title</label>
           <input
+            disabled={isLocked}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full rounded border border-slate-200 px-3 py-2"
+            className="w-full rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-400"
           />
         </div>
         <div>
@@ -1091,12 +1126,33 @@ export const ExtraResultPage: React.FC = () => {
             type="number"
             min={5}
             max={100}
+            disabled={isLocked}
             value={maxScore}
             onChange={(e) => setMaxScore(Number(e.target.value) || 30)}
-            className="w-full rounded border border-slate-200 px-3 py-2 font-mono tabular-nums"
+            className="w-full rounded border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
           />
         </div>
       </div>
+
+      {isLocked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <div className="flex items-center gap-2 font-semibold">
+            <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              Class result for {activeSession} {activeTerm} is generated and locked. Re-open it on Generate Result to edit extra scores.
+            </span>
+          </div>
+          {(isAdmin || !db.staffSettings.requireAdminApprovalToPublish) && (
+            <button
+              type="button"
+              onClick={() => setActivePage('generate-result')}
+              className="rounded-md bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+            >
+              Re-open on Generate Result →
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
         {students.length === 0 ? (
@@ -1124,6 +1180,7 @@ export const ExtraResultPage: React.FC = () => {
                       type="number"
                       min={0}
                       max={maxScore}
+                      disabled={isLocked}
                       value={scores[stu.id] ?? 0}
                       onChange={(e) =>
                         setScores((prev) => ({
@@ -1131,7 +1188,7 @@ export const ExtraResultPage: React.FC = () => {
                           [stu.id]: Math.min(maxScore, Math.max(0, Number(e.target.value) || 0)),
                         }))
                       }
-                      className="w-24 rounded border border-slate-300 px-2.5 py-1 text-center font-mono font-bold"
+                      className="w-24 rounded border border-slate-300 px-2.5 py-1 text-center font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </td>
                 </tr>
@@ -1141,7 +1198,7 @@ export const ExtraResultPage: React.FC = () => {
         )}
         <button
           type="button"
-          disabled={!classId || !subjectId || students.length === 0}
+          disabled={isLocked || !classId || !subjectId || students.length === 0}
           onClick={() =>
             saveExtraScores(activeSession, activeTerm, classId, subjectId, title, maxScore, scores)
           }
@@ -1156,7 +1213,7 @@ export const ExtraResultPage: React.FC = () => {
 
 /* 7. A-REMARK RESULT PAGE */
 export const RemarkResultPage: React.FC = () => {
-  const { db, session, currentStaff, saveStudentRemark } = usePortal();
+  const { db, session, currentStaff, saveStudentRemark, setActivePage } = usePortal();
   const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
@@ -1207,6 +1264,10 @@ export const RemarkResultPage: React.FC = () => {
     Record<string, { classTeacherRemark: string; headTeacherRemark: string }>
   >({});
 
+  const isLocked = Boolean(
+    classId && db.generatedResults[makeClassTermKey(activeSession, activeTerm, classId)]?.status === 'Ready'
+  );
+
   return (
     <div className="space-y-5">
       <div>
@@ -1235,6 +1296,26 @@ export const RemarkResultPage: React.FC = () => {
         </select>
       </div>
 
+      {isLocked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <div className="flex items-center gap-2 font-semibold">
+            <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              Class result for {activeSession} {activeTerm} is generated and locked. Re-open it on Generate Result to edit remarks.
+            </span>
+          </div>
+          {(isAdmin || !db.staffSettings.requireAdminApprovalToPublish) && (
+            <button
+              type="button"
+              onClick={() => setActivePage('generate-result')}
+              className="rounded-md bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+            >
+              Re-open on Generate Result →
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
         {students.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-400">
@@ -1261,16 +1342,18 @@ export const RemarkResultPage: React.FC = () => {
                   </strong>
                   <button
                     type="button"
+                    disabled={isLocked}
                     onClick={() =>
                       saveStudentRemark(activeSession, activeTerm, stu.id, current)
                     }
-                    className="rounded bg-[#52C4A9] px-3 py-1 font-semibold text-white hover:bg-[#40b398] cursor-pointer"
+                    className="rounded bg-[#52C4A9] px-3 py-1 font-semibold text-white hover:bg-[#40b398] disabled:opacity-40 cursor-pointer"
                   >
                     Save Remark
                   </button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
+                    disabled={isLocked}
                     value={current.classTeacherRemark}
                     onChange={(e) =>
                       setDrafts((p) => ({
@@ -1279,9 +1362,10 @@ export const RemarkResultPage: React.FC = () => {
                       }))
                     }
                     placeholder="Class Teacher's Remark..."
-                    className="rounded border border-slate-200 px-3 py-2"
+                    className="rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-400"
                   />
                   <input
+                    disabled={isLocked}
                     value={current.headTeacherRemark}
                     onChange={(e) =>
                       setDrafts((p) => ({
@@ -1290,7 +1374,7 @@ export const RemarkResultPage: React.FC = () => {
                       }))
                     }
                     placeholder="Head Teacher's Remark (optional override)..."
-                    className="rounded border border-slate-200 px-3 py-2"
+                    className="rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-400"
                   />
                 </div>
               </div>

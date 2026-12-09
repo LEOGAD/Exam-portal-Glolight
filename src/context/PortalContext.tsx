@@ -33,7 +33,15 @@ import {
   makeSheetKey,
   makeStudentTermKey,
 } from '../utils/examEngine';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import { hashPasswordSha256, parseStaffInviteHash } from '../utils/portalSync';
+import { auth, signInWithGooglePopup, signOutFirebase } from '../firebase';
+import {
+  checkIsAuthorizedAdmin,
+  loadPortalFromFirestore,
+  pushFullDatabaseToFirestore,
+  syncPortalChangesToFirestore,
+} from '../utils/firestorePortalSync';
 
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
@@ -89,6 +97,14 @@ interface PortalContextValue {
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 
   // Auth & Sync
+  cloudAuthReady: boolean;
+  firebaseUser: User | null;
+  cloudAuthorized: boolean;
+  cloudSyncing: boolean;
+  cloudError: string | null;
+  lastCloudSyncAt: number | null;
+  connectCloudDatabase: () => Promise<boolean>;
+  disconnectCloudDatabase: () => Promise<void>;
   loginAsAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginAsStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   refreshFromServer: () => Promise<PortalDatabase>;
@@ -321,10 +337,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     fullName: string;
   } | null>(null);
 
+  const [cloudAuthReady, setCloudAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudAuthorized, setCloudAuthorized] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
+  const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
+
   const dbRef = useRef(db);
   dbRef.current = db;
   const serverReadyRef = useRef(false);
   const skipNextServerPushRef = useRef(false);
+  const cloudAuthorizedRef = useRef(false);
+  const lastSyncedDbRef = useRef<PortalDatabase | null>(null);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const setDb: React.Dispatch<React.SetStateAction<PortalDatabase>> = useCallback((updater) => {
     setDbRaw((prev) => {
@@ -336,7 +363,136 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, []);
 
+  const hydrateFromFirestore = useCallback(async (): Promise<PortalDatabase> => {
+    setCloudSyncing(true);
+    try {
+      const cloudRes = await loadPortalFromFirestore();
+      const localDb = dbRef.current;
+      const localHasData = hasCustomPortalData(localDb);
+
+      if (!cloudRes.exists || !cloudRes.db) {
+        await pushFullDatabaseToFirestore(localDb);
+        lastSyncedDbRef.current = localDb;
+        setLastCloudSyncAt(Date.now());
+        return localDb;
+      }
+
+      const cloudHasData = hasCustomPortalData(cloudRes.db);
+      if (!cloudHasData && localHasData) {
+        await pushFullDatabaseToFirestore(localDb, cloudRes.db);
+        lastSyncedDbRef.current = localDb;
+        setLastCloudSyncAt(Date.now());
+        return localDb;
+      }
+
+      skipNextServerPushRef.current = true;
+      lastSyncedDbRef.current = cloudRes.db;
+      setDbRaw(cloudRes.db);
+      dbRef.current = cloudRes.db;
+      setLastCloudSyncAt(Date.now());
+      return cloudRes.db;
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        cloudAuthorizedRef.current = false;
+        setCloudAuthorized(false);
+        lastSyncedDbRef.current = null;
+        setCloudError(null);
+        setCloudAuthReady(true);
+        return;
+      }
+
+      if (!user.emailVerified) {
+        cloudAuthorizedRef.current = false;
+        setCloudAuthorized(false);
+        lastSyncedDbRef.current = null;
+        setCloudError('Your Google account email must be verified to access the Cloud Database.');
+        setCloudAuthReady(true);
+        return;
+      }
+
+      try {
+        const authorized = await checkIsAuthorizedAdmin(user);
+        if (!authorized) {
+          cloudAuthorizedRef.current = false;
+          setCloudAuthorized(false);
+          lastSyncedDbRef.current = null;
+          setCloudError(
+            `Signed in as ${user.email || user.uid}, which is not yet authorized in the school admin list.`
+          );
+          setCloudAuthReady(true);
+          return;
+        }
+
+        cloudAuthorizedRef.current = true;
+        setCloudAuthorized(true);
+        setCloudError(null);
+        await hydrateFromFirestore();
+      } catch (err) {
+        setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        setCloudAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [hydrateFromFirestore]);
+
+  const connectCloudDatabase = useCallback(async (): Promise<boolean> => {
+    setCloudError(null);
+    try {
+      const user = await signInWithGooglePopup();
+      if (!user.emailVerified) {
+        setCloudError('Google account email is not verified.');
+        return false;
+      }
+      const authorized = await checkIsAuthorizedAdmin(user);
+      if (!authorized) {
+        setCloudError(
+          `Signed in as ${user.email || user.uid}, which does not have admin access yet.`
+        );
+        return false;
+      }
+      cloudAuthorizedRef.current = true;
+      setCloudAuthorized(true);
+      await hydrateFromFirestore();
+      showToast('Connected to Cloud Firestore Database');
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.';
+      if (!message.includes('popup-closed-by-user')) {
+        setCloudError(message);
+        showToast('Could not connect Cloud Database', 'error');
+      }
+      return false;
+    }
+  }, [hydrateFromFirestore]);
+
+  const disconnectCloudDatabase = useCallback(async (): Promise<void> => {
+    await signOutFirebase();
+    cloudAuthorizedRef.current = false;
+    setCloudAuthorized(false);
+    lastSyncedDbRef.current = null;
+    setCloudError(null);
+    showToast('Disconnected Google Cloud session', 'info');
+  }, []);
+
   const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
+    if (cloudAuthorizedRef.current) {
+      try {
+        return await hydrateFromFirestore();
+      } catch (err) {
+        setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+        return dbRef.current;
+      }
+    }
+
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3500);
@@ -389,7 +545,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Static preview or offline fallback
     }
     return dbRef.current;
-  }, []);
+  }, [hydrateFromFirestore]);
 
   // Process portable #staff-invite=... URL links & hydrate from shared server DB on startup
   useEffect(() => {
@@ -495,6 +651,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(db));
     } catch {
       // Handle storage quota gracefully
+    }
+
+    if (cloudAuthorizedRef.current) {
+      if (skipNextServerPushRef.current) {
+        skipNextServerPushRef.current = false;
+        return;
+      }
+      const timer = setTimeout(() => {
+        const targetSnapshot = dbRef.current;
+        if (!cloudAuthorizedRef.current || lastSyncedDbRef.current === targetSnapshot) return;
+        syncQueueRef.current = syncQueueRef.current.then(async () => {
+          if (!cloudAuthorizedRef.current || lastSyncedDbRef.current === targetSnapshot) return;
+          setCloudSyncing(true);
+          try {
+            await syncPortalChangesToFirestore(lastSyncedDbRef.current, targetSnapshot);
+            lastSyncedDbRef.current = targetSnapshot;
+            setLastCloudSyncAt(Date.now());
+          } catch (err) {
+            setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+          } finally {
+            setCloudSyncing(false);
+          }
+        });
+      }, 1000);
+      return () => clearTimeout(timer);
     }
 
     if (!serverReadyRef.current) return;
@@ -881,6 +1062,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     offered: boolean
   ) => {
     const stu = db.students.find((s) => s.id === studentId);
+    if (
+      stu &&
+      db.generatedResults[
+        makeClassTermKey(db.schoolInfo.activeSession, db.schoolInfo.activeTerm, stu.classId)
+      ]?.status === 'Ready'
+    ) {
+      showToast(
+        'Result for this class is generated and locked. Re-open it on Generate Result to edit.',
+        'error'
+      );
+      return;
+    }
     const sub = db.subjects.find((sb) => sb.id === subjectId);
     const stuName = stu ? getStudentFullName(stu) : 'Student';
     const subName = sub?.name || 'Subject';
@@ -1262,6 +1455,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ) => {
     const key = makeSheetKey(sessionName, term, classId, subjectId);
     const genKey = makeClassTermKey(sessionName, term, classId);
+    if (db.generatedResults[genKey]?.status === 'Ready') {
+      showToast(
+        'Result for this class is generated and locked. Re-open it on Generate Result to edit.',
+        'error'
+      );
+      return;
+    }
     setDb((prev) => {
       const nextGenerated = { ...prev.generatedResults };
       if (status !== 'Submitted') {
@@ -1298,6 +1498,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     status: 'Draft' | 'Submitted'
   ) => {
     const genKey = makeClassTermKey(sessionName, term, classId);
+    if (db.generatedResults[genKey]?.status === 'Ready') {
+      showToast(
+        'Result for this class is generated and locked. Re-open it on Generate Result to edit.',
+        'error'
+      );
+      return;
+    }
     setDb((prev) => {
       const nextSheets = { ...prev.scoreSheets };
       const nextGenerated = { ...prev.generatedResults };
@@ -1347,6 +1554,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     scores: Record<string, number>
   ) => {
     const key = makeSheetKey(sessionName, term, classId, subjectId);
+    const genKey = makeClassTermKey(sessionName, term, classId);
+    if (db.generatedResults[genKey]?.status === 'Ready') {
+      showToast(
+        'Result for this class is generated and locked. Re-open it on Generate Result to edit.',
+        'error'
+      );
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       extraSheets: {
@@ -1373,6 +1588,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     studentId: string,
     record: Omit<StudentBehaviourRecord, 'key'>
   ) => {
+    const stu = db.students.find((s) => s.id === studentId);
+    if (
+      stu &&
+      db.generatedResults[makeClassTermKey(sessionName, term, stu.classId)]?.status === 'Ready'
+    ) {
+      showToast(
+        'Result for this class is generated and locked. Re-open it on Generate Result to edit.',
+        'error'
+      );
+      return;
+    }
     const key = makeStudentTermKey(sessionName, term, studentId);
     setDb((prev) => ({
       ...prev,
@@ -1390,6 +1616,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     studentId: string,
     record: Omit<StudentRemarkRecord, 'key'>
   ) => {
+    const stu = db.students.find((s) => s.id === studentId);
+    if (
+      stu &&
+      db.generatedResults[makeClassTermKey(sessionName, term, stu.classId)]?.status === 'Ready'
+    ) {
+      showToast(
+        'Result for this class is generated and locked. Re-open it on Generate Result to edit.',
+        'error'
+      );
+      return;
+    }
     const key = makeStudentTermKey(sessionName, term, studentId);
     setDb((prev) => ({
       ...prev,
@@ -1442,7 +1679,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       delete next[key];
       return { ...prev, generatedResults: next };
     });
-    showToast('Result reverted to Not Ready', 'info');
+    showToast('Class result re-opened for editing', 'info');
   };
 
   const updateScoreSettings = (group: ClassGroup, components: ScoreComponentConfig[]) => {
@@ -1656,17 +1893,37 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const importDatabase = (data: PortalDatabase) => {
+    const prevSnapshot = lastSyncedDbRef.current;
     const hydrated = {
       ...hydrateDatabase(data),
       metaUpdatedAt: Date.now(),
     };
-    setDbRaw(hydrated);
-    dbRef.current = hydrated;
-    void pushDbToServer(hydrated);
+    if (cloudAuthorizedRef.current) {
+      skipNextServerPushRef.current = true;
+      setDbRaw(hydrated);
+      dbRef.current = hydrated;
+      syncQueueRef.current = syncQueueRef.current.then(async () => {
+        setCloudSyncing(true);
+        try {
+          await pushFullDatabaseToFirestore(hydrated, prevSnapshot);
+          lastSyncedDbRef.current = hydrated;
+          setLastCloudSyncAt(Date.now());
+        } catch (err) {
+          setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+        } finally {
+          setCloudSyncing(false);
+        }
+      });
+    } else {
+      setDbRaw(hydrated);
+      dbRef.current = hydrated;
+      void pushDbToServer(hydrated);
+    }
     showToast('Portal database restored from backup');
   };
 
   const resetDemoData = () => {
+    const prevSnapshot = lastSyncedDbRef.current;
     const fresh: PortalDatabase = {
       ...INITIAL_PORTAL_DATA,
       metaUpdatedAt: Date.now(),
@@ -1674,9 +1931,28 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     skipNextServerPushRef.current = true;
     setDbRaw(fresh);
     dbRef.current = fresh;
-    void pushDbToServer(fresh);
+    if (cloudAuthorizedRef.current) {
+      syncQueueRef.current = syncQueueRef.current.then(async () => {
+        setCloudSyncing(true);
+        try {
+          await pushFullDatabaseToFirestore(fresh, prevSnapshot);
+          lastSyncedDbRef.current = fresh;
+          setLastCloudSyncAt(Date.now());
+        } catch (err) {
+          setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+        } finally {
+          setCloudSyncing(false);
+        }
+      });
+    } else {
+      void pushDbToServer(fresh);
+    }
     showToast('All portal data cleared', 'info');
   };
+
+  if (fatalCloudError) {
+    throw fatalCloudError;
+  }
 
   return (
     <PortalContext.Provider
@@ -1691,6 +1967,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setCommandPaletteOpen,
         toasts,
         showToast,
+        cloudAuthReady,
+        firebaseUser,
+        cloudAuthorized,
+        cloudSyncing,
+        cloudError,
+        lastCloudSyncAt,
+        connectCloudDatabase,
+        disconnectCloudDatabase,
         loginAsAdmin,
         loginAsStaff,
         refreshFromServer,

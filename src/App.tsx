@@ -5,6 +5,7 @@
 import React from 'react';
 import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
 import { PortalProvider, usePortal } from './context/PortalContext';
+import { FirebaseErrorBoundary } from './components/Common/FirebaseErrorBoundary';
 import { TopBar } from './components/Layout/TopBar';
 import { Sidebar } from './components/Layout/Sidebar';
 import { CommandPalette } from './components/Modals/CommandPalette';
@@ -41,7 +42,7 @@ import {
 } from './components/Pages/Result/ResultSettingsPages';
 
 const PortalShell: React.FC = () => {
-  const { session, activePage, toasts } = usePortal();
+  const { session, activePage, toasts, cloudAuthorized } = usePortal();
 
   const renderPage = () => {
     switch (activePage) {
@@ -124,7 +125,11 @@ const PortalShell: React.FC = () => {
             <span>
               <strong className="font-semibold text-slate-600">Glolight by Leo</strong> · School Exam &amp; Result Portal
             </span>
-            <span>All computations &amp; broadsheets managed locally</span>
+            <span>
+              {cloudAuthorized
+                ? 'Synced with Cloud Firestore Database'
+                : 'Local session mode — connect Cloud Database in Settings or Sign-In'}
+            </span>
           </footer>
         </main>
       </div>
@@ -167,8 +172,10 @@ const ToastOverlay: React.FC<{
 
 export default function App() {
   return (
-    <PortalProvider>
-      <PortalShell />
-    </PortalProvider>
+    <FirebaseErrorBoundary>
+      <PortalProvider>
+        <PortalShell />
+      </PortalProvider>
+    </FirebaseErrorBoundary>
   );
 }

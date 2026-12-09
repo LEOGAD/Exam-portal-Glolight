@@ -22,6 +22,7 @@ import {
   formatOrdinal,
   getStudentFullName,
   lookupGrade,
+  makeClassTermKey,
   makeSheetKey,
 } from '../../../utils/examEngine';
 
@@ -44,6 +45,7 @@ export const SubjectAssessPage: React.FC = () => {
     saveSubjectScores,
     saveSingleStudentScores,
     toggleStudentSubjectExclusion,
+    setActivePage,
   } = usePortal();
 
   const isAdmin = session?.role === 'admin';
@@ -260,7 +262,11 @@ export const SubjectAssessPage: React.FC = () => {
     return db.gradeSettings[target.classGroup] || db.gradeSettings.PRIMARY;
   }, [inputTarget, viewTarget, db.gradeSettings]);
 
+  const isClassGenerated = (classId: string) =>
+    db.generatedResults[makeClassTermKey(activeSession, activeTerm, classId)]?.status === 'Ready';
+
   const canStaffEdit = (row: AssessRow) => {
+    if (isClassGenerated(row.classId)) return false;
     if (isAdmin) return true;
     if (db.staffSettings.scoreEntryLocked) return false;
     if (row.status === 'Submitted' && !db.staffSettings.allowStaffEditSubmittedScores) {
@@ -270,6 +276,7 @@ export const SubjectAssessPage: React.FC = () => {
   };
 
   const canStaffEditSingleSubject = (classId: string, subjectId: string) => {
+    if (isClassGenerated(classId)) return false;
     if (isAdmin) return true;
     if (db.staffSettings.scoreEntryLocked) return false;
     const sheet = db.scoreSheets[makeSheetKey(activeSession, activeTerm, classId, subjectId)];
@@ -623,8 +630,16 @@ export const SubjectAssessPage: React.FC = () => {
                                 {row.status === 'Not Submitted' ? 'INPUT SCORES' : 'EDIT SCORES'}
                               </button>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500">
-                                <Lock className="h-3 w-3" /> Locked
+                              <span
+                                title={
+                                  isClassGenerated(row.classId)
+                                    ? 'Class result is generated. Re-open on Generate Result to edit.'
+                                    : 'Score entry is locked'
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500"
+                              >
+                                <Lock className="h-3 w-3" />
+                                {isClassGenerated(row.classId) ? 'Generated (Locked)' : 'Locked'}
                               </span>
                             )}
                             <button
@@ -748,6 +763,25 @@ export const SubjectAssessPage: React.FC = () => {
             </div>
           ) : (
             <>
+              {selectedStudentClass && isClassGenerated(selectedStudentClass.id) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>
+                      Result for {selectedStudentClass.name} ({activeSession} {activeTerm}) is generated and locked. Re-open it before editing.
+                    </span>
+                  </div>
+                  {(isAdmin || !db.staffSettings.requireAdminApprovalToPublish) && (
+                    <button
+                      type="button"
+                      onClick={() => setActivePage('generate-result')}
+                      className="rounded-md bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+                    >
+                      Re-open on Generate Result →
+                    </button>
+                  )}
+                </div>
+              )}
               {studentSubjectSplit.offered.length === 0 ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center text-xs text-amber-800">
                   No subjects are currently active for {getStudentFullName(selectedStudent)}. Allocate subjects to {selectedStudentClass?.name} or restore removed subjects below.
@@ -836,6 +870,7 @@ export const SubjectAssessPage: React.FC = () => {
                             <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               <button
                                 type="button"
+                                disabled={Boolean(selectedStudentClass && isClassGenerated(selectedStudentClass.id))}
                                 onClick={() =>
                                   toggleStudentSubjectExclusion(
                                     selectedStudent.id,
@@ -844,7 +879,7 @@ export const SubjectAssessPage: React.FC = () => {
                                   )
                                 }
                                 title="Remove subject from this student only (other students in the class keep it)"
-                                className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                               >
                                 <UserMinus className="h-3 w-3" />
                                 Not Offering
@@ -868,10 +903,11 @@ export const SubjectAssessPage: React.FC = () => {
                       <button
                         key={sub.id}
                         type="button"
+                        disabled={Boolean(selectedStudentClass && isClassGenerated(selectedStudentClass.id))}
                         onClick={() =>
                           toggleStudentSubjectExclusion(selectedStudent.id, sub.id, true)
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                       >
                         <PlusCircle className="h-3.5 w-3.5 text-teal-600" />
                         Re-add {sub.name}
@@ -884,7 +920,10 @@ export const SubjectAssessPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="button"
-                  disabled={studentSubjectSplit.offered.length === 0}
+                  disabled={
+                    studentSubjectSplit.offered.length === 0 ||
+                    Boolean(selectedStudentClass && isClassGenerated(selectedStudentClass.id))
+                  }
                   onClick={() => handleSaveByStudent('Draft')}
                   className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-40 cursor-pointer"
                 >
@@ -892,7 +931,10 @@ export const SubjectAssessPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={studentSubjectSplit.offered.length === 0}
+                  disabled={
+                    studentSubjectSplit.offered.length === 0 ||
+                    Boolean(selectedStudentClass && isClassGenerated(selectedStudentClass.id))
+                  }
                   onClick={() => handleSaveByStudent('Submitted')}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 cursor-pointer"
                 >

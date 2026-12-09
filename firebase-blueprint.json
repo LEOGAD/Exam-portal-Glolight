@@ -1,0 +1,505 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized Google Firebase user UID granted administrator access to the school portal database.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "label": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "label", "createdAt", "updatedAt"]
+    },
+    "SchoolProfileConfig": {
+      "title": "SchoolProfileConfig",
+      "description": "Core school identity, active academic cycle, SMS balance, and portal administrator credentials.",
+      "type": "object",
+      "properties": {
+        "adminUsername": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "adminPassword": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "smsUnits": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 400 },
+        "motto": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "branchName": { "type": "string", "maxLength": 160 },
+        "activeSession": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "activeTerm": { "type": "string", "enum": ["1st Term", "2nd Term", "3rd Term"] },
+        "availableSessions": { "type": "array" },
+        "nextTermBegins": { "type": "string", "maxLength": 32 },
+        "publishDeadline": { "type": "string", "maxLength": 32 },
+        "resumptionNote": { "type": "string", "maxLength": 1000 },
+        "logoUrl": { "type": "string", "maxLength": 150000 },
+        "stampUrl": { "type": "string", "maxLength": 150000 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adminUsername",
+        "adminPassword",
+        "smsUnits",
+        "name",
+        "address",
+        "motto",
+        "phone",
+        "email",
+        "branchName",
+        "activeSession",
+        "activeTerm",
+        "availableSessions",
+        "nextTermBegins",
+        "publishDeadline",
+        "resumptionNote",
+        "logoUrl",
+        "stampUrl",
+        "syncedAt"
+      ]
+    },
+    "AcademicConfig": {
+      "title": "AcademicConfig",
+      "description": "Score component weights, grading scales per class group, staff permissions, and school head endorsement settings.",
+      "type": "object",
+      "properties": {
+        "scoreSettings": { "type": "object" },
+        "gradeSettings": { "type": "object" },
+        "staffSettings": { "type": "object" },
+        "headSettings": { "type": "object" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scoreSettings", "gradeSettings", "staffSettings", "headSettings", "syncedAt"]
+    },
+    "SchoolClass": {
+      "title": "SchoolClass",
+      "description": "Academic class level, section group, promotional threshold, subclasses, and assigned subjects.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "group": { "type": "string", "enum": ["NURSERY", "PRIMARY", "JUNIOR", "SENIOR", "SECONDARY"] },
+        "promotionalAverage": { "type": "number" },
+        "enabledTerms": { "type": "array" },
+        "subclasses": { "type": "array" },
+        "subjectIds": { "type": "array" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "group", "promotionalAverage", "enabledTerms", "subclasses", "subjectIds", "syncedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic subject definition with short code and section applicability.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "shortForm": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "group": {
+          "type": "string",
+          "enum": [
+            "NURSERY",
+            "PRIMARY",
+            "JUNIOR",
+            "SENIOR",
+            "SECONDARY",
+            "NURSERY & PRIMARY",
+            "PRIMARY & SECONDARY",
+            "JUNIOR & SENIOR",
+            "PRIMARY, JUNIOR & SENIOR",
+            "NURSERY, PRIMARY, JUNIOR & SENIOR",
+            "NURSERY, PRIMARY & SECONDARY",
+            "BOTH",
+            "ALL"
+          ]
+        },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "shortForm", "group", "syncedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Enrolled student profile, class placement, enrolled/excluded subjects, and result settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serialNumber": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "otherName": { "type": "string", "maxLength": 80 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subclass": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"] },
+        "religion": { "type": "string", "enum": ["CHRISTIANITY", "ISLAM", "OTHER"] },
+        "dateOfBirth": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["NEW", "OLD"] },
+        "passportUrl": { "type": "string", "maxLength": 150000 },
+        "medicalInfo": { "type": "string", "maxLength": 500 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "subjectIds": { "type": "array" },
+        "excludedSubjectIds": { "type": "array" },
+        "mode": { "type": "string", "enum": ["Active", "Suspended"] },
+        "resultSetting": { "type": "object" },
+        "admittedAt": { "type": "string", "maxLength": 32 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "serialNumber",
+        "lastName",
+        "firstName",
+        "otherName",
+        "classId",
+        "subclass",
+        "email",
+        "gender",
+        "religion",
+        "dateOfBirth",
+        "type",
+        "passportUrl",
+        "medicalInfo",
+        "subjectIds",
+        "mode",
+        "resultSetting",
+        "admittedAt",
+        "syncedAt"
+      ]
+    },
+    "Parent": {
+      "title": "Parent",
+      "description": "Parent or guardian contact record and portal PIN.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 32 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "relationship": { "type": "string", "enum": ["Father", "Mother", "Guardian"] },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "occupation": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "portalPin": { "type": "string", "maxLength": 32 },
+        "mode": { "type": "string", "enum": ["Active", "Inactive"] },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "fullName", "relationship", "phone", "email", "occupation", "address", "portalPin", "mode", "syncedAt"]
+    },
+    "Staff": {
+      "title": "Staff",
+      "description": "Academic or non-academic staff member profile and portal credentials.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffCode": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "password": { "type": "string", "maxLength": 120 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["ACADEMIC STAFF", "NON-ACADEMIC STAFF"] },
+        "group": { "type": "string", "enum": ["NURSERY", "PRIMARY", "SECONDARY", "BOTH"] },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"] },
+        "dateOfBirth": { "type": "string", "maxLength": 32 },
+        "qualification": { "type": "string", "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["Active", "Inactive"] },
+        "employedAt": { "type": "string", "maxLength": 32 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "staffCode",
+        "fullName",
+        "username",
+        "password",
+        "email",
+        "phone",
+        "status",
+        "group",
+        "gender",
+        "dateOfBirth",
+        "qualification",
+        "mode",
+        "employedAt",
+        "syncedAt"
+      ]
+    },
+    "SubjectAllocation": {
+      "title": "SubjectAllocation",
+      "description": "Assignment of a subject in a specific class to a staff member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classId", "subjectId", "staffId", "syncedAt"]
+    },
+    "ClassTeacherAllocation": {
+      "title": "ClassTeacherAllocation",
+      "description": "Assignment of a class or subclass form teacher to a staff member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subclass": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classId", "subclass", "staffId", "syncedAt"]
+    },
+    "SubjectScoreSheet": {
+      "title": "SubjectScoreSheet",
+      "description": "Class-subject score sheet for a session and term containing per-student CA and exam entries.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "session": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "term": { "type": "string", "enum": ["1st Term", "2nd Term", "3rd Term"] },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Not Submitted", "Draft", "Submitted"] },
+        "updatedBy": { "type": "string", "maxLength": 140 },
+        "updatedAt": { "type": "string", "maxLength": 48 },
+        "scores": { "type": "object" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "session", "term", "classId", "subjectId", "status", "updatedBy", "updatedAt", "scores", "syncedAt"]
+    },
+    "ExtraScoreSheet": {
+      "title": "ExtraScoreSheet",
+      "description": "Bonus or extra assessment scores per student for a class-subject in a term.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "session": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "term": { "type": "string", "enum": ["1st Term", "2nd Term", "3rd Term"] },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "maxScore": { "type": "number" },
+        "scores": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 48 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "session", "term", "classId", "subjectId", "title", "maxScore", "scores", "updatedAt", "syncedAt"]
+    },
+    "StudentBehaviour": {
+      "title": "StudentBehaviour",
+      "description": "Attendance and affective/psychomotor trait ratings for a student in a term.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "daysOpened": { "type": "integer" },
+        "daysPresent": { "type": "integer" },
+        "traits": { "type": "object" },
+        "affective": { "type": "object" },
+        "psychomotor": { "type": "object" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "daysOpened", "daysPresent", "affective", "psychomotor", "syncedAt"]
+    },
+    "StudentRemark": {
+      "title": "StudentRemark",
+      "description": "Class teacher and head teacher remarks for a student in a term.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "classTeacherRemark": { "type": "string", "maxLength": 600 },
+        "headTeacherRemark": { "type": "string", "maxLength": 600 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "classTeacherRemark", "headTeacherRemark", "syncedAt"]
+    },
+    "GeneratedResult": {
+      "title": "GeneratedResult",
+      "description": "Lock and publication record for an assembled class result in a session and term.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "session": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "term": { "type": "string", "enum": ["1st Term", "2nd Term", "3rd Term"] },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Not Ready", "Ready"] },
+        "generatedAt": { "type": "string", "maxLength": 48 },
+        "generatedBy": { "type": "string", "maxLength": 140 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "session", "term", "classId", "status", "generatedAt", "generatedBy", "syncedAt"]
+    },
+    "PortalPost": {
+      "title": "PortalPost",
+      "description": "School announcement or notice published for staff or parents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "audience": { "type": "string", "enum": ["All", "Parents", "Staff"] },
+        "author": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "maxLength": 48 },
+        "likes": { "type": "integer" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "audience", "author", "createdAt", "likes", "syncedAt"]
+    },
+    "SmsLog": {
+      "title": "SmsLog",
+      "description": "Audit log of SMS broadcast dispatches and unit usage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientGroup": { "type": "string", "maxLength": 140 },
+        "recipientCount": { "type": "integer" },
+        "message": { "type": "string", "maxLength": 640 },
+        "unitsUsed": { "type": "integer" },
+        "sentAt": { "type": "string", "maxLength": 48 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientGroup", "recipientCount", "message", "unitsUsed", "sentAt", "syncedAt"]
+    },
+    "AdmissionInquiry": {
+      "title": "AdmissionInquiry",
+      "description": "Prospective student admission application and review status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "desiredClassId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"] },
+        "dateOfBirth": { "type": "string", "maxLength": 32 },
+        "parentName": { "type": "string", "maxLength": 140 },
+        "parentPhone": { "type": "string", "maxLength": 40 },
+        "parentEmail": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Declined"] },
+        "submittedAt": { "type": "string", "maxLength": 32 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "applicantName", "desiredClassId", "gender", "dateOfBirth", "parentName", "parentPhone", "parentEmail", "status", "submittedAt", "syncedAt"]
+    },
+    "CbtAssessment": {
+      "title": "CbtAssessment",
+      "description": "Computer-based test assessment definition and question bank.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "durationMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Draft", "Published"] },
+        "questions": { "type": "array" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "classId", "subjectId", "durationMinutes", "status", "questions", "syncedAt"]
+    },
+    "PortalNotification": {
+      "title": "PortalNotification",
+      "description": "Portal notification feed entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "time": { "type": "string", "maxLength": 48 },
+        "read": { "type": "boolean" },
+        "targetPage": { "type": "string", "maxLength": 64 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "detail", "time", "read", "syncedAt"]
+    },
+    "TestConnection": {
+      "title": "TestConnection",
+      "description": "Connectivity verification sentinel document.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized Google Firebase administrators who can read and manage school portal records."
+    },
+    "/schoolConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SchoolProfileConfig" },
+      "description": "School configuration singletons: 'profile' (SchoolProfileConfig) and 'academic' (AcademicConfig)."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/SchoolClass" },
+      "description": "School class levels and enrolled subject lists."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "School subjects catalog."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Enrolled students registry."
+    },
+    "/parents/{parentId}": {
+      "schema": { "$ref": "#/entities/Parent" },
+      "description": "Parents and guardians directory."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/Staff" },
+      "description": "Staff accounts, qualifications, and credentials."
+    },
+    "/subjectAllocations/{allocationId}": {
+      "schema": { "$ref": "#/entities/SubjectAllocation" },
+      "description": "Staff-to-class-subject teaching allocations."
+    },
+    "/classTeacherAllocations/{allocationId}": {
+      "schema": { "$ref": "#/entities/ClassTeacherAllocation" },
+      "description": "Class form teacher assignments."
+    },
+    "/scoreSheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/SubjectScoreSheet" },
+      "description": "Subject score sheets per session, term, class, and subject."
+    },
+    "/extraSheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/ExtraScoreSheet" },
+      "description": "Extra assessment score sheets per session, term, class, and subject."
+    },
+    "/behaviours/{recordId}": {
+      "schema": { "$ref": "#/entities/StudentBehaviour" },
+      "description": "Student attendance and behaviour traits per session and term."
+    },
+    "/remarks/{recordId}": {
+      "schema": { "$ref": "#/entities/StudentRemark" },
+      "description": "Class teacher and head teacher remarks per student and term."
+    },
+    "/generatedResults/{resultId}": {
+      "schema": { "$ref": "#/entities/GeneratedResult" },
+      "description": "Generated class result lock records per session, term, and class."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/PortalPost" },
+      "description": "School notices and announcements."
+    },
+    "/smsLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SmsLog" },
+      "description": "SMS broadcast history logs."
+    },
+    "/admissionInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/AdmissionInquiry" },
+      "description": "Prospective student admission queue."
+    },
+    "/cbtAssessments/{cbtId}": {
+      "schema": { "$ref": "#/entities/CbtAssessment" },
+      "description": "Computer-based test assessments."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/PortalNotification" },
+      "description": "Portal notifications."
+    },
+    "/test/connection": {
+      "schema": { "$ref": "#/entities/TestConnection" },
+      "description": "Read-only sentinel document used on startup to verify Firestore connectivity."
+    }
+  }
+}

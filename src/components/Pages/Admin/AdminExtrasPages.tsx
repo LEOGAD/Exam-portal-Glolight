@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Cloud,
   Download,
   Heart,
+  LogOut,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -13,6 +17,12 @@ import { usePortal } from '../../../context/PortalContext';
 import { CbtAssessment, TermName } from '../../../types/portal';
 import { getStudentFullName } from '../../../utils/examEngine';
 import { readResizedImageDataUrl } from '../../../utils/portalSync';
+import {
+  addAuthorizedAdmin,
+  AdminUserRecord,
+  listAuthorizedAdmins,
+  removeAuthorizedAdmin,
+} from '../../../utils/firestorePortalSync';
 
 /* 1. NEXT TERM PAGE */
 export const NextTermPage: React.FC = () => {
@@ -504,6 +514,14 @@ export const CustomPrintPage: React.FC = () => {
 export const SettingsPage: React.FC = () => {
   const {
     db,
+    firebaseUser,
+    cloudAuthorized,
+    cloudSyncing,
+    cloudError,
+    lastCloudSyncAt,
+    connectCloudDatabase,
+    disconnectCloudDatabase,
+    refreshFromServer,
     updateSchoolInfo,
     switchSessionTerm,
     addAcademicSession,
@@ -521,6 +539,32 @@ export const SettingsPage: React.FC = () => {
   const [logoUrl, setLogoUrl] = useState(db.schoolInfo.logoUrl || '');
   const [stampUrl, setStampUrl] = useState(db.schoolInfo.stampUrl || '');
   const [newSess, setNewSess] = useState('');
+  const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
+  const [newAdminUid, setNewAdminUid] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminLabel, setNewAdminLabel] = useState('');
+  const [busyCloud, setBusyCloud] = useState(false);
+
+  useEffect(() => {
+    setName(db.schoolInfo.name);
+    setAddress(db.schoolInfo.address);
+    setMotto(db.schoolInfo.motto);
+    setPhone(db.schoolInfo.phone);
+    setEmail(db.schoolInfo.email);
+    setBranchName(db.schoolInfo.branchName);
+    setLogoUrl(db.schoolInfo.logoUrl || '');
+    setStampUrl(db.schoolInfo.stampUrl || '');
+  }, [db.schoolInfo]);
+
+  useEffect(() => {
+    if (!cloudAuthorized) {
+      setAdmins([]);
+      return;
+    }
+    void listAuthorizedAdmins()
+      .then(setAdmins)
+      .catch(() => {});
+  }, [cloudAuthorized]);
 
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -779,12 +823,173 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          <div className="rounded-xl border border-teal-200 bg-white p-6 shadow-xs space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="h-4 w-4 text-teal-600" />
+                <h2 className="font-display text-base font-bold text-slate-800">
+                  Cloud Database (Firestore)
+                </h2>
+              </div>
+              {cloudAuthorized && (
+                <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  Connected
+                </span>
+              )}
+            </div>
+
+            {cloudAuthorized ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 space-y-1">
+                  <p className="text-slate-700">
+                    Signed in as <strong>{firebaseUser?.email}</strong>
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-500">
+                    UID: {firebaseUser?.uid}
+                  </p>
+                  {lastCloudSyncAt && (
+                    <p className="text-[11px] text-slate-400">
+                      Last synced: {new Date(lastCloudSyncAt).toLocaleTimeString()}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busyCloud || cloudSyncing}
+                    onClick={async () => {
+                      setBusyCloud(true);
+                      await refreshFromServer();
+                      setBusyCloud(false);
+                      showToast('Cloud Database refreshed');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-3.5 py-2 font-semibold text-white hover:bg-[#17b083] disabled:opacity-60 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${busyCloud || cloudSyncing ? 'animate-spin' : ''}`} />
+                    {cloudSyncing ? 'Syncing...' : 'Sync from Cloud'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void disconnectCloudDatabase()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Disconnect Google
+                  </button>
+                </div>
+
+                <div className="border-t border-slate-100 pt-3 space-y-2">
+                  <p className="flex items-center gap-1.5 font-semibold text-slate-700">
+                    <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+                    Authorized Co-Administrators ({admins.length})
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      value={newAdminUid}
+                      onChange={(e) => setNewAdminUid(e.target.value)}
+                      placeholder="Google Firebase UID"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-[11px]"
+                    />
+                    <input
+                      type="email"
+                      value={newAdminEmail}
+                      onChange={(e) => setNewAdminEmail(e.target.value)}
+                      placeholder="Google Email"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        value={newAdminLabel}
+                        onChange={(e) => setNewAdminLabel(e.target.value)}
+                        placeholder="Label (e.g. VP)"
+                        className="flex-1 min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!newAdminUid.trim() || !newAdminEmail.trim()) return;
+                          await addAuthorizedAdmin(
+                            newAdminUid.trim(),
+                            newAdminEmail.trim(),
+                            newAdminLabel.trim() || 'Co-Admin'
+                          );
+                          setNewAdminUid('');
+                          setNewAdminEmail('');
+                          setNewAdminLabel('');
+                          setAdmins(await listAuthorizedAdmins());
+                          showToast('Co-administrator added to Cloud Database');
+                        }}
+                        className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                  {admins.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {admins.map((adm) => (
+                        <div
+                          key={adm.uid}
+                          className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-800">{adm.label}</span> ·{' '}
+                            <span className="text-slate-600">{adm.email}</span>
+                            <p className="font-mono text-[10px] text-slate-400 truncate">
+                              {adm.uid}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await removeAuthorizedAdmin(adm.uid);
+                              setAdmins(await listAuthorizedAdmins());
+                              showToast('Co-administrator removed', 'info');
+                            }}
+                            className="text-rose-500 hover:underline cursor-pointer shrink-0"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-slate-500">
+                  Connect your Google account to automatically save all students, staff, classes, scores, and generated results in Cloud Firestore without manual JSON exports.
+                </p>
+                {cloudError && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
+                    {cloudError}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={busyCloud}
+                  onClick={async () => {
+                    setBusyCloud(true);
+                    await connectCloudDatabase();
+                    setBusyCloud(false);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <Cloud className="h-4 w-4 text-[#2DD4BF]" />
+                  {busyCloud ? 'Connecting...' : 'Connect Cloud Database (Google Sign-In)'}
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3 text-xs">
             <h2 className="font-display text-base font-bold text-slate-800">
-              Data Backup & Recovery
+              Optional Offline Backup &amp; Recovery
             </h2>
             <p className="text-slate-500">
-              Export all students, staff, classes, scores, and generated results as JSON, or restore from a saved file.
+              Optionally download an offline JSON archive or restore a previously saved backup file into the database.
             </p>
             <div className="flex flex-wrap gap-2.5">
               <button

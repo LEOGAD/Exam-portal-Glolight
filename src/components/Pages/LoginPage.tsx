@@ -1,11 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, GraduationCap, KeyRound, Lock, RefreshCw, ShieldCheck, Upload, UserCheck } from 'lucide-react';
+import {
+  Cloud,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  KeyRound,
+  Lock,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Upload,
+  UserCheck,
+} from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { PortalDatabase } from '../../types/portal';
 
 export const LoginPage: React.FC = () => {
   const {
     db,
+    firebaseUser,
+    cloudAuthorized,
+    cloudSyncing,
+    cloudError,
+    connectCloudDatabase,
+    disconnectCloudDatabase,
     loginAsAdmin,
     loginAsStaff,
     refreshFromServer,
@@ -21,6 +39,7 @@ export const LoginPage: React.FC = () => {
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [connectingCloud, setConnectingCloud] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -108,6 +127,109 @@ export const LoginPage: React.FC = () => {
 
         {/* Right Form Panel */}
         <div className="md:col-span-7 p-8">
+          {/* Cloud Database Connection Bar */}
+          <div
+            className={`mb-5 rounded-xl border p-3.5 text-xs ${
+              cloudAuthorized
+                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                : cloudError
+                  ? 'border-rose-200 bg-rose-50 text-rose-900'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cloud
+                  className={`h-4 w-4 shrink-0 ${
+                    cloudAuthorized
+                      ? 'text-emerald-600'
+                      : cloudError
+                        ? 'text-rose-600'
+                        : 'text-teal-600'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">
+                    {cloudAuthorized
+                      ? `Cloud Database Connected (${firebaseUser?.email})`
+                      : 'Cloud Database Sync'}
+                  </p>
+                  <p className="text-[11px] opacity-80 truncate">
+                    {cloudAuthorized
+                      ? cloudSyncing
+                        ? 'Syncing records with Firestore...'
+                        : 'Live data is saved automatically to Cloud Firestore.'
+                      : 'Sign in with Google to sync students, staff, scores, and results across devices.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {cloudAuthorized ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={syncing || cloudSyncing}
+                      onClick={async () => {
+                        setSyncing(true);
+                        await refreshFromServer();
+                        setSyncing(false);
+                        showToast('Synced latest records from Cloud Database', 'info');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${syncing || cloudSyncing ? 'animate-spin' : ''}`} />
+                      Sync
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void disconnectCloudDatabase()}
+                      title="Disconnect Google account"
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <LogOut className="h-3 w-3" />
+                      Switch
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={connectingCloud}
+                    onClick={async () => {
+                      setConnectingCloud(true);
+                      await connectCloudDatabase();
+                      setConnectingCloud(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Cloud className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                    {connectingCloud ? 'Connecting...' : 'Sign in with Google'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {cloudError && (
+              <div className="mt-2 rounded-md border border-rose-200 bg-white/80 px-2.5 py-1.5 text-[11px] text-rose-700 space-y-1">
+                <p>{cloudError}</p>
+                {firebaseUser && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="font-mono text-[10px] text-slate-600">
+                      UID: {firebaseUser.uid}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void disconnectCloudDatabase()}
+                      className="text-[11px] font-semibold text-rose-700 underline cursor-pointer"
+                    >
+                      Try Another Google Account
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="flex items-center gap-2 rounded-lg bg-slate-100 p-1">
             <button
               type="button"

@@ -26,7 +26,6 @@ export const DashboardPage: React.FC = () => {
     currentStaff,
     setActivePage,
     changeAdminPassword,
-    changeStaffOwnPassword,
     switchSessionTerm,
     updateStaffPassword,
   } = usePortal();
@@ -38,7 +37,6 @@ export const DashboardPage: React.FC = () => {
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
   const [pwdError, setPwdError] = useState('');
-  const [savingPwd, setSavingPwd] = useState(false);
 
   const [termModalOpen, setTermModalOpen] = useState(false);
   const [selSession, setSelSession] = useState(db.schoolInfo.activeSession);
@@ -81,51 +79,37 @@ export const DashboardPage: React.FC = () => {
     ? db.subjectAllocations.filter((a) => a.staffId === currentStaff.id)
     : [];
 
-  const handlePasswordChange = async (e: React.FormEvent) => {
+  const handlePasswordChange = (e: React.FormEvent) => {
     e.preventDefault();
     setPwdError('');
     if (newPwd !== confirmPwd) {
       setPwdError('New passwords do not match.');
       return;
     }
-    setSavingPwd(true);
-    try {
-      if (isAdmin) {
-        const res = await changeAdminPassword(curPwd, newPwd);
-        if (!res.ok) {
-          setPwdError(res.error || 'Could not update password');
-          return;
-        }
-        setPwdModalOpen(false);
-        setCurPwd('');
-        setNewPwd('');
-        setConfirmPwd('');
-      } else if (currentStaff) {
-        if (session?.impersonatedByAdmin) {
-          if (newPwd.trim().length < 4) {
-            setPwdError('Password must be at least 4 characters.');
-            return;
-          }
-          updateStaffPassword(currentStaff.id, newPwd.trim());
-          setPwdModalOpen(false);
-          setCurPwd('');
-          setNewPwd('');
-          setConfirmPwd('');
-          return;
-        }
-
-        const res = await changeStaffOwnPassword(curPwd, newPwd);
-        if (!res.ok) {
-          setPwdError(res.error || 'Could not update password');
-          return;
-        }
-        setPwdModalOpen(false);
-        setCurPwd('');
-        setNewPwd('');
-        setConfirmPwd('');
+    if (isAdmin) {
+      const res = changeAdminPassword(curPwd, newPwd);
+      if (!res.ok) {
+        setPwdError(res.error || 'Could not update password');
+        return;
       }
-    } finally {
-      setSavingPwd(false);
+      setPwdModalOpen(false);
+      setCurPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+    } else if (currentStaff) {
+      if (curPwd !== currentStaff.password) {
+        setPwdError('Current password is incorrect.');
+        return;
+      }
+      if (newPwd.trim().length < 4) {
+        setPwdError('Password must be at least 4 characters.');
+        return;
+      }
+      updateStaffPassword(currentStaff.id, newPwd.trim());
+      setPwdModalOpen(false);
+      setCurPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
     }
   };
 
@@ -539,10 +523,9 @@ export const DashboardPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingPwd}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
                 >
-                  {savingPwd ? 'Updating...' : 'Update Password'}
+                  Update Password
                 </button>
               </div>
             </form>

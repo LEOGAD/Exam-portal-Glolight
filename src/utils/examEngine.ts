@@ -1,4 +1,4 @@
-import type {
+import {
   ClassGroup,
   GradeRule,
   PortalDatabase,
@@ -8,7 +8,7 @@ import type {
   StudentScoreEntry,
   Subject,
   TermName,
-} from '../types/portal.ts';
+} from '../types/portal';
 
 export function makeSheetKey(session: string, term: TermName, classId: string, subjectId: string): string {
   return `${session}__${term}__${classId}__${subjectId}`;

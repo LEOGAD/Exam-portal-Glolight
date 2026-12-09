@@ -212,13 +212,13 @@ export function readResizedImageDataUrl(file: File, maxDim = 480): Promise<strin
     reader.onload = () => {
       const rawDataUrl = String(reader.result || '');
       if (!rawDataUrl.startsWith('data:image/')) {
-        resolve(rawDataUrl.slice(0, 145000));
+        resolve(rawDataUrl);
         return;
       }
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        if (scale >= 1 && rawDataUrl.length < 140_000) {
+        if (scale >= 1 && rawDataUrl.length < 220_000) {
           resolve(rawDataUrl);
           return;
         }
@@ -227,20 +227,14 @@ export function readResizedImageDataUrl(file: File, maxDim = 480): Promise<strin
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(rawDataUrl.slice(0, 145000));
+          resolve(rawDataUrl);
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        let out = canvas.toDataURL('image/png');
-        if (out.length > 140_000) {
-          out = canvas.toDataURL('image/jpeg', 0.8);
-        }
-        if (out.length > 140_000) {
-          out = canvas.toDataURL('image/jpeg', 0.6);
-        }
-        resolve(out.length < rawDataUrl.length || rawDataUrl.length > 140_000 ? out : rawDataUrl);
+        const out = canvas.toDataURL('image/png');
+        resolve(out.length < rawDataUrl.length ? out : rawDataUrl);
       };
-      img.onerror = () => resolve(rawDataUrl.length <= 145_000 ? rawDataUrl : '');
+      img.onerror = () => resolve(rawDataUrl);
       img.src = rawDataUrl;
     };
     reader.onerror = () => resolve('');

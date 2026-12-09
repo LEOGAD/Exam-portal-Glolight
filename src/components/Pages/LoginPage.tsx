@@ -1,58 +1,35 @@
-import React, { useState } from 'react';
-import {
-  Eye,
-  EyeOff,
-  GraduationCap,
-  KeyRound,
-  Lock,
-  ShieldCheck,
-  UserCheck,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff, GraduationCap, KeyRound, Lock, RefreshCw, ShieldCheck, Upload, UserCheck } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
+import { PortalDatabase } from '../../types/portal';
 
 export const LoginPage: React.FC = () => {
   const {
     db,
-    publicStatus,
-    setupAdminAccount,
     loginAsAdmin,
     loginAsStaff,
     refreshFromServer,
+    pendingInviteStaff,
+    importDatabase,
+    showToast,
   } = usePortal();
-
-  const [mode, setMode] = useState<'admin' | 'staff'>('admin');
-  const [adminUser, setAdminUser] = useState('admin');
+  const [mode, setMode] = useState<'admin' | 'staff'>(pendingInviteStaff ? 'staff' : 'admin');
+  const [adminUser, setAdminUser] = useState('');
   const [adminPwd, setAdminPwd] = useState('');
-  const [adminConfirmPwd, setAdminConfirmPwd] = useState('');
-  const [staffUser, setStaffUser] = useState('');
+  const [staffUser, setStaffUser] = useState(pendingInviteStaff?.username || '');
   const [staffPwd, setStaffPwd] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
 
-  const needsAdminSetup = publicStatus.loaded && !publicStatus.adminInitialized;
-
-  const handleAdminSetupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (adminPwd.trim().length < 4) {
-      setError('Administrator password must be at least 4 characters.');
-      return;
+  useEffect(() => {
+    if (pendingInviteStaff) {
+      setMode('staff');
+      setStaffUser(pendingInviteStaff.username);
+      setError('');
     }
-    if (adminPwd !== adminConfirmPwd) {
-      setError('Administrator passwords do not match.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await setupAdminAccount(adminUser, adminPwd);
-      if (!res.ok) {
-        setError(res.error || 'Could not create Administrator account.');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  }, [pendingInviteStaff]);
 
   const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,7 +38,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await loginAsAdmin(adminUser, adminPwd);
       if (!res.ok) {
-        setError(res.error || 'Unable to sign in as Administrator.');
+        setError(res.error || 'Invalid Administrator credentials.');
       }
     } finally {
       setSubmitting(false);
@@ -166,179 +143,31 @@ export const LoginPage: React.FC = () => {
           </div>
 
           {error && (
-            <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 flex items-center justify-between gap-2">
-              <span>{error}</span>
+            <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {error}
             </div>
           )}
 
           {mode === 'admin' ? (
-            needsAdminSetup ? (
-              <form onSubmit={handleAdminSetupSubmit} className="mt-5 space-y-4">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-slate-900">
-                    Administrator Setup
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Set your Administrator username and password to secure the portal.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Administrator Username
-                  </label>
-                  <input
-                    type="text"
-                    value={adminUser}
-                    onChange={(e) => setAdminUser(e.target.value)}
-                    placeholder="e.g. admin"
-                    required
-                    className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Create Administrator Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      type={showPwd ? 'text' : 'password'}
-                      value={adminPwd}
-                      onChange={(e) => setAdminPwd(e.target.value)}
-                      placeholder="Minimum 4 characters"
-                      required
-                      className="w-full rounded-lg border border-slate-200 pl-9 pr-10 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPwd((s) => !s)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Confirm Administrator Password
-                  </label>
-                  <input
-                    type={showPwd ? 'text' : 'password'}
-                    value={adminConfirmPwd}
-                    onChange={(e) => setAdminConfirmPwd(e.target.value)}
-                    placeholder="Re-enter password"
-                    required
-                    className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {submitting ? 'Setting Up Portal...' : 'Create Administrator Account & Sign In'}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleAdminSubmit} className="mt-5 space-y-4">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-slate-900">
-                    Administrator Access
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Sign in to manage students, parents, staff credentials, classes, subjects, and result generation.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Administrator Username or Email
-                  </label>
-                  <input
-                    type="text"
-                    value={adminUser}
-                    onChange={(e) => setAdminUser(e.target.value)}
-                    placeholder="Enter username or email"
-                    required
-                    className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Administrator Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      type={showPwd ? 'text' : 'password'}
-                      value={adminPwd}
-                      onChange={(e) => setAdminPwd(e.target.value)}
-                      placeholder="Enter administrator password"
-                      required
-                      className="w-full rounded-lg border border-slate-200 pl-9 pr-10 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPwd((s) => !s)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {submitting ? 'Signing In...' : 'Sign In as Administrator'}
-                </button>
-
-                <p className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
-                  Authorized school administrative access. For staff grade entry and results compilation, please use the Staff Login tab.
-                </p>
-              </form>
-            )
-          ) : (
-            <form onSubmit={handleStaffSubmit} className="mt-5 space-y-4">
+            <form onSubmit={handleAdminSubmit} className="mt-6 space-y-4">
               <div>
                 <h2 className="font-display text-lg font-bold text-slate-900">
-                  Staff Exam Computing Login
+                  Administrator Access
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  Enter your Staff Username or Staff Code along with your password from Admin Panel → Staff to sign in from any device.
+                  Sign in to manage students, parents, staff credentials, classes, subjects, and result generation.
                 </p>
               </div>
 
-              {publicStatus.loaded && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
-                  {publicStatus.staffCount > 0 ? (
-                    <span>
-                      <strong className="text-slate-900">{publicStatus.staffCount}</strong> active staff account(s) ready for sign-in.
-                    </span>
-                  ) : (
-                    <span>
-                      Staff accounts are created by your Administrator under Admin Panel → Staff.
-                    </span>
-                  )}
-                </div>
-              )}
-
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Staff Username or Staff Code
+                  Administrator Username / Email
                 </label>
                 <input
                   type="text"
-                  value={staffUser}
-                  onChange={(e) => setStaffUser(e.target.value)}
-                  placeholder="e.g. alex or STF/001"
+                  value={adminUser}
+                  onChange={(e) => setAdminUser(e.target.value)}
+                  placeholder="Enter administrator username"
                   required
                   className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
                 />
@@ -346,7 +175,147 @@ export const LoginPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Staff Password
+                  Administrator Password
+                </label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    value={adminPwd}
+                    onChange={(e) => setAdminPwd(e.target.value)}
+                    placeholder="Enter administrator password"
+                    required
+                    className="w-full rounded-lg border border-slate-200 pl-9 pr-10 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full rounded-lg bg-[#20C997] py-2.5 text-sm font-semibold text-white hover:bg-[#17b083] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {submitting ? 'Signing In...' : 'Sign In as Administrator'}
+              </button>
+
+              <p className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
+                Use your Administrator username and password. You can update the password anytime from the Dashboard via Change Password.
+              </p>
+            </form>
+          ) : (
+            <form onSubmit={handleStaffSubmit} className="mt-6 space-y-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Staff Exam Computing Login
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter your Staff Username, Full Name, Staff Code, or Email along with your Admin-issued custom password to input or edit scores.
+                </p>
+              </div>
+
+              {pendingInviteStaff && (
+                <div className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-800">
+                  Staff account synced for <strong>{pendingInviteStaff.fullName}</strong>. Enter your Custom Staff Password below to sign in.
+                </div>
+              )}
+
+              {db.staff.length === 0 ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 space-y-2.5 text-xs text-amber-900">
+                  <p>
+                    No staff accounts are synced to this browser yet. If you created staff in another browser or URL, open the <strong>Staff Portal Link</strong> from <strong>Admin Panel → Staff</strong>, refresh from server, or load a Portal Backup file below:
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={async () => {
+                        setSyncing(true);
+                        await refreshFromServer();
+                        setSyncing(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                      {syncing ? 'Checking Server...' : 'Sync from Server'}
+                    </button>
+
+                    <label className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer">
+                      <Upload className="h-3 w-3" />
+                      Load Portal Backup (.json)
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            try {
+                              const parsed = JSON.parse(String(reader.result)) as PortalDatabase;
+                              if (parsed && parsed.schoolInfo && Array.isArray(parsed.classes)) {
+                                importDatabase(parsed);
+                                setError('');
+                              } else {
+                                setError('Invalid portal backup file.');
+                              }
+                            } catch {
+                              setError('Could not read backup JSON file.');
+                            }
+                          };
+                          reader.readAsText(file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-800">
+                  <span>
+                    <strong>{db.staff.filter((s) => (s.mode || 'Active').toLowerCase() === 'active').length}</strong> active staff account(s) ready for login.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={async () => {
+                      setSyncing(true);
+                      await refreshFromServer();
+                      setSyncing(false);
+                      showToast('Checked server for latest staff accounts', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Staff Username / Full Name / Staff Code
+                </label>
+                <input
+                  type="text"
+                  value={staffUser}
+                  onChange={(e) => setStaffUser(e.target.value)}
+                  placeholder="e.g. alex, ALEX, or STF/001"
+                  required
+                  className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Custom Staff Password
                 </label>
                 <div className="relative">
                   <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -354,7 +323,7 @@ export const LoginPage: React.FC = () => {
                     type={showPwd ? 'text' : 'password'}
                     value={staffPwd}
                     onChange={(e) => setStaffPwd(e.target.value)}
-                    placeholder="Enter your staff password"
+                    placeholder="Enter your custom staff password"
                     required
                     className="w-full rounded-lg border border-slate-200 pl-9 pr-10 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
                   />
@@ -377,7 +346,7 @@ export const LoginPage: React.FC = () => {
               </button>
 
               <p className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
-                Staff usernames, staff codes, and passwords are managed by the School Administrator under Admin Panel → Staff.
+                Staff credentials are managed by the School Administrator under Admin Panel → Staff.
               </p>
             </form>
           )}

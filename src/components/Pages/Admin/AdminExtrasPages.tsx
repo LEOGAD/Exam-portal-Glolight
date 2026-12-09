@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Download,
   Heart,
@@ -522,17 +522,6 @@ export const SettingsPage: React.FC = () => {
   const [stampUrl, setStampUrl] = useState(db.schoolInfo.stampUrl || '');
   const [newSess, setNewSess] = useState('');
 
-  useEffect(() => {
-    setName(db.schoolInfo.name);
-    setAddress(db.schoolInfo.address);
-    setMotto(db.schoolInfo.motto);
-    setPhone(db.schoolInfo.phone);
-    setEmail(db.schoolInfo.email);
-    setBranchName(db.schoolInfo.branchName);
-    setLogoUrl(db.schoolInfo.logoUrl || '');
-    setStampUrl(db.schoolInfo.stampUrl || '');
-  }, [db.schoolInfo]);
-
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     field: 'logoUrl' | 'stampUrl',
@@ -792,10 +781,10 @@ export const SettingsPage: React.FC = () => {
 
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3 text-xs">
             <h2 className="font-display text-base font-bold text-slate-800">
-              Optional Offline Backup &amp; Recovery
+              Data Backup & Recovery
             </h2>
             <p className="text-slate-500">
-              Optionally download an offline JSON archive or restore a previously saved backup file into the database.
+              Export all students, staff, classes, scores, and generated results as JSON, or restore from a saved file.
             </p>
             <div className="flex flex-wrap gap-2.5">
               <button

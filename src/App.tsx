@@ -5,7 +5,6 @@
 import React from 'react';
 import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
 import { PortalProvider, usePortal } from './context/PortalContext';
-import { FirebaseErrorBoundary } from './components/Common/FirebaseErrorBoundary';
 import { TopBar } from './components/Layout/TopBar';
 import { Sidebar } from './components/Layout/Sidebar';
 import { CommandPalette } from './components/Modals/CommandPalette';
@@ -125,11 +124,7 @@ const PortalShell: React.FC = () => {
             <span>
               <strong className="font-semibold text-slate-600">Glolight by Leo</strong> · School Exam &amp; Result Portal
             </span>
-            <span>
-              {session.role === 'staff'
-                ? 'Academic Staff Workspace'
-                : 'Administrator Portal'}
-            </span>
+            <span>All computations &amp; broadsheets managed locally</span>
           </footer>
         </main>
       </div>
@@ -172,10 +167,8 @@ const ToastOverlay: React.FC<{
 
 export default function App() {
   return (
-    <FirebaseErrorBoundary>
-      <PortalProvider>
-        <PortalShell />
-      </PortalProvider>
-    </FirebaseErrorBoundary>
+    <PortalProvider>
+      <PortalShell />
+    </PortalProvider>
   );
 }

@@ -132,7 +132,7 @@ export const GenerateResultPage: React.FC = () => {
         </div>
 
         <p className="border-t border-teal-300/60 pt-3 text-[11px] font-medium text-teal-900">
-          Procedure: All subjects &amp; student scores must be <strong>Completed &amp; Submitted</strong> before a class result can be <strong>Generated</strong>. Once <strong>Generated</strong>, scores, remarks, and behaviour are locked from editing unless you click <strong>RE-OPEN</strong>.
+          Procedure: All subjects &amp; student scores must be <strong>Completed &amp; Submitted</strong> before a class result can be <strong>Generated</strong>, and only <strong>Generated</strong> classes can be checked on Check Result / Broadsheet.
         </p>
       </div>
 

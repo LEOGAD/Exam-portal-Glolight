@@ -381,40 +381,118 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setMutationSeq((n) => n + 1);
   }, []);
 
-  const fetchPublicStatus = useCallback(async (): Promise<PublicPortalStatus> => {
-    try {
-      const res = await fetch('/api/portal/public-status', { cache: 'no-store' });
-      if (!res.ok) return publicStatusRef.current;
-      const data = (await res.json()) as {
-        adminInitialized?: boolean;
-        staffCount?: number;
-        schoolInfo?: PublicPortalStatus['schoolInfo'];
-      };
-      const nextStatus: PublicPortalStatus = {
-        loaded: true,
-        adminInitialized: Boolean(data.adminInitialized),
-        staffCount: Number(data.staffCount) || 0,
-        schoolInfo: data.schoolInfo || DEFAULT_PUBLIC_STATUS.schoolInfo,
-      };
-      setPublicStatus(nextStatus);
-      if (!sessionRef.current) {
-        setDbRaw((prev) => ({
-          ...prev,
-          schoolInfo: {
-            ...prev.schoolInfo,
-            name: nextStatus.schoolInfo.name,
-            address: nextStatus.schoolInfo.address,
-            activeSession: nextStatus.schoolInfo.activeSession,
-            activeTerm: nextStatus.schoolInfo.activeTerm,
-            logoUrl: nextStatus.schoolInfo.logoUrl,
-          },
-        }));
+  const apiRequestJson = useCallback(
+    async <T,>(
+      url: string,
+      init?: RequestInit,
+      retries = 2
+    ): Promise<{ ok: boolean; status: number; data: T | null; errorMessage?: string }> => {
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const res = await fetch(url, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            ...init,
+          });
+          const text = await res.text();
+          const contentType = res.headers.get('content-type') || '';
+
+          if (res.status === 502 || res.status === 503 || res.status === 504) {
+            if (attempt < retries) {
+              await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+              continue;
+            }
+            return {
+              ok: false,
+              status: res.status,
+              data: null,
+              errorMessage: 'Server is still starting up. Please wait a few seconds and try again.',
+            };
+          }
+
+          if (contentType.includes('text/html') || text.trimStart().startsWith('<')) {
+            if (res.url.includes('__cookie_check') || text.includes('__cookie_check')) {
+              return {
+                ok: false,
+                status: res.status,
+                data: null,
+                errorMessage: 'Preview session expired. Please refresh the browser page and sign in again.',
+              };
+            }
+            if (attempt < retries) {
+              await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+              continue;
+            }
+            return {
+              ok: false,
+              status: res.status,
+              data: null,
+              errorMessage: `Unexpected server response (${res.status}). Please reload the page and try again.`,
+            };
+          }
+
+          let parsed: T | null = null;
+          if (text) {
+            parsed = JSON.parse(text) as T;
+          }
+          return {
+            ok: res.ok,
+            status: res.status,
+            data: parsed,
+          };
+        } catch {
+          if (attempt < retries) {
+            await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+            continue;
+          }
+          return {
+            ok: false,
+            status: 0,
+            data: null,
+            errorMessage: 'Network error reaching the portal server. Please refresh and try again.',
+          };
+        }
       }
-      return nextStatus;
-    } catch {
-      return publicStatusRef.current;
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        errorMessage: 'Unable to reach portal server. Please try again.',
+      };
+    },
+    []
+  );
+
+  const fetchPublicStatus = useCallback(async (): Promise<PublicPortalStatus> => {
+    const res = await apiRequestJson<{
+      adminInitialized?: boolean;
+      staffCount?: number;
+      schoolInfo?: PublicPortalStatus['schoolInfo'];
+    }>('/api/portal/public-status');
+    if (!res.ok || !res.data) return publicStatusRef.current;
+
+    const nextStatus: PublicPortalStatus = {
+      loaded: true,
+      adminInitialized: Boolean(res.data.adminInitialized),
+      staffCount: Number(res.data.staffCount) || 0,
+      schoolInfo: res.data.schoolInfo || DEFAULT_PUBLIC_STATUS.schoolInfo,
+    };
+    setPublicStatus(nextStatus);
+    if (!sessionRef.current) {
+      setDbRaw((prev) => ({
+        ...prev,
+        schoolInfo: {
+          ...prev.schoolInfo,
+          name: nextStatus.schoolInfo.name,
+          address: nextStatus.schoolInfo.address,
+          activeSession: nextStatus.schoolInfo.activeSession,
+          activeTerm: nextStatus.schoolInfo.activeTerm,
+          logoUrl: nextStatus.schoolInfo.logoUrl,
+        },
+      }));
     }
-  }, []);
+    return nextStatus;
+  }, [apiRequestJson]);
 
   const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
     const token = authTokenRef.current;
@@ -653,126 +731,123 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     username: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const legacySeed = readLegacyLocalDbIfCustom();
-      const res = await fetch('/api/auth/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: username.trim() || 'admin',
-          password,
-          initialDb: legacySeed,
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        token?: string;
-        db?: Partial<PortalDatabase>;
-        error?: string;
+    const legacySeed = readLegacyLocalDbIfCustom();
+    const res = await apiRequestJson<{
+      ok?: boolean;
+      token?: string;
+      db?: Partial<PortalDatabase>;
+      error?: string;
+    }>('/api/auth/admin/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: username.trim() || 'admin',
+        password,
+        initialDb: legacySeed,
+      }),
+    });
+    if (!res.ok || !res.data?.ok || !res.data.token || !res.data.db) {
+      return {
+        ok: false,
+        error:
+          res.data?.error ||
+          res.errorMessage ||
+          'Could not initialize Administrator account.',
       };
-      if (!res.ok || !data.ok || !data.token || !data.db) {
-        return { ok: false, error: data.error || 'Could not initialize Administrator account.' };
-      }
-
-      clearLegacyLocalStorage();
-      const hydrated = hydrateDatabase(data.db);
-      authTokenRef.current = data.token;
-      pendingMutationRef.current = false;
-      setDbRaw(hydrated);
-      dbRef.current = hydrated;
-      lastSyncedStudentsRef.current = hydrated.students;
-      setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: true }));
-      setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
-      setActivePage('dashboard');
-      showToast('Administrator account created & signed in');
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to reach server. Please try again.' };
     }
+
+    clearLegacyLocalStorage();
+    const hydrated = hydrateDatabase(res.data.db);
+    authTokenRef.current = res.data.token;
+    pendingMutationRef.current = false;
+    setDbRaw(hydrated);
+    dbRef.current = hydrated;
+    lastSyncedStudentsRef.current = hydrated.students;
+    setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: true }));
+    setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+    setActivePage('dashboard');
+    showToast('Administrator account created & signed in');
+    return { ok: true };
   };
 
   const loginAsAdmin = async (
     username: string,
     password: string
   ): Promise<{ ok: boolean; needsSetup?: boolean; error?: string }> => {
-    try {
-      const res = await fetch('/api/auth/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        needsSetup?: boolean;
-        token?: string;
-        db?: Partial<PortalDatabase>;
-        error?: string;
-      };
-      if (!res.ok || !data.ok || !data.token || !data.db) {
-        if (data.needsSetup) {
-          setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: false }));
-        }
-        return {
-          ok: false,
-          needsSetup: data.needsSetup,
-          error: data.error || 'Invalid Administrator credentials.',
-        };
+    const res = await apiRequestJson<{
+      ok?: boolean;
+      needsSetup?: boolean;
+      token?: string;
+      db?: Partial<PortalDatabase>;
+      error?: string;
+    }>('/api/auth/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!res.ok || !res.data?.ok || !res.data.token || !res.data.db) {
+      if (res.data?.needsSetup) {
+        setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: false }));
       }
-
-      const hydrated = hydrateDatabase(data.db);
-      authTokenRef.current = data.token;
-      pendingMutationRef.current = false;
-      setDbRaw(hydrated);
-      dbRef.current = hydrated;
-      lastSyncedStudentsRef.current = hydrated.students;
-      setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
-      setActivePage('dashboard');
-      showToast('Signed in as Administrator');
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to connect to portal server. Please try again.' };
+      return {
+        ok: false,
+        needsSetup: res.data?.needsSetup,
+        error:
+          res.data?.error ||
+          res.errorMessage ||
+          'Invalid Administrator credentials.',
+      };
     }
+
+    const hydrated = hydrateDatabase(res.data.db);
+    authTokenRef.current = res.data.token;
+    pendingMutationRef.current = false;
+    setDbRaw(hydrated);
+    dbRef.current = hydrated;
+    lastSyncedStudentsRef.current = hydrated.students;
+    setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+    setActivePage('dashboard');
+    showToast('Signed in as Administrator');
+    return { ok: true };
   };
 
   const loginAsStaff = async (
     identifier: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const res = await fetch('/api/auth/staff/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        token?: string;
-        staff?: Staff;
-        db?: Partial<PortalDatabase>;
-        error?: string;
+    const res = await apiRequestJson<{
+      ok?: boolean;
+      token?: string;
+      staff?: Staff;
+      db?: Partial<PortalDatabase>;
+      error?: string;
+    }>('/api/auth/staff/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, password }),
+    });
+    if (!res.ok || !res.data?.ok || !res.data.token || !res.data.staff || !res.data.db) {
+      return {
+        ok: false,
+        error: res.data?.error || res.errorMessage || 'Unable to sign in.',
       };
-      if (!res.ok || !data.ok || !data.token || !data.staff || !data.db) {
-        return { ok: false, error: data.error || 'Unable to sign in.' };
-      }
-
-      const hydrated = hydrateDatabase(data.db);
-      authTokenRef.current = data.token;
-      pendingMutationRef.current = false;
-      setDbRaw(hydrated);
-      dbRef.current = hydrated;
-      lastSyncedStudentsRef.current = hydrated.students;
-      setSession({
-        role: 'staff',
-        staffId: data.staff.id,
-        displayName: data.staff.fullName,
-        impersonatedByAdmin: false,
-      });
-      setActivePage('subject-assess');
-      showToast(`Signed in as ${data.staff.fullName}`);
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to connect to portal server. Please try again.' };
     }
+
+    const hydrated = hydrateDatabase(res.data.db);
+    authTokenRef.current = res.data.token;
+    pendingMutationRef.current = false;
+    setDbRaw(hydrated);
+    dbRef.current = hydrated;
+    lastSyncedStudentsRef.current = hydrated.students;
+    setSession({
+      role: 'staff',
+      staffId: res.data.staff.id,
+      displayName: res.data.staff.fullName,
+      impersonatedByAdmin: false,
+    });
+    setActivePage('subject-assess');
+    showToast(`Signed in as ${res.data.staff.fullName}`);
+    return { ok: true };
   };
 
   const switchToStaffView = (staffId: string) => {

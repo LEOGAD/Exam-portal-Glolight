@@ -1,4 +1,4 @@
-import { PortalDatabase } from '../types/portal';
+import type { PortalDatabase } from '../types/portal.ts';
 
 export const INITIAL_PORTAL_DATA: PortalDatabase = {
   adminUsername: 'admin',

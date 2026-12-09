@@ -9,7 +9,7 @@ import {
   loadPortalDatabase,
   saveAdminDatabase,
   saveStaffScopedChanges,
-  StaffSyncPayload,
+  type StaffSyncPayload,
   updateAdminPasswordInDb,
   updateStaffOwnPasswordInDb,
   verifyAdminLogin,
@@ -17,8 +17,8 @@ import {
 } from './src/db/portalRepo.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
-  AuthRequest,
-  PortalAuthRequest,
+  type AuthRequest,
+  type PortalAuthRequest,
   requireAuth,
   requirePortalAdmin,
   requirePortalAuth,

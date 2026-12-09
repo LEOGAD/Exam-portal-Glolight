@@ -60,6 +60,7 @@ const VALID_PORTAL_PAGES = new Set<PortalPageId>([
   'generate-result',
   'broadsheet',
   'check-result',
+  'annual-result',
   'transcript',
   'grade-setting',
   'result-summary',
@@ -154,7 +155,8 @@ interface PortalContextValue {
     classId: string,
     subjectId: string,
     scores: Record<string, StudentScoreEntry>,
-    status: 'Draft' | 'Submitted'
+    status: 'Draft' | 'Submitted',
+    options?: { silent?: boolean; preserveSubmittedStatus?: boolean }
   ) => void;
   saveSingleStudentScores: (
     sessionName: string,
@@ -162,7 +164,8 @@ interface PortalContextValue {
     classId: string,
     studentId: string,
     subjectScores: Record<string, StudentScoreEntry>,
-    status: 'Draft' | 'Submitted'
+    status: 'Draft' | 'Submitted',
+    options?: { silent?: boolean }
   ) => void;
   saveExtraScores: (
     sessionName: string,
@@ -328,7 +331,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [db, setDbRaw] = useState<PortalDatabase>(loadInitialDb);
   const [session, setSession] = useState<AuthSession | null>(loadInitialSession);
   const [activePage, setActivePage] = useState<PortalPageId>(loadInitialActivePage);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [pendingInviteStaff, setPendingInviteStaff] = useState<{
@@ -941,7 +946,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     subjectId: string,
     offered: boolean
   ) => {
-    const stu = db.students.find((s) => s.id === studentId);
+    const stu = dbRef.current.students.find((s) => s.id === studentId);
+    if (stu) {
+      const activeGenKey = makeClassTermKey(
+        dbRef.current.schoolInfo.activeSession,
+        dbRef.current.schoolInfo.activeTerm,
+        stu.classId
+      );
+      if (dbRef.current.generatedResults[activeGenKey]?.status === 'Ready') {
+        showToast(
+          'This class result is already generated. Re-open (ungenerate) the result first to modify subjects or scores.',
+          'error'
+        );
+        return;
+      }
+    }
     const sub = db.subjects.find((sb) => sb.id === subjectId);
     const stuName = stu ? getStudentFullName(stu) : 'Student';
     const subName = sub?.name || 'Subject';
@@ -1338,18 +1357,31 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     classId: string,
     subjectId: string,
     scores: Record<string, StudentScoreEntry>,
-    status: 'Draft' | 'Submitted'
+    status: 'Draft' | 'Submitted',
+    options?: { silent?: boolean; preserveSubmittedStatus?: boolean }
   ) => {
     const key = makeSheetKey(sessionName, term, classId, subjectId);
     const genKey = makeClassTermKey(sessionName, term, classId);
-    setDb((prev) => {
-      const nextGenerated = { ...prev.generatedResults };
-      if (status !== 'Submitted') {
-        delete nextGenerated[genKey];
+    if (dbRef.current.generatedResults[genKey]?.status === 'Ready') {
+      if (!options?.silent) {
+        showToast(
+          'Scores are locked because this class result has been generated. Re-open (ungenerate) the result first to edit scores.',
+          'error'
+        );
       }
+      return;
+    }
+    setDb((prev) => {
+      if (prev.generatedResults[genKey]?.status === 'Ready') {
+        return prev;
+      }
+      const existing = prev.scoreSheets[key];
+      const nextStatus =
+        options?.preserveSubmittedStatus && existing?.status === 'Submitted' && status === 'Draft'
+          ? 'Submitted'
+          : status;
       return {
         ...prev,
-        generatedResults: nextGenerated,
         scoreSheets: {
           ...prev.scoreSheets,
           [key]: {
@@ -1358,7 +1390,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             term,
             classId,
             subjectId,
-            status,
+            status: nextStatus,
             updatedBy: session?.displayName || 'ADMINISTRATOR',
             updatedAt: new Date().toISOString(),
             scores,
@@ -1366,7 +1398,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       };
     });
-    showToast(status === 'Submitted' ? 'Scores submitted successfully' : 'Score draft saved');
+    if (!options?.silent) {
+      showToast(status === 'Submitted' ? 'Scores submitted successfully' : 'Score draft saved');
+    }
   };
 
   const saveSingleStudentScores = (
@@ -1375,20 +1409,40 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     classId: string,
     studentId: string,
     subjectScores: Record<string, StudentScoreEntry>,
-    status: 'Draft' | 'Submitted'
+    status: 'Draft' | 'Submitted',
+    options?: { silent?: boolean }
   ) => {
     const genKey = makeClassTermKey(sessionName, term, classId);
-    setDb((prev) => {
-      const nextSheets = { ...prev.scoreSheets };
-      const nextGenerated = { ...prev.generatedResults };
-      if (status !== 'Submitted') {
-        delete nextGenerated[genKey];
+    if (dbRef.current.generatedResults[genKey]?.status === 'Ready') {
+      if (!options?.silent) {
+        showToast(
+          'Scores are locked because this class result has been generated. Re-open (ungenerate) the result first to edit scores.',
+          'error'
+        );
       }
+      return;
+    }
+    setDb((prev) => {
+      if (prev.generatedResults[genKey]?.status === 'Ready') {
+        return prev;
+      }
+      const nextSheets = { ...prev.scoreSheets };
       for (const [subjectId, entry] of Object.entries(subjectScores)) {
         const key = makeSheetKey(sessionName, term, classId, subjectId);
         const existing = nextSheets[key];
         const nextStatus =
           existing?.status === 'Submitted' && status === 'Draft' ? 'Submitted' : status;
+        const nextScores = { ...(existing?.scores || {}) };
+        const hasVal =
+          Number(entry.ca1 || 0) > 0 ||
+          Number(entry.ca2 || 0) > 0 ||
+          Number(entry.ca3 || 0) > 0 ||
+          Number(entry.exam || 0) > 0;
+        if (hasVal) {
+          nextScores[studentId] = entry;
+        } else {
+          delete nextScores[studentId];
+        }
         nextSheets[key] = {
           key,
           session: sessionName,
@@ -1398,23 +1452,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           status: nextStatus,
           updatedBy: session?.displayName || 'ADMINISTRATOR',
           updatedAt: new Date().toISOString(),
-          scores: {
-            ...(existing?.scores || {}),
-            [studentId]: entry,
-          },
+          scores: nextScores,
         };
       }
       return {
         ...prev,
-        generatedResults: nextGenerated,
         scoreSheets: nextSheets,
       };
     });
-    showToast(
-      status === 'Submitted'
-        ? 'Student subject scores submitted'
-        : 'Student score draft saved'
-    );
+    if (!options?.silent) {
+      showToast(
+        status === 'Submitted'
+          ? 'Student subject scores submitted'
+          : 'Student score draft saved'
+      );
+    }
   };
 
   const saveExtraScores = (
@@ -1522,7 +1574,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       delete next[key];
       return { ...prev, generatedResults: next };
     });
-    showToast('Result reverted to Not Ready', 'info');
+    showToast('Class result re-opened (ungenerated). Scores can now be edited.', 'info');
   };
 
   const updateScoreSettings = (group: ClassGroup, components: ScoreComponentConfig[]) => {

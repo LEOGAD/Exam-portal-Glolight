@@ -4,6 +4,7 @@ import {
   BookOpen,
   Building2,
   CalendarClock,
+  CalendarRange,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
@@ -289,6 +290,7 @@ export const Sidebar: React.FC = () => {
                         'generate-result',
                         'broadsheet',
                         'check-result',
+                        'annual-result',
                         'transcript',
                         'grade-setting',
                         'result-summary',
@@ -339,6 +341,15 @@ export const Sidebar: React.FC = () => {
                       >
                         <Award className="h-3.5 w-3.5 shrink-0" />
                         <span>Check Result</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigate('annual-result')}
+                        className={subItemCls('annual-result')}
+                      >
+                        <CalendarRange className="h-3.5 w-3.5 shrink-0" />
+                        <span>Annual Result</span>
                       </button>
 
                       <button
@@ -561,6 +572,24 @@ export const Sidebar: React.FC = () => {
                 >
                   <Award className="h-4 w-4 shrink-0" />
                   <span>CHECK RESULT</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('annual-result')}
+                  className={navItemCls('annual-result')}
+                >
+                  <CalendarRange className="h-4 w-4 shrink-0" />
+                  <span>ANNUAL RESULT</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('transcript')}
+                  className={navItemCls('transcript')}
+                >
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span>TRANSCRIPT</span>
                 </button>
 
                 {db.staffSettings.allowStaffInputBehaviour && (

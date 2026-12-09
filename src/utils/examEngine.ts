@@ -22,6 +22,24 @@ export function makeStudentTermKey(session: string, term: TermName, studentId: s
   return `${session}__${term}__${studentId}`;
 }
 
+export function isClassResultGenerated(
+  db: PortalDatabase,
+  session: string,
+  term: TermName,
+  classId: string
+): boolean {
+  const genKey = makeClassTermKey(session, term, classId);
+  return db.generatedResults[genKey]?.status === 'Ready';
+}
+
+export function hasScoreEntryValue(
+  entry: StudentScoreEntry | undefined,
+  components: ScoreComponentConfig[]
+): boolean {
+  if (!entry) return false;
+  return computeEntryTotal(entry, components) > 0;
+}
+
 export function getStudentFullName(student: Student): string {
   return [student.lastName, student.firstName, student.otherName].filter(Boolean).join(' ').trim();
 }
@@ -264,7 +282,7 @@ export function computeClassResults(
       doesStudentOfferSubject(stu, schoolClass, sub.id)
     );
     const allScoredCount = allOfferingStudents.filter((stu) =>
-      Boolean(sheet?.scores?.[stu.id])
+      hasScoreEntryValue(sheet?.scores?.[stu.id], components)
     ).length;
     const missingStudents = Math.max(0, allOfferingStudents.length - allScoredCount);
 
@@ -298,7 +316,7 @@ export function computeClassResults(
       const offersSub = doesStudentOfferSubject(stu, schoolClass, sub.id);
       if (!offersSub) continue;
       const entry = sheet?.scores?.[stu.id];
-      if (entry) {
+      if (hasScoreEntryValue(entry, components)) {
         const tot = computeEntryTotal(entry, components);
         totalsByStudent[stu.id] = tot;
         scoreValues.push(tot);
@@ -355,14 +373,15 @@ export function computeClassResults(
       const key = makeSheetKey(session, term, classId, sub.id);
       const sheet = db.scoreSheets[key];
       const entry = sheet?.scores?.[stu.id];
+      const hasScore = hasScoreEntryValue(entry, components);
       const stats = subjectStatsMap[sub.id];
-      const ca1 = entry ? Number(entry.ca1 || 0) : 0;
-      const ca2 = entry ? Number(entry.ca2 || 0) : 0;
-      const ca3 = entry ? Number(entry.ca3 || 0) : 0;
-      const exam = entry ? Number(entry.exam || 0) : 0;
-      const total = entry ? computeEntryTotal(entry, components) : 0;
+      const ca1 = hasScore && entry ? Number(entry.ca1 || 0) : 0;
+      const ca2 = hasScore && entry ? Number(entry.ca2 || 0) : 0;
+      const ca3 = hasScore && entry ? Number(entry.ca3 || 0) : 0;
+      const exam = hasScore && entry ? Number(entry.exam || 0) : 0;
+      const total = hasScore ? computeEntryTotal(entry, components) : 0;
 
-      if (entry) {
+      if (hasScore) {
         totalScore += total;
         subjectsWithScores++;
       }
@@ -378,12 +397,12 @@ export function computeClassResults(
         caTotal: Math.round((ca1 + ca2 + ca3) * 100) / 100,
         exam,
         total,
-        grade: entry ? rule.grade : '-',
-        remark: entry ? rule.remark : 'Not Entered',
+        grade: hasScore ? rule.grade : '-',
+        remark: hasScore ? rule.remark : 'Not Entered',
         classAverage: stats?.avg ?? 0,
         highestScore: stats?.max ?? 0,
         lowestScore: stats?.min ?? 0,
-        position: entry ? stats?.positions?.[stu.id] ?? 0 : 0,
+        position: hasScore ? stats?.positions?.[stu.id] ?? 0 : 0,
       });
     }
 
@@ -601,3 +620,502 @@ export function getStudentHeadProfile(
     signatureText: headSettings.signatureText,
   };
 }
+
+export interface AnnualSubjectLine {
+  subjectId: string;
+  subjectName: string;
+  shortForm: string;
+  term1: number | null;
+  term2: number | null;
+  term3: number | null;
+  termsCount: number;
+  cumulativeTotal: number;
+  annualAverage: number;
+  grade: string;
+  remark: string;
+  classAverage: number;
+  highestScore: number;
+  lowestScore: number;
+  position: number;
+}
+
+export interface AnnualStudentResult {
+  student: Student;
+  fullName: string;
+  subjectLines: AnnualSubjectLine[];
+  subjectsOffered: number;
+  subjectsWithScores: number;
+  term1Average: number | null;
+  term2Average: number | null;
+  term3Average: number | null;
+  cumulativeScoreTotal: number;
+  annualAverage: number;
+  overallGrade: GradeRule;
+  position: number;
+  subclassPosition: number;
+  subclassTotal: number;
+  promoted: boolean;
+}
+
+export interface AnnualClassSummary {
+  schoolClass: SchoolClass;
+  session: string;
+  termStatuses: Record<TermName, { isComplete: boolean; isGenerated: boolean }>;
+  generatedTerms: TermName[];
+  allThreeTermsGenerated: boolean;
+  totalStudents: number;
+  totalPromoted: number;
+  totalRepeat: number;
+  percentPromoted: number;
+  classAnnualAverage: number;
+  maxAnnualAverage: number;
+  minAnnualAverage: number;
+  studentResults: AnnualStudentResult[];
+}
+
+export function computeAnnualClassResults(
+  db: PortalDatabase,
+  session: string,
+  classId: string,
+  subclassFilter: string = 'ALL'
+): AnnualClassSummary | null {
+  const schoolClass = db.classes.find((c) => c.id === classId);
+  if (!schoolClass) return null;
+
+  const terms: TermName[] = ['1st Term', '2nd Term', '3rd Term'];
+  const termSummaries: Record<TermName, ComputedClassSummary | null> = {
+    '1st Term': computeClassResults(db, session, '1st Term', classId, subclassFilter),
+    '2nd Term': computeClassResults(db, session, '2nd Term', classId, subclassFilter),
+    '3rd Term': computeClassResults(db, session, '3rd Term', classId, subclassFilter),
+  };
+
+  const termStatuses: Record<TermName, { isComplete: boolean; isGenerated: boolean }> = {
+    '1st Term': {
+      isComplete: Boolean(termSummaries['1st Term']?.isComplete),
+      isGenerated: Boolean(termSummaries['1st Term']?.isGenerated),
+    },
+    '2nd Term': {
+      isComplete: Boolean(termSummaries['2nd Term']?.isComplete),
+      isGenerated: Boolean(termSummaries['2nd Term']?.isGenerated),
+    },
+    '3rd Term': {
+      isComplete: Boolean(termSummaries['3rd Term']?.isComplete),
+      isGenerated: Boolean(termSummaries['3rd Term']?.isGenerated),
+    },
+  };
+
+  const generatedTerms = terms.filter((t) => termStatuses[t].isGenerated);
+  const allThreeTermsGenerated = generatedTerms.length === 3;
+
+  const allClassStudents = db.students.filter(
+    (s) => s.classId === classId && s.mode === 'Active'
+  );
+  const classStudents =
+    subclassFilter === 'ALL'
+      ? allClassStudents
+      : allClassStudents.filter((s) => s.subclass === subclassFilter);
+
+  const classSubjects: Subject[] = schoolClass.subjectIds
+    .map((id) => db.subjects.find((sub) => sub.id === id))
+    .filter((s): s is Subject => Boolean(s));
+
+  const gradeRules = db.gradeSettings[schoolClass.group] || db.gradeSettings.PRIMARY;
+
+  // Map generated term subject score per student
+  const findTermStudentLine = (term: TermName, stuId: string, subId: string): number | null => {
+    const sum = termSummaries[term];
+    if (!sum?.isGenerated) return null;
+    const stuRes = sum.studentResults.find((r) => r.student.id === stuId);
+    const line = stuRes?.subjectLines.find((l) => l.subjectId === subId);
+    if (!line || line.grade === '-') return null;
+    return line.total;
+  };
+
+  const findTermStudentAvg = (term: TermName, stuId: string): number | null => {
+    const sum = termSummaries[term];
+    if (!sum?.isGenerated) return null;
+    const stuRes = sum.studentResults.find((r) => r.student.id === stuId);
+    if (!stuRes || stuRes.subjectsWithScores === 0) return null;
+    return stuRes.average;
+  };
+
+  // Precompute subject annual averages across students for class stats & subject positions
+  const subjectAnnualMap: Record<
+    string,
+    {
+      byStudent: Record<string, number>;
+      avg: number;
+      max: number;
+      min: number;
+      positions: Record<string, number>;
+    }
+  > = {};
+
+  for (const sub of classSubjects) {
+    const byStudent: Record<string, number> = {};
+    const vals: number[] = [];
+
+    for (const stu of classStudents) {
+      if (!doesStudentOfferSubject(stu, schoolClass, sub.id)) continue;
+      const t1 = findTermStudentLine('1st Term', stu.id, sub.id);
+      const t2 = findTermStudentLine('2nd Term', stu.id, sub.id);
+      const t3 = findTermStudentLine('3rd Term', stu.id, sub.id);
+      const present = [t1, t2, t3].filter((v): v is number => v !== null);
+      if (present.length > 0) {
+        const annAvg =
+          Math.round((present.reduce((a, b) => a + b, 0) / present.length) * 100) / 100;
+        byStudent[stu.id] = annAvg;
+        vals.push(annAvg);
+      }
+    }
+
+    const sorted = [...Object.entries(byStudent)].sort((a, b) => b[1] - a[1]);
+    const positions: Record<string, number> = {};
+    let rank = 1;
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i][1] < sorted[i - 1][1]) rank = i + 1;
+      positions[sorted[i][0]] = rank;
+    }
+
+    subjectAnnualMap[sub.id] = {
+      byStudent,
+      avg:
+        vals.length > 0
+          ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100
+          : 0,
+      max: vals.length > 0 ? Math.max(...vals) : 0,
+      min: vals.length > 0 ? Math.min(...vals) : 0,
+      positions,
+    };
+  }
+
+  const rawResults: AnnualStudentResult[] = classStudents.map((stu) => {
+    const offeredSubs = classSubjects
+      .filter((sub) => doesStudentOfferSubject(stu, schoolClass, sub.id))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    let sumAnnualSubjectAvgs = 0;
+    let subjectsWithScores = 0;
+    const subjectLines: AnnualSubjectLine[] = [];
+
+    for (const sub of offeredSubs) {
+      const t1 = findTermStudentLine('1st Term', stu.id, sub.id);
+      const t2 = findTermStudentLine('2nd Term', stu.id, sub.id);
+      const t3 = findTermStudentLine('3rd Term', stu.id, sub.id);
+      const present = [t1, t2, t3].filter((v): v is number => v !== null);
+      const cumulativeTotal = Math.round(present.reduce((a, b) => a + b, 0) * 100) / 100;
+      const annualAverage =
+        present.length > 0 ? Math.round((cumulativeTotal / present.length) * 100) / 100 : 0;
+
+      if (present.length > 0) {
+        sumAnnualSubjectAvgs += annualAverage;
+        subjectsWithScores++;
+      }
+
+      const rule = lookupGrade(annualAverage, gradeRules);
+      const stats = subjectAnnualMap[sub.id];
+
+      subjectLines.push({
+        subjectId: sub.id,
+        subjectName: sub.name,
+        shortForm: sub.shortForm,
+        term1: t1,
+        term2: t2,
+        term3: t3,
+        termsCount: present.length,
+        cumulativeTotal,
+        annualAverage,
+        grade: present.length > 0 ? rule.grade : '-',
+        remark: present.length > 0 ? rule.remark : 'Not Entered',
+        classAverage: stats?.avg ?? 0,
+        highestScore: stats?.max ?? 0,
+        lowestScore: stats?.min ?? 0,
+        position: present.length > 0 ? stats?.positions?.[stu.id] ?? 0 : 0,
+      });
+    }
+
+    const denom = subjectsWithScores > 0 ? subjectsWithScores : offeredSubs.length || 1;
+    const annualAverage =
+      subjectsWithScores > 0 ? Math.round((sumAnnualSubjectAvgs / denom) * 100) / 100 : 0;
+    const overallGrade = lookupGrade(annualAverage, gradeRules);
+
+    return {
+      student: stu,
+      fullName: getStudentFullName(stu),
+      subjectLines,
+      subjectsOffered: offeredSubs.length,
+      subjectsWithScores,
+      term1Average: findTermStudentAvg('1st Term', stu.id),
+      term2Average: findTermStudentAvg('2nd Term', stu.id),
+      term3Average: findTermStudentAvg('3rd Term', stu.id),
+      cumulativeScoreTotal: Math.round(sumAnnualSubjectAvgs * 100) / 100,
+      annualAverage,
+      overallGrade,
+      position: 0,
+      subclassPosition: 0,
+      subclassTotal: classStudents.length,
+      promoted: subjectsWithScores > 0 && annualAverage >= schoolClass.promotionalAverage,
+    };
+  });
+
+  // Rank students
+  const rankable = [...rawResults]
+    .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+    .sort((a, b) => b.annualAverage - a.annualAverage || b.cumulativeScoreTotal - a.cumulativeScoreTotal);
+
+  let rank = 1;
+  for (let i = 0; i < rankable.length; i++) {
+    if (i > 0 && rankable[i].annualAverage < rankable[i - 1].annualAverage) {
+      rank = i + 1;
+    }
+    rankable[i].position = rank;
+  }
+
+  const bySubclass: Record<string, AnnualStudentResult[]> = {};
+  for (const res of rawResults) {
+    const key =
+      res.student.subclass && res.student.subclass !== 'NONE' ? res.student.subclass : '__CLASS__';
+    if (!bySubclass[key]) bySubclass[key] = [];
+    bySubclass[key].push(res);
+  }
+  for (const [subKey, groupList] of Object.entries(bySubclass)) {
+    if (subKey === '__CLASS__') {
+      for (const item of groupList) {
+        item.subclassPosition = item.position;
+        item.subclassTotal = classStudents.length;
+      }
+    } else {
+      const subRankable = groupList
+        .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+        .sort(
+          (a, b) =>
+            b.annualAverage - a.annualAverage || b.cumulativeScoreTotal - a.cumulativeScoreTotal
+        );
+      let sRank = 1;
+      for (let i = 0; i < subRankable.length; i++) {
+        if (i > 0 && subRankable[i].annualAverage < subRankable[i - 1].annualAverage) {
+          sRank = i + 1;
+        }
+        subRankable[i].subclassPosition = sRank;
+      }
+      for (const item of groupList) {
+        item.subclassTotal = groupList.length;
+      }
+    }
+  }
+
+  const withScores = rawResults.filter((r) => r.subjectsWithScores > 0);
+  const totalPromoted = withScores.filter((r) => r.promoted).length;
+  const totalRepeat = withScores.filter((r) => !r.promoted).length;
+  const percentPromoted =
+    withScores.length > 0 ? Math.round((totalPromoted / withScores.length) * 100) : 0;
+  const avgs = withScores.map((r) => r.annualAverage);
+
+  return {
+    schoolClass,
+    session,
+    termStatuses,
+    generatedTerms,
+    allThreeTermsGenerated,
+    totalStudents: classStudents.length,
+    totalPromoted,
+    totalRepeat,
+    percentPromoted,
+    classAnnualAverage:
+      avgs.length > 0
+        ? Math.round((avgs.reduce((a, b) => a + b, 0) / avgs.length) * 100) / 100
+        : 0,
+    maxAnnualAverage: avgs.length > 0 ? Math.max(...avgs) : 0,
+    minAnnualAverage: avgs.length > 0 ? Math.min(...avgs) : 0,
+    studentResults: rawResults.sort((a, b) => {
+      if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
+      if (a.position === 0) return 1;
+      if (b.position === 0) return -1;
+      return a.position - b.position || b.annualAverage - a.annualAverage;
+    }),
+  };
+}
+
+export interface TranscriptTermRecord {
+  session: string;
+  term: TermName;
+  classId: string;
+  className: string;
+  totalScore: number;
+  obtainable: number;
+  average: number;
+  grade: string;
+  remark: string;
+  lines: {
+    subjectId: string;
+    name: string;
+    caTotal: number;
+    exam: number;
+    total: number;
+    grade: string;
+    remark: string;
+  }[];
+}
+
+export interface TranscriptSubjectCumulative {
+  subjectId: string;
+  subjectName: string;
+  termsTaken: number;
+  cumulativeTotal: number;
+  obtainableTotal: number;
+  cumulativeAverage: number;
+  grade: string;
+  remark: string;
+}
+
+export interface StudentTranscriptSummary {
+  student: Student;
+  termRecords: TranscriptTermRecord[];
+  subjectCumulatives: TranscriptSubjectCumulative[];
+  totalTermsCompleted: number;
+  overallCumulativeScore: number;
+  overallObtainableScore: number;
+  overallCumulativeAverage: number;
+  overallGrade: GradeRule;
+}
+
+export function computeStudentTranscript(
+  db: PortalDatabase,
+  student: Student
+): StudentTranscriptSummary {
+  const termsOrder: TermName[] = ['1st Term', '2nd Term', '3rd Term'];
+  const sessionsSet = new Set<string>(db.schoolInfo.availableSessions);
+  for (const gen of Object.values(db.generatedResults)) {
+    if (gen.session) sessionsSet.add(gen.session);
+  }
+  const sessions = Array.from(sessionsSet).sort();
+
+  const termRecords: TranscriptTermRecord[] = [];
+  const subAgg: Record<
+    string,
+    { subjectName: string; total: number; count: number }
+  > = {};
+
+  const currentCls = db.classes.find((c) => c.id === student.classId);
+  const currentGradeRules =
+    db.gradeSettings[currentCls?.group || 'PRIMARY'] || db.gradeSettings.PRIMARY;
+
+  for (const sess of sessions) {
+    for (const t of termsOrder) {
+      // Find all generated classes for (sess, t) that have scores for this student
+      const matchingSheets = Object.values(db.scoreSheets).filter((sheet) => {
+        if (sheet.session !== sess || sheet.term !== t) return false;
+        if (!isClassResultGenerated(db, sess, t, sheet.classId)) return false;
+        const cls = db.classes.find((c) => c.id === sheet.classId);
+        const comps =
+          db.scoreSettings[cls?.group || 'PRIMARY'] || db.scoreSettings.PRIMARY;
+        return hasScoreEntryValue(sheet.scores?.[student.id], comps);
+      });
+
+      if (matchingSheets.length === 0) continue;
+
+      // Group by classId (normally one class per term)
+      const byClass = new Map<string, typeof matchingSheets>();
+      for (const sh of matchingSheets) {
+        const list = byClass.get(sh.classId) || [];
+        list.push(sh);
+        byClass.set(sh.classId, list);
+      }
+
+      for (const [clsId, sheets] of byClass.entries()) {
+        const cls = db.classes.find((c) => c.id === clsId);
+        const group: ClassGroup = cls?.group || 'PRIMARY';
+        const comps = db.scoreSettings[group] || db.scoreSettings.PRIMARY;
+        const rules = db.gradeSettings[group] || db.gradeSettings.PRIMARY;
+
+        const lines = sheets
+          .map((sh) => {
+            const sub = db.subjects.find((s) => s.id === sh.subjectId);
+            const entry = sh.scores[student.id];
+            const ca1 = Number(entry?.ca1 || 0);
+            const ca2 = Number(entry?.ca2 || 0);
+            const ca3 = Number(entry?.ca3 || 0);
+            const exam = Number(entry?.exam || 0);
+            const total = computeEntryTotal(entry, comps);
+            const rule = lookupGrade(total, rules);
+            const subName = sub?.name || sh.subjectId;
+
+            if (!subAgg[sh.subjectId]) {
+              subAgg[sh.subjectId] = { subjectName: subName, total: 0, count: 0 };
+            }
+            subAgg[sh.subjectId].total += total;
+            subAgg[sh.subjectId].count += 1;
+
+            return {
+              subjectId: sh.subjectId,
+              name: subName,
+              caTotal: Math.round((ca1 + ca2 + ca3) * 100) / 100,
+              exam,
+              total,
+              grade: rule.grade,
+              remark: rule.remark,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        const totalScore = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
+        const obtainable = lines.length * 100;
+        const average = lines.length > 0 ? Math.round((totalScore / lines.length) * 100) / 100 : 0;
+        const overallTermRule = lookupGrade(average, rules);
+
+        termRecords.push({
+          session: sess,
+          term: t,
+          classId: clsId,
+          className: cls?.name || clsId,
+          totalScore,
+          obtainable,
+          average,
+          grade: overallTermRule.grade,
+          remark: overallTermRule.remark,
+          lines,
+        });
+      }
+    }
+  }
+
+  const subjectCumulatives: TranscriptSubjectCumulative[] = Object.entries(subAgg)
+    .map(([subjectId, data]) => {
+      const cumAvg = Math.round((data.total / data.count) * 100) / 100;
+      const rule = lookupGrade(cumAvg, currentGradeRules);
+      return {
+        subjectId,
+        subjectName: data.subjectName,
+        termsTaken: data.count,
+        cumulativeTotal: Math.round(data.total * 100) / 100,
+        obtainableTotal: data.count * 100,
+        cumulativeAverage: cumAvg,
+        grade: rule.grade,
+        remark: rule.remark,
+      };
+    })
+    .sort((a, b) => a.subjectName.localeCompare(b.subjectName));
+
+  const overallCumulativeScore =
+    Math.round(termRecords.reduce((sum, r) => sum + r.totalScore, 0) * 100) / 100;
+  const overallObtainableScore = termRecords.reduce((sum, r) => sum + r.obtainable, 0);
+  const overallCumulativeAverage =
+    termRecords.length > 0
+      ? Math.round(
+          (termRecords.reduce((sum, r) => sum + r.average, 0) / termRecords.length) * 100
+        ) / 100
+      : 0;
+  const overallGrade = lookupGrade(overallCumulativeAverage, currentGradeRules);
+
+  return {
+    student,
+    termRecords,
+    subjectCumulatives,
+    totalTermsCompleted: termRecords.length,
+    overallCumulativeScore,
+    overallObtainableScore,
+    overallCumulativeAverage,
+    overallGrade,
+  };
+}
+

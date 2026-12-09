@@ -21,7 +21,7 @@ export const GenerateResultPage: React.FC = () => {
   const [editingNextTerm, setEditingNextTerm] = useState(false);
   const [editingDeadline, setEditingDeadline] = useState(false);
 
-  const [viewSummary, setViewSummary] = useState<ComputedClassSummary | null>(null);
+  const [viewClassId, setViewClassId] = useState<string | null>(null);
 
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
@@ -46,6 +46,11 @@ export const GenerateResultPage: React.FC = () => {
         !q ? true : item.schoolClass.name.toLowerCase().includes(q)
       );
   }, [db, activeSession, activeTerm, search, availableClasses]);
+
+  const viewSummary = useMemo(
+    () => (viewClassId ? classSummaries.find((item) => item.schoolClass.id === viewClassId) || null : null),
+    [viewClassId, classSummaries]
+  );
 
   return (
     <div className="space-y-5">
@@ -132,7 +137,7 @@ export const GenerateResultPage: React.FC = () => {
         </div>
 
         <p className="border-t border-teal-300/60 pt-3 text-[11px] font-medium text-teal-900">
-          Procedure: All subjects &amp; student scores must be <strong>Completed &amp; Submitted</strong> before a class result can be <strong>Generated</strong>, and only <strong>Generated</strong> classes can be checked on Check Result / Broadsheet.
+          Procedure: All subjects &amp; student scores must be <strong>Completed &amp; Submitted</strong> before a class result can be <strong>Generated</strong>. Once generated, scores are <strong>locked</strong> against edits (unless re-opened) and results unlock on Check Result, Broadsheet &amp; Annual Result.
         </p>
       </div>
 
@@ -166,7 +171,116 @@ export const GenerateResultPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="block md:hidden space-y-3">
+          {classSummaries.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              No classes created yet. Add classes under Admin Panel → Class first.
+            </div>
+          ) : (
+            classSummaries.slice(0, pageSize).map((item) => (
+              <div
+                key={item.schoolClass.id}
+                className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 space-y-2.5 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-sm text-slate-800">{item.schoolClass.name}</p>
+                    <p className="text-[11px] text-slate-500 tabular-nums">
+                      Subjects: <strong>{item.completedSubjects}/{item.totalSubjects}</strong> · Class Avg:{' '}
+                      <strong>{item.classAverage}%</strong>
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-block rounded px-2 py-0.5 text-[10.5px] font-bold text-white shrink-0 ${
+                      item.isGenerated
+                        ? 'bg-emerald-600'
+                        : item.isComplete
+                          ? 'bg-amber-500'
+                          : 'bg-[#EF4444]'
+                    }`}
+                  >
+                    {item.isGenerated
+                      ? 'Generated'
+                      : item.isComplete
+                        ? 'Complete'
+                        : 'Incomplete'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 rounded-lg bg-white p-2 border border-slate-100 text-center tabular-nums text-[11px]">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Pass / Fail</span>
+                    <span className="font-bold text-slate-800">
+                      {item.totalPass} / {item.totalFail}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">% Pass</span>
+                    <span className="font-bold text-slate-800">{item.percentPass}%</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Attendance</span>
+                    <span
+                      className={`font-bold ${
+                        item.hasAttendance ? 'text-emerald-600' : 'text-rose-600'
+                      }`}
+                    >
+                      {item.hasAttendance ? 'YES' : 'NO'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setViewClassId(item.schoolClass.id)}
+                    className="flex-1 rounded-lg bg-[#52C4A9] px-3 py-2 text-[11px] font-bold text-white hover:bg-[#40b398] cursor-pointer"
+                  >
+                    {item.isGenerated ? 'VIEW RESULTS' : 'VIEW CHECKLIST'}
+                  </button>
+                  {!canPublish ? (
+                    <span className="rounded-lg bg-slate-100 px-3 py-2 text-[11px] font-semibold text-slate-500">
+                      Admin Approval
+                    </span>
+                  ) : item.isGenerated ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        unpublishClassResult(activeSession, activeTerm, item.schoolClass.id)
+                      }
+                      className="flex-1 rounded-lg bg-amber-500 px-3 py-2 text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
+                    >
+                      RE-OPEN
+                    </button>
+                  ) : item.isComplete ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        generateClassResult(activeSession, activeTerm, item.schoolClass.id)
+                      }
+                      className="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      GENERATE
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-slate-200 px-3 py-2 text-[11px] font-bold text-slate-500 cursor-not-allowed"
+                    >
+                      <Lock className="h-3 w-3" />
+                      INCOMPLETE
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-center border-collapse">
             <thead>
               <tr className="border-y border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
@@ -252,7 +366,7 @@ export const GenerateResultPage: React.FC = () => {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setViewSummary(item)}
+                          onClick={() => setViewClassId(item.schoolClass.id)}
                           className="rounded bg-[#52C4A9] px-3 py-1.5 text-[10.5px] font-bold text-white hover:bg-[#40b398] cursor-pointer"
                         >
                           {item.isGenerated ? 'VIEW' : 'CHECKLIST'}
@@ -319,7 +433,7 @@ export const GenerateResultPage: React.FC = () => {
       {viewSummary && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 sm:px-6 py-4">
               <div>
                 <h3 className="font-display text-base font-bold text-slate-800">
                   {viewSummary.schoolClass.name} —{' '}
@@ -335,14 +449,14 @@ export const GenerateResultPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setViewSummary(null)}
+                onClick={() => setViewClassId(null)}
                 className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
               {!viewSummary.isGenerated ? (
                 <>
                   <div
@@ -383,7 +497,8 @@ export const GenerateResultPage: React.FC = () => {
                       No subjects are assigned to {viewSummary.schoolClass.name} yet.
                     </p>
                   ) : (
-                    <table className="w-full text-left border-collapse text-xs">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
                           <th className="py-2.5 px-3">Subject</th>
@@ -429,6 +544,7 @@ export const GenerateResultPage: React.FC = () => {
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   )}
                 </>
               ) : viewSummary.studentResults.length === 0 ? (
@@ -436,6 +552,7 @@ export const GenerateResultPage: React.FC = () => {
                   No active students enrolled in this class yet.
                 </p>
               ) : (
+                <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
@@ -494,16 +611,17 @@ export const GenerateResultPage: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 sm:px-6 py-3">
               {viewSummary.isGenerated ? (
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => {
-                      setViewSummary(null);
+                      setViewClassId(null);
                       setActivePage('check-result');
                     }}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
@@ -514,7 +632,7 @@ export const GenerateResultPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setViewSummary(null);
+                      setViewClassId(null);
                       setActivePage('broadsheet');
                     }}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:underline cursor-pointer"
@@ -523,11 +641,11 @@ export const GenerateResultPage: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      setViewSummary(null);
+                      setViewClassId(null);
                       setActivePage('subject-assess');
                     }}
                     className="rounded-lg border border-teal-500 bg-white px-3.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 cursor-pointer"
@@ -544,7 +662,7 @@ export const GenerateResultPage: React.FC = () => {
                           viewSummary.schoolClass.id
                         );
                         if (res.ok) {
-                          setViewSummary(null);
+                          setViewClassId(null);
                         }
                       }}
                       className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
@@ -556,7 +674,7 @@ export const GenerateResultPage: React.FC = () => {
               )}
               <button
                 type="button"
-                onClick={() => setViewSummary(null)}
+                onClick={() => setViewClassId(null)}
                 className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
               >
                 Close

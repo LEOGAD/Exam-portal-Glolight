@@ -28,6 +28,7 @@ import { GenerateResultPage } from './components/Pages/Result/GenerateResultPage
 import { BroadsheetPage } from './components/Pages/Result/BroadsheetPage';
 import { SubjectAssessPage } from './components/Pages/Result/SubjectAssessPage';
 import { CheckResultPage, TranscriptPage } from './components/Pages/Result/CheckResultPage';
+import { AnnualResultPage } from './components/Pages/Result/AnnualResultPage';
 import { ResultSummaryPage } from './components/Pages/Result/ResultSummaryPage';
 import {
   BehaviourPage,
@@ -71,6 +72,8 @@ const PortalShell: React.FC = () => {
         return <BroadsheetPage />;
       case 'check-result':
         return <CheckResultPage />;
+      case 'annual-result':
+        return <AnnualResultPage />;
       case 'transcript':
         return <TranscriptPage />;
       case 'grade-setting':

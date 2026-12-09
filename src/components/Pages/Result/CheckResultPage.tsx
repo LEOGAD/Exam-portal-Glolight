@@ -1,9 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Lock, Printer, Search, Users } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  CalendarRange,
+  CheckCircle2,
+  FileText,
+  Lock,
+  Printer,
+  Search,
+  Users,
+} from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { GradeRule, OfficialBehaviourTraits, ScoreComponentConfig, TermName } from '../../../types/portal';
+import {
+  GradeRule,
+  OfficialBehaviourTraits,
+  PortalPageId,
+  ScoreComponentConfig,
+  TermName,
+} from '../../../types/portal';
 import {
   computeClassResults,
+  computeStudentTranscript,
   ComputedClassSummary,
   ComputedStudentResult,
   formatOrdinal,
@@ -13,7 +30,55 @@ import {
   makeStudentTermKey,
 } from '../../../utils/examEngine';
 
-const SchoolCrestSvg: React.FC<{ schoolName: string }> = ({ schoolName }) => (
+export const ResultModeTabs: React.FC = () => {
+  const { activePage, setActivePage } = usePortal();
+  const tabs: { id: PortalPageId; label: string; shortLabel: string; icon: React.ReactNode }[] = [
+    {
+      id: 'check-result',
+      label: 'Termly Result',
+      shortLabel: 'Termly',
+      icon: <Award className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'annual-result',
+      label: 'Annual Result (1st–3rd Term)',
+      shortLabel: 'Annual',
+      icon: <CalendarRange className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'transcript',
+      label: 'Student Transcript',
+      shortLabel: 'Transcript',
+      icon: <FileText className="h-3.5 w-3.5 shrink-0" />,
+    },
+  ];
+
+  return (
+    <div className="no-print flex items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs">
+      {tabs.map((tab) => {
+        const isActive = activePage === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActivePage(tab.id)}
+            className={`inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              isActive
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {tab.icon}
+            <span className="hidden sm:inline">{tab.label}</span>
+            <span className="sm:hidden">{tab.shortLabel}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+export const SchoolCrestSvg: React.FC<{ schoolName: string }> = ({ schoolName }) => (
   <svg viewBox="0 0 100 100" className="h-[96px] w-[96px] shrink-0" aria-label={schoolName}>
     <defs>
       <linearGradient id="shieldBg" x1="0" y1="0" x2="0" y2="1">
@@ -38,7 +103,7 @@ const SchoolCrestSvg: React.FC<{ schoolName: string }> = ({ schoolName }) => (
   </svg>
 );
 
-const SchoolStampSvg: React.FC<{ schoolName: string; signatureText: string }> = ({
+export const SchoolStampSvg: React.FC<{ schoolName: string; signatureText: string }> = ({
   schoolName,
   signatureText,
 }) => {
@@ -197,7 +262,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
   const totalTableCols = 1 + enabledComponents.length + 7;
 
   return (
-    <div className="report-sheet-page mx-auto max-w-[880px] rounded-xl border-2 border-slate-800 bg-white p-6 sm:p-7 shadow-sm text-black font-sans">
+    <div className="report-sheet-page mx-auto max-w-[880px] rounded-xl border-2 border-slate-800 bg-white p-4 sm:p-7 shadow-sm text-black font-sans">
       {/* Header: Crest Left, School Title + Address + Motto + Banner Center, Passport Right */}
       <div className="flex items-center justify-between gap-4 border-b-2 border-slate-900 pb-4">
         <div className="w-24 sm:w-28 flex justify-center shrink-0">
@@ -624,7 +689,9 @@ export const CheckResultPage: React.FC = () => {
   }, [classSummary, isAdmin, currentStaff, classId, db.classTeacherAllocations]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <ResultModeTabs />
+
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold text-slate-800">
@@ -926,25 +993,45 @@ export const CheckResultPage: React.FC = () => {
 };
 
 export const TranscriptPage: React.FC = () => {
-  const { db, session: authSession, currentStaff } = usePortal();
+  const { db, session: authSession, currentStaff, setActivePage } = usePortal();
   const isAdmin = authSession?.role === 'admin';
 
   const availableStudents = useMemo(() => {
-    if (isAdmin) return db.students.filter((s) => s.mode === 'Active');
-    if (!currentStaff) return [];
-    const staffClassIds = db.classes
-      .filter(
-        (c) =>
-          db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
-          db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
-      )
-      .map((c) => c.id);
-    return db.students.filter(
-      (s) => s.mode === 'Active' && staffClassIds.includes(s.classId)
-    );
+    const base = isAdmin
+      ? db.students.filter((s) => s.mode === 'Active')
+      : (() => {
+          if (!currentStaff) return [];
+          const staffClassIds = db.classes
+            .filter(
+              (c) =>
+                db.classTeacherAllocations.some(
+                  (ct) => ct.classId === c.id && ct.staffId === currentStaff.id
+                ) ||
+                db.subjectAllocations.some(
+                  (sa) => sa.classId === c.id && sa.staffId === currentStaff.id
+                )
+            )
+            .map((c) => c.id);
+          return db.students.filter(
+            (s) => s.mode === 'Active' && staffClassIds.includes(s.classId)
+          );
+        })();
+
+    return [...base].sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
   }, [db.students, db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
+  const [studentQuery, setStudentQuery] = useState('');
   const [studentId, setStudentId] = useState(availableStudents[0]?.id || '');
+
+  const filteredStudents = useMemo(() => {
+    const q = studentQuery.trim().toLowerCase();
+    if (!q) return availableStudents;
+    return availableStudents.filter(
+      (s) =>
+        getStudentFullName(s).toLowerCase().includes(q) ||
+        s.serialNumber.toLowerCase().includes(q)
+    );
+  }, [availableStudents, studentQuery]);
 
   useEffect(() => {
     if (availableStudents.length > 0 && !availableStudents.some((s) => s.id === studentId)) {
@@ -955,175 +1042,342 @@ export const TranscriptPage: React.FC = () => {
   const student = availableStudents.find((s) => s.id === studentId);
   const cls = student ? db.classes.find((c) => c.id === student.classId) : null;
 
-  const terms: TermName[] = ['1st Term', '2nd Term', '3rd Term'];
-
-  const termSummaries = useMemo(() => {
-    if (!student) return [];
-    const results: {
-      session: string;
-      term: TermName;
-      average: number;
-      totalScore: number;
-      grade: string;
-      lines: { name: string; total: number; grade: string; remark: string }[];
-    }[] = [];
-
-    for (const sess of db.schoolInfo.availableSessions) {
-      for (const t of terms) {
-        const summary = computeClassResults(db, sess, t, student.classId);
-        const stuRes = summary?.studentResults.find((r) => r.student.id === student.id);
-        if (summary?.isGenerated && stuRes && stuRes.subjectsWithScores > 0) {
-          results.push({
-            session: sess,
-            term: t,
-            average: stuRes.average,
-            totalScore: stuRes.totalScore,
-            grade: stuRes.overallGrade.grade,
-            lines: stuRes.subjectLines
-              .filter((l) => l.grade !== '-')
-              .map((l) => ({
-                name: l.subjectName,
-                total: l.total,
-                grade: l.grade,
-                remark: l.remark,
-              })),
-          });
-        }
-      }
-    }
-    return results;
+  const transcript = useMemo(() => {
+    if (!student) return null;
+    return computeStudentTranscript(db, student);
   }, [db, student]);
 
-  const cumulativeAvg =
-    termSummaries.length > 0
-      ? Math.round(
-          (termSummaries.reduce((a, b) => a + b.average, 0) / termSummaries.length) * 100
-        ) / 100
-      : 0;
+  const headProfile = useMemo(
+    () => getStudentHeadProfile(cls || undefined, db.headSettings),
+    [cls, db.headSettings]
+  );
+
+  const handleFindSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (filteredStudents[0]) {
+      setStudentId(filteredStudents[0].id);
+    }
+  };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <ResultModeTabs />
+
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold text-slate-800">
-            Academic Transcript
+            Student Academic Transcript
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Cumulative multi-term academic transcript per student.
+            Cumulative record of every generated term &amp; subject score across the student&apos;s time in school.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-        >
-          <Printer className="h-4 w-4" />
-          Print Transcript
-        </button>
+        {transcript && transcript.termRecords.length > 0 && (
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#20C997] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+          >
+            <Printer className="h-4 w-4" />
+            Print Transcript
+          </button>
+        )}
       </div>
 
-      <div className="no-print rounded-xl border border-slate-200 bg-white p-4 shadow-xs text-xs">
-        <label className="block font-semibold text-slate-700 mb-1">Select Student</label>
-        <select
-          value={studentId}
-          onChange={(e) => setStudentId(e.target.value)}
-          className="w-full max-w-md rounded-lg border border-slate-200 px-3 py-2 text-sm"
-        >
-          {availableStudents.length === 0 ? (
-            <option value="">No students in assigned classes</option>
-          ) : (
-            availableStudents.map((s) => (
-              <option key={s.id} value={s.id}>
-                {getStudentFullName(s)} ({s.serialNumber})
-              </option>
-            ))
-          )}
-        </select>
+      {/* Lookup Controls */}
+      <div className="no-print grid grid-cols-1 gap-3 md:grid-cols-12 rounded-xl border border-slate-200 bg-white p-4 shadow-xs text-xs">
+        <form onSubmit={handleFindSubmit} className="md:col-span-5">
+          <label className="block font-semibold text-slate-700 mb-1">
+            Search Student by Name or Reg No
+          </label>
+          <div className="flex gap-1.5">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={studentQuery}
+                onChange={(e) => setStudentQuery(e.target.value)}
+                placeholder="Type name or reg number..."
+                className="w-full rounded-lg border border-slate-200 pl-8 pr-2.5 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              className="rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white cursor-pointer"
+            >
+              Find
+            </button>
+          </div>
+        </form>
+
+        <div className="md:col-span-7">
+          <label className="block font-semibold text-slate-700 mb-1">
+            Select Student ({filteredStudents.length})
+          </label>
+          <select
+            value={studentId}
+            onChange={(e) => setStudentId(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium"
+          >
+            {filteredStudents.length === 0 ? (
+              <option value="">No matching students found</option>
+            ) : (
+              filteredStudents.map((s) => {
+                const c = db.classes.find((cl) => cl.id === s.classId);
+                return (
+                  <option key={s.id} value={s.id}>
+                    {getStudentFullName(s)} ({s.serialNumber}) — {c?.name || 'Unassigned'}
+                  </option>
+                );
+              })
+            )}
+          </select>
+        </div>
       </div>
 
-      {!student ? (
+      {!student || !transcript ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
-          No students admitted yet. Admit students to generate and print cumulative academic transcripts.
+          No students admitted yet. Admit students to view and print cumulative academic transcripts.
         </div>
       ) : (
-        <div className="print-container rounded-xl border-2 border-slate-300 bg-white p-6 sm:p-8 space-y-6 text-xs">
-          <div className="border-b-2 border-slate-800 pb-4 text-center">
-            <h2 className="font-display text-xl font-extrabold text-slate-900">
-              {db.schoolInfo.name}
-            </h2>
-            <p className="text-[11px] text-slate-600">{db.schoolInfo.address}</p>
-            <p className="mt-2 font-display text-sm font-bold tracking-widest text-teal-800">
-              OFFICIAL CUMULATIVE ACADEMIC TRANSCRIPT
-            </p>
+        <div className="print-container report-sheet-page mx-auto max-w-[900px] rounded-xl border-2 border-slate-800 bg-white p-4 sm:p-7 space-y-5 text-xs text-black">
+          {/* Official Header */}
+          <div className="flex items-center justify-between gap-3 border-b-2 border-slate-900 pb-4">
+            <div className="w-16 sm:w-24 flex justify-center shrink-0">
+              {db.schoolInfo.logoUrl ? (
+                <img
+                  src={db.schoolInfo.logoUrl}
+                  alt="School Crest"
+                  className="h-16 w-16 sm:h-[88px] sm:w-[88px] object-contain"
+                />
+              ) : (
+                <SchoolCrestSvg schoolName={db.schoolInfo.name} />
+              )}
+            </div>
+
+            <div className="flex-1 text-center px-1">
+              <h2 className="text-base sm:text-[21px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
+                {db.schoolInfo.name}
+              </h2>
+              <p className="mt-1 text-[10px] font-medium uppercase tracking-wide text-slate-700 leading-snug">
+                {db.schoolInfo.address}
+              </p>
+              <div className="mt-2 inline-block rounded bg-slate-900 px-3 sm:px-4 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+                OFFICIAL CUMULATIVE ACADEMIC TRANSCRIPT
+              </div>
+            </div>
+
+            <div className="w-16 sm:w-24 flex justify-center shrink-0">
+              <div className="h-16 w-16 sm:h-[88px] sm:w-[88px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600">
+                {student.passportUrl ? (
+                  <img
+                    src={student.passportUrl}
+                    alt={getStudentFullName(student)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  `${student.lastName.slice(0, 1)}${student.firstName.slice(0, 1)}`
+                )}
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 p-4 border border-slate-200">
+          {/* Student Bio & Cumulative Summary Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 p-3.5 border border-slate-300">
             <div>
-              <span className="text-slate-500">Student Name:</span>
-              <p className="font-bold text-slate-900">{getStudentFullName(student)}</p>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Student Name</span>
+              <p className="font-bold text-slate-900 uppercase">{getStudentFullName(student)}</p>
             </div>
             <div>
-              <span className="text-slate-500">Serial Number:</span>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Registration No</span>
               <p className="font-mono font-bold text-slate-900">{student.serialNumber}</p>
             </div>
             <div>
-              <span className="text-slate-500">Current Class:</span>
-              <p className="font-bold text-slate-900">{cls?.name}</p>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Current Class</span>
+              <p className="font-bold text-slate-900">
+                {cls?.name || '—'}
+                {student.subclass && student.subclass !== 'NONE' ? ` (${student.subclass})` : ''}
+              </p>
             </div>
             <div>
-              <span className="text-slate-500">Cumulative Average:</span>
-              <p className="font-bold text-teal-700 tabular-nums">{cumulativeAvg.toFixed(2)}%</p>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Gender</span>
+              <p className="font-semibold text-slate-900">{student.gender}</p>
+            </div>
+            <div>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Terms Completed</span>
+              <p className="font-bold text-slate-900 tabular-nums">{transcript.totalTermsCompleted}</p>
+            </div>
+            <div>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Cumulative Score</span>
+              <p className="font-bold text-slate-900 tabular-nums">
+                {transcript.overallCumulativeScore.toFixed(2)} / {transcript.overallObtainableScore.toFixed(2)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Cumulative Average</span>
+              <p className="font-extrabold text-teal-700 tabular-nums">
+                {transcript.overallCumulativeAverage.toFixed(2)}%
+              </p>
+            </div>
+            <div>
+              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Overall Grade</span>
+              <p className="font-extrabold text-slate-900">
+                {transcript.totalTermsCompleted > 0
+                  ? `${transcript.overallGrade.grade} (${transcript.overallGrade.remark})`
+                  : '—'}
+              </p>
             </div>
           </div>
 
-          {termSummaries.length === 0 ? (
-            <p className="py-10 text-center text-slate-400">
-              No completed and generated term results recorded yet for this student.
-            </p>
+          {transcript.termRecords.length === 0 ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-6 text-center space-y-3">
+              <p className="font-semibold text-slate-800">
+                No generated term results recorded yet for {getStudentFullName(student)}.
+              </p>
+              <p className="text-[11px] text-slate-600">
+                Scores appear on a student&apos;s transcript only after their class results are completed and generated.
+              </p>
+              <div className="no-print">
+                <button
+                  type="button"
+                  onClick={() => setActivePage('generate-result')}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Go to Generate Result
+                </button>
+              </div>
+            </div>
           ) : (
-            <div className="space-y-5">
-              {termSummaries.map((item) => (
-                <div key={`${item.session}-${item.term}`} className="space-y-2">
-                  <div className="flex items-center justify-between bg-slate-900 px-4 py-2 text-white rounded-t">
-                    <span className="font-bold">
-                      {item.session} — {item.term}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      Total: {item.totalScore.toFixed(2)} · Avg: {item.average.toFixed(2)}% ({item.grade})
-                    </span>
-                  </div>
-                  <table className="w-full border-collapse border border-slate-300 tabular-nums">
+            <div className="space-y-6">
+              {/* Cumulative Subject-by-Subject Summary */}
+              <div className="space-y-2">
+                <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  Cumulative Subject Performance So Far ({transcript.subjectCumulatives.length} Subjects)
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-black text-[10.5px] tabular-nums">
                     <thead>
-                      <tr className="bg-slate-100 text-slate-700">
-                        <th className="border border-slate-300 p-2 text-left">Subject</th>
-                        <th className="border border-slate-300 p-2 text-center">Score</th>
-                        <th className="border border-slate-300 p-2 text-center">Grade</th>
-                        <th className="border border-slate-300 p-2 text-left">Remark</th>
+                      <tr className="bg-slate-900 text-white">
+                        <th className="border border-black px-2.5 py-2 text-left uppercase">Subject</th>
+                        <th className="border border-black px-2 py-2 text-center uppercase whitespace-nowrap">Terms Taken</th>
+                        <th className="border border-black px-2 py-2 text-center uppercase whitespace-nowrap">Cum. Total</th>
+                        <th className="border border-black px-2 py-2 text-center uppercase whitespace-nowrap">Obtainable</th>
+                        <th className="border border-black px-2 py-2 text-center uppercase whitespace-nowrap">Cum. Avg %</th>
+                        <th className="border border-black px-2 py-2 text-center uppercase">Grade</th>
+                        <th className="border border-black px-2 py-2 text-left uppercase">Remark</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {item.lines.map((l) => (
-                        <tr key={l.name}>
-                          <td className="border border-slate-300 px-3 py-1.5 font-medium">
-                            {l.name}
+                      {transcript.subjectCumulatives.map((sub, idx) => (
+                        <tr key={sub.subjectId} className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
+                          <td className="border border-black px-2.5 py-1.5 font-semibold uppercase">
+                            {sub.subjectName}
                           </td>
-                          <td className="border border-slate-300 px-3 py-1.5 text-center font-bold">
-                            {l.total.toFixed(2)}
+                          <td className="border border-black px-2 py-1.5 text-center">{sub.termsTaken}</td>
+                          <td className="border border-black px-2 py-1.5 text-center font-semibold">
+                            {sub.cumulativeTotal.toFixed(2)}
                           </td>
-                          <td className="border border-slate-300 px-3 py-1.5 text-center font-bold text-teal-700">
-                            {l.grade}
+                          <td className="border border-black px-2 py-1.5 text-center text-slate-600">
+                            {sub.obtainableTotal.toFixed(2)}
                           </td>
-                          <td className="border border-slate-300 px-3 py-1.5 text-slate-600">
-                            {l.remark}
+                          <td className="border border-black px-2 py-1.5 text-center font-bold text-teal-800">
+                            {sub.cumulativeAverage.toFixed(2)}%
                           </td>
+                          <td className="border border-black px-2 py-1.5 text-center font-bold">
+                            {sub.grade}
+                          </td>
+                          <td className="border border-black px-2 py-1.5">{sub.remark}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              ))}
+              </div>
+
+              {/* Term-by-Term Chronological History */}
+              <div className="space-y-4">
+                <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  Term-by-Term Academic History
+                </h3>
+                {transcript.termRecords.map((item) => (
+                  <div key={`${item.session}-${item.term}-${item.classId}`} className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-800 px-3 py-2 text-white rounded-t text-[11px]">
+                      <span className="font-bold">
+                        {item.session} — {item.term} · {item.className}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        Total: {item.totalScore.toFixed(2)}/{item.obtainable} · Avg: {item.average.toFixed(2)}% ({item.grade})
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse border border-black text-[10.5px] tabular-nums">
+                        <thead>
+                          <tr className="bg-slate-100 text-slate-800">
+                            <th className="border border-black px-2.5 py-1.5 text-left uppercase">Subject</th>
+                            <th className="border border-black px-2 py-1.5 text-center uppercase">C.A Total</th>
+                            <th className="border border-black px-2 py-1.5 text-center uppercase">Exam</th>
+                            <th className="border border-black px-2 py-1.5 text-center uppercase">Total</th>
+                            <th className="border border-black px-2 py-1.5 text-center uppercase">Grade</th>
+                            <th className="border border-black px-2 py-1.5 text-left uppercase">Remark</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {item.lines.map((l) => (
+                            <tr key={l.subjectId}>
+                              <td className="border border-black px-2.5 py-1.5 font-medium uppercase">
+                                {l.name}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-center">
+                                {l.caTotal.toFixed(2)}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-center">
+                                {l.exam.toFixed(2)}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-center font-bold">
+                                {l.total.toFixed(2)}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-center font-bold text-teal-700">
+                                {l.grade}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-slate-700">
+                                {l.remark}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
+
+          {/* Official Stamp Footer */}
+          <div className="pt-4 border-t border-slate-300 flex flex-col sm:flex-row items-center sm:items-end justify-between gap-4">
+            <div className="text-[10.5px] text-slate-600 space-y-1 text-center sm:text-left">
+              <p className="font-bold text-slate-900 uppercase">
+                Certified by: {headProfile.headName || headProfile.headTitle || 'School Head'}
+              </p>
+              <p>Generated on {new Date().toLocaleDateString()} · {db.schoolInfo.name}</p>
+            </div>
+            <div className="flex flex-col items-center shrink-0">
+              {db.schoolInfo.stampUrl ? (
+                <img
+                  src={db.schoolInfo.stampUrl}
+                  alt="Official School Stamp with Signature"
+                  className="h-[96px] max-w-[170px] object-contain mix-blend-multiply"
+                />
+              ) : (
+                <SchoolStampSvg
+                  schoolName={db.schoolInfo.name}
+                  signatureText={headProfile.signatureText || headProfile.headName}
+                />
+              )}
+              <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700">
+                Registrar / School Head Stamp
+              </span>
+            </div>
+          </div>
         </div>
       )}
     </div>

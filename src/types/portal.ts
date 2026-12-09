@@ -43,6 +43,7 @@ export type PortalPageId =
   | 'generate-result'
   | 'broadsheet'
   | 'check-result'
+  | 'annual-result'
   | 'transcript'
   | 'grade-setting'
   | 'result-summary'

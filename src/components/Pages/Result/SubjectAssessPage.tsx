@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart2,
   BookOpen,
+  Check,
   CheckCircle2,
   Download,
+  Loader2,
   Lock,
   PlusCircle,
   RotateCcw,
@@ -21,6 +23,8 @@ import {
   exportRowsToCsv,
   formatOrdinal,
   getStudentFullName,
+  hasScoreEntryValue,
+  isClassResultGenerated,
   lookupGrade,
   makeSheetKey,
 } from '../../../utils/examEngine';
@@ -34,7 +38,12 @@ interface AssessRow {
   status: 'Not Submitted' | 'Draft' | 'Submitted';
   assignedStaffName: string;
   isMySubject: boolean;
+  isGenerated: boolean;
+  scoredCount: number;
+  offeringCount: number;
 }
+
+const EMPTY_ENTRY: StudentScoreEntry = { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
 
 export const SubjectAssessPage: React.FC = () => {
   const {
@@ -44,6 +53,8 @@ export const SubjectAssessPage: React.FC = () => {
     saveSubjectScores,
     saveSingleStudentScores,
     toggleStudentSubjectExclusion,
+    setActivePage,
+    showToast,
   } = usePortal();
 
   const isAdmin = session?.role === 'admin';
@@ -63,6 +74,10 @@ export const SubjectAssessPage: React.FC = () => {
   // Score Input / Edit Modal State (Class × Subject)
   const [inputTarget, setInputTarget] = useState<AssessRow | null>(null);
   const [draftScores, setDraftScores] = useState<Record<string, StudentScoreEntry>>({});
+  const [modalDirty, setModalDirty] = useState(false);
+  const [modalAutoSaveStatus, setModalAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [modalSavedTime, setModalSavedTime] = useState('');
+  const [modalStudentSearch, setModalStudentSearch] = useState('');
   const [viewTarget, setViewTarget] = useState<AssessRow | null>(null);
 
   const availableClasses = useMemo(() => {
@@ -70,8 +85,12 @@ export const SubjectAssessPage: React.FC = () => {
     if (!currentStaff) return [];
     return db.classes.filter(
       (c) =>
-        db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
-        db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
+        db.classTeacherAllocations.some(
+          (ct) => ct.classId === c.id && ct.staffId === currentStaff.id
+        ) ||
+        db.subjectAllocations.some(
+          (sa) => sa.classId === c.id && sa.staffId === currentStaff.id
+        )
     );
   }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
@@ -83,10 +102,19 @@ export const SubjectAssessPage: React.FC = () => {
   const [studentDraftScores, setStudentDraftScores] = useState<Record<string, StudentScoreEntry>>(
     {}
   );
+  const [studentDirty, setStudentDirty] = useState(false);
+  const [studentAutoSaveStatus, setStudentAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>(
+    'idle'
+  );
+  const [studentSavedTime, setStudentSavedTime] = useState('');
+  const loadedStudentKeyRef = useRef('');
 
   // Ensure valid class selected for By-Student mode
   useEffect(() => {
-    if (!selectedStudentClassId || !availableClasses.some((c) => c.id === selectedStudentClassId)) {
+    if (
+      !selectedStudentClassId ||
+      !availableClasses.some((c) => c.id === selectedStudentClassId)
+    ) {
       if (availableClasses[0]) {
         setSelectedStudentClassId(availableClasses[0].id);
       }
@@ -112,26 +140,56 @@ export const SubjectAssessPage: React.FC = () => {
 
   const selectedStudentClass = db.classes.find((c) => c.id === selectedStudentClassId);
   const selectedStudent = studentsInSelectedClass.find((s) => s.id === selectedStudentId) || null;
+  const isSelectedStudentClassGenerated = selectedStudentClass
+    ? isClassResultGenerated(db, activeSession, activeTerm, selectedStudentClass.id)
+    : false;
 
-  // Load saved scores whenever selectedStudent changes
+  // Load saved scores only when active student/class/session/term changes (never clobbering active typing)
   useEffect(() => {
+    const nextKey =
+      selectedStudent && selectedStudentClass
+        ? `${activeSession}|${activeTerm}|${selectedStudentClass.id}|${selectedStudent.id}`
+        : '';
+    if (loadedStudentKeyRef.current === nextKey) return;
+    loadedStudentKeyRef.current = nextKey;
+
+    setStudentDirty(false);
+    setStudentAutoSaveStatus('idle');
+    setStudentSavedTime('');
+
     if (!selectedStudent || !selectedStudentClass) {
       setStudentDraftScores({});
       return;
     }
+    const comps = db.scoreSettings[selectedStudentClass.group] || db.scoreSettings.PRIMARY;
     const next: Record<string, StudentScoreEntry> = {};
     for (const subId of selectedStudentClass.subjectIds) {
       const sheet =
         db.scoreSheets[makeSheetKey(activeSession, activeTerm, selectedStudentClass.id, subId)];
       const existing = sheet?.scores?.[selectedStudent.id];
-      next[subId] = existing ? { ...existing } : { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
+      if (hasScoreEntryValue(existing, comps)) {
+        next[subId] = { ...existing! };
+      }
     }
     setStudentDraftScores(next);
-  }, [selectedStudent, selectedStudentClass, db.scoreSheets, activeSession, activeTerm]);
+  }, [
+    selectedStudent,
+    selectedStudentClass,
+    db.scoreSheets,
+    db.scoreSettings,
+    activeSession,
+    activeTerm,
+  ]);
 
   const rows: AssessRow[] = useMemo(() => {
     const list: AssessRow[] = [];
     for (const cls of db.classes) {
+      const generated = isClassResultGenerated(db, activeSession, activeTerm, cls.id);
+      const comps = db.scoreSettings[cls.group] || db.scoreSettings.PRIMARY;
+      const activeInClass = db.students.filter(
+        (s) => s.classId === cls.id && s.mode === 'Active'
+      );
+
       for (const subId of cls.subjectIds) {
         const sub = db.subjects.find((s) => s.id === subId);
         if (!sub) continue;
@@ -143,10 +201,20 @@ export const SubjectAssessPage: React.FC = () => {
         const staffObj = alloc ? db.staff.find((st) => st.id === alloc.staffId) : null;
         const isMySubject = Boolean(currentStaff && alloc?.staffId === currentStaff.id);
         const isClassTeacher = Boolean(
-          currentStaff && db.classTeacherAllocations.some((ct) => ct.classId === cls.id && ct.staffId === currentStaff.id)
+          currentStaff &&
+            db.classTeacherAllocations.some(
+              (ct) => ct.classId === cls.id && ct.staffId === currentStaff.id
+            )
         );
 
         if (!isAdmin && !isMySubject && !isClassTeacher) continue;
+
+        const offering = activeInClass.filter((stu) =>
+          doesStudentOfferSubject(stu, cls, sub.id)
+        );
+        const scoredCount = offering.filter((stu) =>
+          hasScoreEntryValue(sheet?.scores?.[stu.id], comps)
+        ).length;
 
         list.push({
           classId: cls.id,
@@ -157,6 +225,9 @@ export const SubjectAssessPage: React.FC = () => {
           status: sheet?.status || 'Not Submitted',
           assignedStaffName: staffObj?.fullName || 'Unassigned',
           isMySubject,
+          isGenerated: generated,
+          scoredCount,
+          offeringCount: offering.length,
         });
       }
     }
@@ -181,11 +252,7 @@ export const SubjectAssessPage: React.FC = () => {
         return a.subjectName.localeCompare(b.subjectName);
       });
   }, [
-    db.classes,
-    db.subjects,
-    db.scoreSheets,
-    db.subjectAllocations,
-    db.staff,
+    db,
     activeSession,
     activeTerm,
     classFilter,
@@ -201,9 +268,17 @@ export const SubjectAssessPage: React.FC = () => {
   const paginated = rows.slice(safePage * pageSize, (safePage + 1) * pageSize);
 
   const openInputModal = (row: AssessRow) => {
+    if (isClassResultGenerated(db, activeSession, activeTerm, row.classId)) {
+      showToast(
+        `${row.className} result is already generated. Re-open it from Generate Result before editing scores.`,
+        'error'
+      );
+      return;
+    }
     const key = makeSheetKey(activeSession, activeTerm, row.classId, row.subjectId);
     const existing = db.scoreSheets[key]?.scores || {};
     const cls = db.classes.find((c) => c.id === row.classId);
+    const comps = db.scoreSettings[row.classGroup] || db.scoreSettings.PRIMARY;
     const classStudents = db.students.filter(
       (s) =>
         s.classId === row.classId &&
@@ -212,11 +287,15 @@ export const SubjectAssessPage: React.FC = () => {
     );
     const init: Record<string, StudentScoreEntry> = {};
     for (const stu of classStudents) {
-      init[stu.id] = existing[stu.id]
-        ? { ...existing[stu.id] }
-        : { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
+      if (hasScoreEntryValue(existing[stu.id], comps)) {
+        init[stu.id] = { ...existing[stu.id] };
+      }
     }
     setDraftScores(init);
+    setModalDirty(false);
+    setModalAutoSaveStatus('idle');
+    setModalSavedTime('');
+    setModalStudentSearch('');
     setInputTarget(row);
   };
 
@@ -233,6 +312,16 @@ export const SubjectAssessPage: React.FC = () => {
       )
       .sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
   }, [inputTarget, viewTarget, db.students, db.classes]);
+
+  const filteredModalStudents = useMemo(() => {
+    const q = modalStudentSearch.trim().toLowerCase();
+    if (!q) return targetStudents;
+    return targetStudents.filter(
+      (s) =>
+        getStudentFullName(s).toLowerCase().includes(q) ||
+        s.serialNumber.toLowerCase().includes(q)
+    );
+  }, [targetStudents, modalStudentSearch]);
 
   const excludedTargetStudents = useMemo(() => {
     const target = inputTarget;
@@ -261,6 +350,7 @@ export const SubjectAssessPage: React.FC = () => {
   }, [inputTarget, viewTarget, db.gradeSettings]);
 
   const canStaffEdit = (row: AssessRow) => {
+    if (row.isGenerated) return false;
     if (isAdmin) return true;
     if (db.staffSettings.scoreEntryLocked) return false;
     if (row.status === 'Submitted' && !db.staffSettings.allowStaffEditSubmittedScores) {
@@ -270,6 +360,7 @@ export const SubjectAssessPage: React.FC = () => {
   };
 
   const canStaffEditSingleSubject = (classId: string, subjectId: string) => {
+    if (isClassResultGenerated(db, activeSession, activeTerm, classId)) return false;
     if (isAdmin) return true;
     if (db.staffSettings.scoreEntryLocked) return false;
     const sheet = db.scoreSheets[makeSheetKey(activeSession, activeTerm, classId, subjectId)];
@@ -283,17 +374,94 @@ export const SubjectAssessPage: React.FC = () => {
     const isClassTeacher = db.classTeacherAllocations.some(
       (ct) => ct.classId === classId && ct.staffId === currentStaff?.id
     );
-    return Boolean(
-      isClassTeacher || (currentStaff && alloc?.staffId === currentStaff.id)
+    return Boolean(isClassTeacher || (currentStaff && alloc?.staffId === currentStaff.id));
+  };
+
+  const modalScoredCount = useMemo(() => {
+    return targetStudents.filter((stu) =>
+      hasScoreEntryValue(draftScores[stu.id], targetComponents)
+    ).length;
+  }, [targetStudents, draftScores, targetComponents]);
+
+  const buildSanitizedModalScores = useCallback(
+    (scoresMap: Record<string, StudentScoreEntry>) => {
+      const sanitized: Record<string, StudentScoreEntry> = {};
+      for (const stu of targetStudents) {
+        const entry = scoresMap[stu.id];
+        if (hasScoreEntryValue(entry, targetComponents)) {
+          sanitized[stu.id] = entry;
+        }
+      }
+      return sanitized;
+    },
+    [targetStudents, targetComponents]
+  );
+
+  const saveSubjectScoresRef = useRef(saveSubjectScores);
+  saveSubjectScoresRef.current = saveSubjectScores;
+
+  const flushModalAutoSave = useCallback(() => {
+    if (!inputTarget || !modalDirty || inputTarget.isGenerated) return;
+    const sanitized = buildSanitizedModalScores(draftScores);
+    saveSubjectScoresRef.current(
+      activeSession,
+      activeTerm,
+      inputTarget.classId,
+      inputTarget.subjectId,
+      sanitized,
+      'Draft',
+      { silent: true, preserveSubmittedStatus: true }
     );
+    setModalDirty(false);
+    setModalAutoSaveStatus('saved');
+    setModalSavedTime(
+      new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    );
+  }, [inputTarget, modalDirty, draftScores, buildSanitizedModalScores, activeSession, activeTerm]);
+
+  // Debounced auto-save for Subject Score Entry Modal
+  useEffect(() => {
+    if (!inputTarget || !modalDirty || inputTarget.isGenerated) return;
+    const timer = window.setTimeout(() => {
+      flushModalAutoSave();
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [inputTarget, modalDirty, draftScores, flushModalAutoSave]);
+
+  const closeInputModal = () => {
+    if (modalDirty) {
+      flushModalAutoSave();
+    }
+    setInputTarget(null);
   };
 
   const handleResetScores = () => {
-    const next: Record<string, StudentScoreEntry> = {};
-    for (const stu of targetStudents) {
-      next[stu.id] = { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
+    setDraftScores({});
+    setModalDirty(true);
+    setModalAutoSaveStatus('saving');
+  };
+
+  const handleSaveModal = (status: 'Draft' | 'Submitted') => {
+    if (!inputTarget) return;
+    const sanitized = buildSanitizedModalScores(draftScores);
+    if (status === 'Submitted' && Object.keys(sanitized).length < targetStudents.length) {
+      const missing = targetStudents.length - Object.keys(sanitized).length;
+      showToast(
+        `Saved, but ${missing} student(s) still need scores before result generation can run.`,
+        'info'
+      );
     }
-    setDraftScores(next);
+    setModalDirty(false);
+    setModalAutoSaveStatus('idle');
+    saveSubjectScores(
+      activeSession,
+      activeTerm,
+      inputTarget.classId,
+      inputTarget.subjectId,
+      sanitized,
+      status
+    );
+    setInputTarget(null);
   };
 
   const handleExportSheetCsv = () => {
@@ -308,16 +476,17 @@ export const SubjectAssessPage: React.FC = () => {
       'Remark',
     ];
     const csvRows = targetStudents.map((stu) => {
-      const entry = draftScores[stu.id] || { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
-      const total = computeEntryTotal(entry, targetComponents);
+      const entry = draftScores[stu.id] || EMPTY_ENTRY;
+      const hasVal = hasScoreEntryValue(entry, targetComponents);
+      const total = hasVal ? computeEntryTotal(entry, targetComponents) : 0;
       const rule = lookupGrade(total, targetGradeRules);
       return [
         stu.serialNumber,
         getStudentFullName(stu),
-        ...enabledComps.map((c) => entry[c.key]),
-        total,
-        rule.grade,
-        rule.remark,
+        ...enabledComps.map((c) => (hasVal ? entry[c.key] : '')),
+        hasVal ? total : '',
+        hasVal ? rule.grade : '-',
+        hasVal ? rule.remark : 'NOT ENTERED',
       ];
     });
     exportRowsToCsv(
@@ -338,7 +507,9 @@ export const SubjectAssessPage: React.FC = () => {
     );
     const sheet = db.scoreSheets[key];
     const items = targetStudents.map((stu) => {
-      const entry = sheet?.scores?.[stu.id];
+      const rawEntry = sheet?.scores?.[stu.id];
+      const hasVal = hasScoreEntryValue(rawEntry, targetComponents);
+      const entry = hasVal ? rawEntry : undefined;
       const total = entry ? computeEntryTotal(entry, targetComponents) : 0;
       const grade = entry ? lookupGrade(total, targetGradeRules) : null;
       return { stu, entry, total, grade };
@@ -411,22 +582,107 @@ export const SubjectAssessPage: React.FC = () => {
   const studentAverageSummary = useMemo(() => {
     if (studentSubjectSplit.offered.length === 0) return { total: 0, avg: 0 };
     let sum = 0;
+    let count = 0;
     for (const sub of studentSubjectSplit.offered) {
       const entry = studentDraftScores[sub.id];
-      sum += computeEntryTotal(entry, studentComponents);
+      if (hasScoreEntryValue(entry, studentComponents)) {
+        sum += computeEntryTotal(entry, studentComponents);
+        count++;
+      }
     }
-    const avg = Math.round((sum / studentSubjectSplit.offered.length) * 100) / 100;
+    const denom = count > 0 ? count : studentSubjectSplit.offered.length;
+    const avg = count > 0 ? Math.round((sum / denom) * 100) / 100 : 0;
     return { total: Math.round(sum * 100) / 100, avg };
   }, [studentSubjectSplit.offered, studentDraftScores, studentComponents]);
 
-  const handleSaveByStudent = (status: 'Draft' | 'Submitted') => {
-    if (!selectedStudent || !selectedStudentClass) return;
+  const saveSingleStudentScoresRef = useRef(saveSingleStudentScores);
+  saveSingleStudentScoresRef.current = saveSingleStudentScores;
+
+  const flushStudentAutoSave = useCallback(() => {
+    if (
+      !studentDirty ||
+      !selectedStudent ||
+      !selectedStudentClass ||
+      isSelectedStudentClassGenerated
+    ) {
+      return;
+    }
     const payload: Record<string, StudentScoreEntry> = {};
     for (const sub of studentSubjectSplit.offered) {
       if (!canStaffEditSingleSubject(selectedStudentClass.id, sub.id)) continue;
-      payload[sub.id] = studentDraftScores[sub.id] || { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
+      payload[sub.id] = studentDraftScores[sub.id] || EMPTY_ENTRY;
     }
     if (Object.keys(payload).length === 0) return;
+    saveSingleStudentScoresRef.current(
+      activeSession,
+      activeTerm,
+      selectedStudentClass.id,
+      selectedStudent.id,
+      payload,
+      'Draft',
+      { silent: true }
+    );
+    setStudentDirty(false);
+    setStudentAutoSaveStatus('saved');
+    setStudentSavedTime(
+      new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    );
+  }, [
+    studentDirty,
+    selectedStudent,
+    selectedStudentClass,
+    isSelectedStudentClassGenerated,
+    studentSubjectSplit.offered,
+    studentDraftScores,
+    activeSession,
+    activeTerm,
+  ]);
+
+  // Debounced auto-save for Per-Student Score Entry
+  useEffect(() => {
+    if (
+      entryMode !== 'by-student' ||
+      !studentDirty ||
+      !selectedStudent ||
+      !selectedStudentClass ||
+      isSelectedStudentClassGenerated
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      flushStudentAutoSave();
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [
+    entryMode,
+    studentDirty,
+    selectedStudent,
+    selectedStudentClass,
+    isSelectedStudentClassGenerated,
+    studentDraftScores,
+    flushStudentAutoSave,
+  ]);
+
+  const handleSaveByStudent = (status: 'Draft' | 'Submitted') => {
+    if (!selectedStudent || !selectedStudentClass) return;
+    if (isSelectedStudentClassGenerated) {
+      showToast(
+        `${selectedStudentClass.name} result is generated. Re-open it from Generate Result to edit scores.`,
+        'error'
+      );
+      return;
+    }
+    const payload: Record<string, StudentScoreEntry> = {};
+    for (const sub of studentSubjectSplit.offered) {
+      if (!canStaffEditSingleSubject(selectedStudentClass.id, sub.id)) continue;
+      payload[sub.id] = studentDraftScores[sub.id] || EMPTY_ENTRY;
+    }
+    if (Object.keys(payload).length === 0) return;
+    setStudentDirty(false);
+    setStudentAutoSaveStatus('saved');
+    setStudentSavedTime(
+      new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    );
     saveSingleStudentScores(
       activeSession,
       activeTerm,
@@ -437,52 +693,85 @@ export const SubjectAssessPage: React.FC = () => {
     );
   };
 
+  const selectedFilterClass =
+    classFilter !== 'ALL' ? db.classes.find((c) => c.id === classFilter) : null;
+  const isFilteredClassGenerated = selectedFilterClass
+    ? isClassResultGenerated(db, activeSession, activeTerm, selectedFilterClass.id)
+    : false;
+
+  const updateDraftField = (
+    studentId: string,
+    key: 'ca1' | 'ca2' | 'ca3' | 'exam',
+    rawVal: string,
+    max: number
+  ) => {
+    setDraftScores((prev) => {
+      const existing = prev[studentId] || { ...EMPTY_ENTRY };
+      if (rawVal === '') {
+        return {
+          ...prev,
+          [studentId]: { ...existing, [key]: 0 },
+        };
+      }
+      const val = Math.min(max, Math.max(0, Number(rawVal) || 0));
+      return {
+        ...prev,
+        [studentId]: { ...existing, [key]: val },
+      };
+    });
+    setModalDirty(true);
+    setModalAutoSaveStatus('saving');
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold text-slate-800">Result</h1>
+          <h1 className="font-display text-xl font-bold text-slate-800">Score Entry &amp; Result</h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            <span className="text-blue-600">Result</span> / Class
+            <span className="text-blue-600">Result</span> / Score Entry · {activeSession}{' '}
+            {activeTerm}
           </p>
         </div>
 
         {/* Mode Switcher */}
         {isAdmin && (
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+          <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
             <button
               type="button"
-              onClick={() => setEntryMode('by-subject')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              onClick={() => {
+                if (studentDirty) flushStudentAutoSave();
+                setEntryMode('by-subject');
+              }}
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                 entryMode === 'by-subject'
                   ? 'bg-[#52C4A9] text-white'
                   : 'text-slate-600 hover:bg-slate-50'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Class Result (By Subject)
+              By Subject
             </button>
             <button
               type="button"
               onClick={() => setEntryMode('by-student')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                 entryMode === 'by-student'
                   ? 'bg-[#52C4A9] text-white'
                   : 'text-slate-600 hover:bg-slate-50'
               }`}
             >
               <Users className="h-3.5 w-3.5" />
-              Student Result Input (Per Student)
+              Per Student
             </button>
           </div>
         )}
       </div>
 
       {entryMode === 'by-subject' ? (
-        /* Main Card matching Reference Screenshot */
-        <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
+        <div className="rounded-xl border border-slate-200/80 bg-white p-4 sm:p-6 shadow-xs space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-base font-bold tracking-wide text-slate-700 uppercase">
+            <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-slate-700 uppercase">
               ALL CLASSES FOR {activeSession} {activeTerm.toUpperCase()}
             </h2>
             {!isAdmin && (
@@ -501,32 +790,53 @@ export const SubjectAssessPage: React.FC = () => {
             )}
           </div>
 
-          <div className="space-y-3">
+          {isFilteredClassGenerated && selectedFilterClass && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  <strong>{selectedFilterClass.name}</strong> result is generated. Scores are locked and cannot be edited until re-opened (ungenerated).
+                </span>
+              </div>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setActivePage('generate-result')}
+                  className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+                >
+                  Re-Open on Generate Result
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
             <button
               type="button"
               onClick={() => setOrderByClass((o) => !o)}
-              className="rounded bg-[#52C4A9] px-3.5 py-1.5 text-[11px] font-bold tracking-wide text-white hover:bg-[#40b398] cursor-pointer"
+              className="w-full sm:w-auto rounded-lg bg-[#52C4A9] px-3.5 py-2 text-[11px] font-bold tracking-wide text-white hover:bg-[#40b398] cursor-pointer"
             >
               {orderByClass ? 'ORDER BY CLASS' : 'ORDER BY SUBJECT'}
             </button>
 
-            <div>
-              <select
-                value={classFilter}
-                onChange={(e) => {
-                  setClassFilter(e.target.value);
-                  setPageIndex(0);
-                }}
-                className="w-56 rounded bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none"
-              >
-                <option value="ALL">All</option>
-                {availableClasses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              value={classFilter}
+              onChange={(e) => {
+                setClassFilter(e.target.value);
+                setPageIndex(0);
+              }}
+              className="w-full sm:w-56 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+            >
+              <option value="ALL">All Classes</option>
+              {availableClasses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {isClassResultGenerated(db, activeSession, activeTerm, c.id)
+                    ? ' (Generated · Locked)'
+                    : ''}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -547,30 +857,29 @@ export const SubjectAssessPage: React.FC = () => {
               <span>entries</span>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <span>Search:</span>
-              <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPageIndex(0);
-                  }}
-                  placeholder="Subject or class..."
-                  className="rounded border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-              </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPageIndex(0);
+                }}
+                placeholder="Search subject or class..."
+                className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+              />
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-y border-slate-200 bg-slate-50/70 text-[11.5px] font-semibold text-slate-600">
                   <th className="py-3 px-4">Class</th>
                   <th className="py-3 px-4">Subject</th>
                   <th className="py-3 px-4">Teacher</th>
+                  <th className="py-3 px-4 text-center">Scored</th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-center">Actions</th>
                 </tr>
@@ -578,7 +887,7 @@ export const SubjectAssessPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100 text-xs">
                 {paginated.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-10 text-center text-slate-400">
+                    <td colSpan={6} className="py-10 text-center text-slate-400">
                       No subject score sheets match the current filter. Allocate subjects to classes under Admin Panel → Class first.
                     </td>
                   </tr>
@@ -599,17 +908,26 @@ export const SubjectAssessPage: React.FC = () => {
                         <td className="py-3.5 px-4 text-slate-500">
                           {row.assignedStaffName}
                         </td>
+                        <td className="py-3.5 px-4 text-center font-mono tabular-nums text-slate-600">
+                          {row.scoredCount} / {row.offeringCount}
+                        </td>
                         <td className="py-3.5 px-4 text-center">
                           <span
                             className={`inline-block rounded px-2.5 py-0.5 text-[11px] font-bold text-white ${
-                              row.status === 'Submitted'
-                                ? 'bg-emerald-600'
-                                : row.status === 'Draft'
-                                  ? 'bg-amber-500'
-                                  : 'bg-[#EF4444]'
+                              row.isGenerated
+                                ? 'bg-slate-700'
+                                : row.status === 'Submitted' && row.scoredCount === row.offeringCount
+                                  ? 'bg-emerald-600'
+                                  : row.status === 'Submitted' || row.status === 'Draft'
+                                    ? 'bg-amber-500'
+                                    : 'bg-[#EF4444]'
                             }`}
                           >
-                            {row.status}
+                            {row.isGenerated
+                              ? 'Generated · Locked'
+                              : row.status === 'Submitted' && row.scoredCount < row.offeringCount
+                                ? `Submitted (${row.offeringCount - row.scoredCount} missing)`
+                                : row.status}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
@@ -623,8 +941,16 @@ export const SubjectAssessPage: React.FC = () => {
                                 {row.status === 'Not Submitted' ? 'INPUT SCORES' : 'EDIT SCORES'}
                               </button>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500">
-                                <Lock className="h-3 w-3" /> Locked
+                              <span
+                                title={
+                                  row.isGenerated
+                                    ? 'Locked because class result is generated. Re-open on Generate Result to edit.'
+                                    : 'Locked by staff permissions'
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600"
+                              >
+                                <Lock className="h-3 w-3" />
+                                {row.isGenerated ? 'Generated' : 'Locked'}
                               </span>
                             )}
                             <button
@@ -644,6 +970,76 @@ export const SubjectAssessPage: React.FC = () => {
             </table>
           </div>
 
+          {/* Mobile Card List View */}
+          <div className="block md:hidden space-y-3">
+            {paginated.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 py-10 px-4 text-center text-xs text-slate-400">
+                No subject score sheets match the current filter.
+              </div>
+            ) : (
+              paginated.map((row) => {
+                const editable = canStaffEdit(row);
+                return (
+                  <div
+                    key={`${row.classId}-${row.subjectId}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                          {row.className}
+                        </p>
+                        <h3 className="font-display text-sm font-bold text-slate-900">
+                          {row.subjectName}
+                        </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Teacher: {row.assignedStaffName} · Scored: {row.scoredCount}/{row.offeringCount}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold text-white ${
+                          row.isGenerated
+                            ? 'bg-slate-700'
+                            : row.status === 'Submitted' && row.scoredCount === row.offeringCount
+                              ? 'bg-emerald-600'
+                              : row.status === 'Submitted' || row.status === 'Draft'
+                                ? 'bg-amber-500'
+                                : 'bg-[#EF4444]'
+                        }`}
+                      >
+                        {row.isGenerated ? 'Generated' : row.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {editable ? (
+                        <button
+                          type="button"
+                          onClick={() => openInputModal(row)}
+                          className="rounded-lg bg-[#52C4A9] py-2.5 text-xs font-bold text-white hover:bg-[#40b398] cursor-pointer"
+                        >
+                          {row.status === 'Not Submitted' ? 'INPUT SCORES' : 'EDIT SCORES'}
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-200 py-2.5 text-xs font-semibold text-slate-600">
+                          <Lock className="h-3.5 w-3.5" />
+                          {row.isGenerated ? 'Locked (Gen)' : 'Locked'}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setViewTarget(row)}
+                        className="rounded-lg bg-[#4A90E2] py-2.5 text-xs font-bold text-white hover:bg-blue-600 cursor-pointer"
+                      >
+                        VIEW SCORES
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
           {/* Pagination */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-500 tabular-nums">
             <span>
@@ -655,7 +1051,7 @@ export const SubjectAssessPage: React.FC = () => {
                 type="button"
                 disabled={safePage === 0}
                 onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
-                className="rounded border border-slate-200 px-3 py-1 disabled:opacity-40 cursor-pointer"
+                className="rounded border border-slate-200 px-3 py-1.5 disabled:opacity-40 cursor-pointer"
               >
                 Previous
               </button>
@@ -666,7 +1062,7 @@ export const SubjectAssessPage: React.FC = () => {
                 type="button"
                 disabled={safePage >= totalPages - 1}
                 onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
-                className="rounded border border-slate-200 px-3 py-1 disabled:opacity-40 cursor-pointer"
+                className="rounded border border-slate-200 px-3 py-1.5 disabled:opacity-40 cursor-pointer"
               >
                 Next
               </button>
@@ -675,18 +1071,18 @@ export const SubjectAssessPage: React.FC = () => {
         </div>
       ) : (
         /* BY-STUDENT RESULT INPUT VIEW */
-        <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
+        <div className="rounded-xl border border-slate-200/80 bg-white p-4 sm:p-6 shadow-xs space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
-              <h2 className="font-display text-base font-bold tracking-wide text-slate-700 uppercase">
+              <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-slate-700 uppercase">
                 STUDENT RESULT ENTRY — {activeSession} {activeTerm.toUpperCase()}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Input scores across all subjects for an individual student, or remove any subject that student is not offering (will not affect other students in the class).
+                Input scores across all subjects for an individual student, or remove any subject that student is not offering.
               </p>
             </div>
             {selectedStudent && (
-              <div className="flex items-center gap-4 text-xs tabular-nums">
+              <div className="flex items-center gap-3 text-xs tabular-nums">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
                   Total: <strong className="text-slate-900">{studentAverageSummary.total}</strong>
                 </div>
@@ -704,8 +1100,11 @@ export const SubjectAssessPage: React.FC = () => {
               </label>
               <select
                 value={selectedStudentClassId}
-                onChange={(e) => setSelectedStudentClassId(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-teal-500 focus:outline-none"
+                onChange={(e) => {
+                  if (studentDirty) flushStudentAutoSave();
+                  setSelectedStudentClassId(e.target.value);
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 focus:border-teal-500 focus:outline-none"
               >
                 {availableClasses.length === 0 ? (
                   <option value="">No classes available</option>
@@ -713,6 +1112,9 @@ export const SubjectAssessPage: React.FC = () => {
                   availableClasses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.group})
+                      {isClassResultGenerated(db, activeSession, activeTerm, c.id)
+                        ? ' — Generated · Locked'
+                        : ''}
                     </option>
                   ))
                 )}
@@ -725,9 +1127,12 @@ export const SubjectAssessPage: React.FC = () => {
               </label>
               <select
                 value={selectedStudentId}
-                onChange={(e) => setSelectedStudentId(e.target.value)}
+                onChange={(e) => {
+                  if (studentDirty) flushStudentAutoSave();
+                  setSelectedStudentId(e.target.value);
+                }}
                 disabled={studentsInSelectedClass.length === 0}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-teal-500 focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 focus:border-teal-500 focus:outline-none disabled:opacity-50"
               >
                 {studentsInSelectedClass.length === 0 ? (
                   <option value="">No active students in this class</option>
@@ -741,6 +1146,26 @@ export const SubjectAssessPage: React.FC = () => {
               </select>
             </div>
           </div>
+
+          {isSelectedStudentClassGenerated && selectedStudentClass && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  <strong>{selectedStudentClass.name}</strong> result has been generated. Scores are locked and cannot be edited unless re-opened from Generate Result.
+                </span>
+              </div>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setActivePage('generate-result')}
+                  className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+                >
+                  Re-Open Result
+                </button>
+              )}
+            </div>
+          )}
 
           {!selectedStudent ? (
             <div className="rounded-lg border border-dashed border-slate-200 py-12 text-center text-xs text-slate-400">
@@ -764,7 +1189,8 @@ export const SubjectAssessPage: React.FC = () => {
                             .filter((c) => c.enabled)
                             .map((comp) => (
                               <th key={comp.key} className="py-2.5 px-2 text-center">
-                                {comp.label} <span className="text-slate-400">(/{comp.max})</span>
+                                {comp.label}{' '}
+                                <span className="text-slate-400">(/{comp.max})</span>
                               </th>
                             ))}
                           <th className="py-2.5 px-3 text-center">Total (100)</th>
@@ -775,13 +1201,10 @@ export const SubjectAssessPage: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-slate-100 tabular-nums">
                         {studentSubjectSplit.offered.map((sub) => {
-                          const entry = studentDraftScores[sub.id] || {
-                            ca1: 0,
-                            ca2: 0,
-                            ca3: 0,
-                            exam: 0,
-                          };
-                          const total = computeEntryTotal(entry, studentComponents);
+                          const rawEntry = studentDraftScores[sub.id];
+                          const hasVal = hasScoreEntryValue(rawEntry, studentComponents);
+                          const entry = rawEntry || EMPTY_ENTRY;
+                          const total = hasVal ? computeEntryTotal(entry, studentComponents) : 0;
                           const rule = lookupGrade(total, studentGradeRules);
                           const editable =
                             selectedStudentClass &&
@@ -798,16 +1221,28 @@ export const SubjectAssessPage: React.FC = () => {
                                   <td key={comp.key} className="py-2 px-2 text-center">
                                     <input
                                       type="number"
+                                      inputMode="decimal"
                                       min={0}
                                       max={comp.max}
                                       step="0.5"
                                       disabled={!editable}
-                                      value={entry[comp.key]}
+                                      placeholder="0"
+                                      value={
+                                        rawEntry && rawEntry[comp.key] > 0
+                                          ? rawEntry[comp.key]
+                                          : rawEntry && hasVal && rawEntry[comp.key] === 0
+                                            ? 0
+                                            : ''
+                                      }
+                                      onFocus={(e) => e.target.select()}
                                       onChange={(e) => {
-                                        const val = Math.min(
-                                          comp.max,
-                                          Math.max(0, Number(e.target.value) || 0)
-                                        );
+                                        const val =
+                                          e.target.value === ''
+                                            ? 0
+                                            : Math.min(
+                                                comp.max,
+                                                Math.max(0, Number(e.target.value) || 0)
+                                              );
                                         setStudentDraftScores((prev) => ({
                                           ...prev,
                                           [sub.id]: {
@@ -815,29 +1250,36 @@ export const SubjectAssessPage: React.FC = () => {
                                             [comp.key]: val,
                                           },
                                         }));
+                                        setStudentDirty(true);
+                                        setStudentAutoSaveStatus('saving');
                                       }}
                                       className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                                     />
                                   </td>
                                 ))}
                               <td className="py-2.5 px-3 text-center font-bold text-slate-900">
-                                {total}
+                                {hasVal ? total : '—'}
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <span
                                   className={`font-bold ${
-                                    rule.grade === 'F9' ? 'text-rose-600' : 'text-teal-700'
+                                    !hasVal
+                                      ? 'text-slate-400'
+                                      : rule.grade === 'F9'
+                                        ? 'text-rose-600'
+                                        : 'text-teal-700'
                                   }`}
                                 >
-                                  {rule.grade}
+                                  {hasVal ? rule.grade : '—'}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">
-                                {rule.remark}
+                                {hasVal ? rule.remark : 'NOT ENTERED'}
                               </td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">
                                 <button
                                   type="button"
+                                  disabled={isSelectedStudentClassGenerated}
                                   onClick={() =>
                                     toggleStudentSubjectExclusion(
                                       selectedStudent.id,
@@ -846,7 +1288,7 @@ export const SubjectAssessPage: React.FC = () => {
                                     )
                                   }
                                   title="Remove subject from this student only (other students in the class keep it)"
-                                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 disabled:opacity-40 cursor-pointer"
                                 >
                                   <UserMinus className="h-3 w-3" />
                                   Not Offering
@@ -862,59 +1304,98 @@ export const SubjectAssessPage: React.FC = () => {
                   {/* Mobile Card Stack View */}
                   <div className="block sm:hidden space-y-3">
                     {studentSubjectSplit.offered.map((sub) => {
-                      const entry = studentDraftScores[sub.id] || {
-                        ca1: 0,
-                        ca2: 0,
-                        ca3: 0,
-                        exam: 0,
-                      };
-                      const total = computeEntryTotal(entry, studentComponents);
+                      const rawEntry = studentDraftScores[sub.id];
+                      const hasVal = hasScoreEntryValue(rawEntry, studentComponents);
+                      const entry = rawEntry || EMPTY_ENTRY;
+                      const total = hasVal ? computeEntryTotal(entry, studentComponents) : 0;
                       const rule = lookupGrade(total, studentGradeRules);
                       const editable =
                         selectedStudentClass &&
                         canStaffEditSingleSubject(selectedStudentClass.id, sub.id);
 
                       return (
-                        <div key={sub.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+                        <div
+                          key={sub.id}
+                          className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3"
+                        >
                           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                            <h4 className="font-display text-sm font-bold text-slate-800">{sub.name}</h4>
+                            <h4 className="font-display text-sm font-bold text-slate-800">
+                              {sub.name}
+                            </h4>
                             <div className="text-right">
                               <span className="inline-block rounded-lg bg-teal-50 px-2.5 py-1 font-bold text-teal-700 text-xs">
-                                Total: {total}
+                                Total: {hasVal ? total : '—'}
                               </span>
                               <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                                Grade: <span className={rule.grade === 'F9' ? 'text-rose-600 font-bold' : 'text-teal-700 font-bold'}>{rule.grade}</span> ({rule.remark})
+                                {hasVal ? (
+                                  <>
+                                    Grade:{' '}
+                                    <span
+                                      className={
+                                        rule.grade === 'F9'
+                                          ? 'text-rose-600 font-bold'
+                                          : 'text-teal-700 font-bold'
+                                      }
+                                    >
+                                      {rule.grade}
+                                    </span>{' '}
+                                    ({rule.remark})
+                                  </>
+                                ) : (
+                                  'Not entered'
+                                )}
                               </div>
                             </div>
                           </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            {studentComponents.filter(c => c.enabled).map(comp => (
-                              <div key={comp.key} className="space-y-1">
-                                <label className="block text-[11px] font-semibold text-slate-600">
-                                  {comp.label} <span className="text-slate-400">({comp.max})</span>
-                                </label>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={comp.max}
-                                  step="0.5"
-                                  disabled={!editable}
-                                  value={entry[comp.key]}
-                                  onChange={(e) => {
-                                    const val = Math.min(comp.max, Math.max(0, Number(e.target.value) || 0));
-                                    setStudentDraftScores(prev => ({
-                                      ...prev,
-                                      [sub.id]: { ...entry, [comp.key]: val }
-                                    }));
-                                  }}
-                                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-center font-mono text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
-                                />
-                              </div>
-                            ))}
+                          <div className="grid grid-cols-2 gap-2.5">
+                            {studentComponents
+                              .filter((c) => c.enabled)
+                              .map((comp) => (
+                                <div key={comp.key} className="space-y-1">
+                                  <label className="block text-[11px] font-semibold text-slate-600">
+                                    {comp.label}{' '}
+                                    <span className="text-slate-400">(/{comp.max})</span>
+                                  </label>
+                                  <input
+                                    type="number"
+                                    inputMode="decimal"
+                                    min={0}
+                                    max={comp.max}
+                                    step="0.5"
+                                    disabled={!editable}
+                                    placeholder="0"
+                                    value={
+                                      rawEntry && rawEntry[comp.key] > 0
+                                        ? rawEntry[comp.key]
+                                        : rawEntry && hasVal && rawEntry[comp.key] === 0
+                                          ? 0
+                                          : ''
+                                    }
+                                    onFocus={(e) => e.target.select()}
+                                    onChange={(e) => {
+                                      const val =
+                                        e.target.value === ''
+                                          ? 0
+                                          : Math.min(
+                                              comp.max,
+                                              Math.max(0, Number(e.target.value) || 0)
+                                            );
+                                      setStudentDraftScores((prev) => ({
+                                        ...prev,
+                                        [sub.id]: { ...entry, [comp.key]: val },
+                                      }));
+                                      setStudentDirty(true);
+                                      setStudentAutoSaveStatus('saving');
+                                    }}
+                                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-center font-mono text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
+                                  />
+                                </div>
+                              ))}
                           </div>
                           <div className="flex justify-end pt-1">
                             <button
                               type="button"
+                              disabled={isSelectedStudentClassGenerated}
                               onClick={() =>
                                 toggleStudentSubjectExclusion(
                                   selectedStudent.id,
@@ -922,7 +1403,7 @@ export const SubjectAssessPage: React.FC = () => {
                                   false
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 disabled:opacity-40 cursor-pointer"
                             >
                               <UserMinus className="h-3.5 w-3.5" />
                               Not Offering
@@ -938,17 +1419,19 @@ export const SubjectAssessPage: React.FC = () => {
               {studentSubjectSplit.removed.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 space-y-2">
                   <p className="text-xs font-semibold text-amber-900">
-                    Subjects Removed for {getStudentFullName(selectedStudent)} Only ({studentSubjectSplit.removed.length}):
+                    Subjects Removed for {getStudentFullName(selectedStudent)} Only (
+                    {studentSubjectSplit.removed.length}):
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {studentSubjectSplit.removed.map((sub) => (
                       <button
                         key={sub.id}
                         type="button"
+                        disabled={isSelectedStudentClassGenerated}
                         onClick={() =>
                           toggleStudentSubjectExclusion(selectedStudent.id, sub.id, true)
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
                       >
                         <PlusCircle className="h-3.5 w-3.5 text-teal-600" />
                         Re-add {sub.name}
@@ -958,24 +1441,48 @@ export const SubjectAssessPage: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  disabled={studentSubjectSplit.offered.length === 0}
-                  onClick={() => handleSaveByStudent('Draft')}
-                  className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-40 cursor-pointer"
-                >
-                  Save Student Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={studentSubjectSplit.offered.length === 0}
-                  onClick={() => handleSaveByStudent('Submitted')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 cursor-pointer"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Submit Student Scores
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-4">
+                <div className="text-xs">
+                  {studentAutoSaveStatus === 'saving' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Saving changes...
+                    </span>
+                  ) : studentAutoSaveStatus === 'saved' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                      <Check className="h-3.5 w-3.5" />
+                      Auto-saved at {studentSavedTime}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-400">
+                      Scores auto-save as you type
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    disabled={
+                      studentSubjectSplit.offered.length === 0 || isSelectedStudentClassGenerated
+                    }
+                    onClick={() => handleSaveByStudent('Draft')}
+                    className="flex-1 sm:flex-initial rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-40 cursor-pointer"
+                  >
+                    Save Student Draft
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      studentSubjectSplit.offered.length === 0 || isSelectedStudentClassGenerated
+                    }
+                    onClick={() => handleSaveByStudent('Submitted')}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Submit Student Scores
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -984,51 +1491,95 @@ export const SubjectAssessPage: React.FC = () => {
 
       {/* INPUT / EDIT SCORES MODAL (Class × Subject) */}
       {inputTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-5">
-          <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
-              <div>
-                <h3 className="font-display text-base font-bold text-slate-800">
-                  Score Entry — {inputTarget.className} · {inputTarget.subjectName}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {activeSession} {activeTerm} · Enter scores or mark individual students as Not Offering
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 sm:p-5">
+          <div className="flex h-[94vh] sm:h-auto sm:max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl sm:rounded-xl bg-white shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-slate-800 truncate">
+                    {inputTarget.className} · {inputTarget.subjectName}
+                  </h3>
+                  {modalAutoSaveStatus === 'saving' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Saving...
+                    </span>
+                  ) : modalAutoSaveStatus === 'saved' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+                      <Check className="h-3 w-3" />
+                      Auto-saved {modalSavedTime}
+                    </span>
+                  ) : (
+                    <span className="hidden sm:inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium text-slate-500">
+                      Auto-save on
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] sm:text-xs text-slate-500">
+                  {activeSession} {activeTerm} ·{' '}
+                  <span className="font-semibold text-teal-700">
+                    {modalScoredCount}/{targetStudents.length} scored
+                  </span>
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={handleExportSheetCsv}
                   disabled={targetStudents.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5 text-teal-600" />
-                  Export Sheet CSV
+                  Export CSV
                 </button>
                 <button
                   type="button"
                   onClick={handleResetScores}
                   disabled={targetStudents.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
-                  Reset to 0
+                  Clear
                 </button>
                 <button
                   type="button"
-                  onClick={() => setInputTarget(null)}
-                  className="rounded p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                  onClick={closeInputModal}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5" />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            {/* Quick Student Search Inside Modal */}
+            {targetStudents.length > 0 && (
+              <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 sm:px-6 flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    value={modalStudentSearch}
+                    onChange={(e) => setModalStudentSearch(e.target.value)}
+                    placeholder="Filter student by name or reg no..."
+                    className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
+                  />
+                </div>
+                {modalScoredCount < targetStudents.length && (
+                  <span className="text-[11px] font-medium text-amber-700">
+                    {targetStudents.length - modalScoredCount} student(s) still missing scores
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
               {targetStudents.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500">
                   No active students in {inputTarget.className} are currently enrolled for{' '}
                   {inputTarget.subjectName}. Admit students or restore exempted students below.
+                </div>
+              ) : filteredModalStudents.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  No student matches &ldquo;{modalStudentSearch}&rdquo;.
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -1043,7 +1594,8 @@ export const SubjectAssessPage: React.FC = () => {
                             .filter((c) => c.enabled)
                             .map((comp) => (
                               <th key={comp.key} className="py-2.5 px-2 text-center">
-                                {comp.label} <span className="text-slate-400">(/{comp.max})</span>
+                                {comp.label}{' '}
+                                <span className="text-slate-400">(/{comp.max})</span>
                               </th>
                             ))}
                           <th className="py-2.5 px-3 text-center">Total (100)</th>
@@ -1053,14 +1605,11 @@ export const SubjectAssessPage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 tabular-nums">
-                        {targetStudents.map((stu) => {
-                          const entry = draftScores[stu.id] || {
-                            ca1: 0,
-                            ca2: 0,
-                            ca3: 0,
-                            exam: 0,
-                          };
-                          const total = computeEntryTotal(entry, targetComponents);
+                        {filteredModalStudents.map((stu) => {
+                          const rawEntry = draftScores[stu.id];
+                          const hasVal = hasScoreEntryValue(rawEntry, targetComponents);
+                          const entry = rawEntry || EMPTY_ENTRY;
+                          const total = hasVal ? computeEntryTotal(entry, targetComponents) : 0;
                           const rule = lookupGrade(total, targetGradeRules);
 
                           return (
@@ -1077,41 +1626,49 @@ export const SubjectAssessPage: React.FC = () => {
                                   <td key={comp.key} className="py-2 px-2 text-center">
                                     <input
                                       type="number"
+                                      inputMode="decimal"
                                       min={0}
                                       max={comp.max}
                                       step="0.5"
-                                      value={entry[comp.key]}
-                                      onChange={(e) => {
-                                        const val = Math.min(
-                                          comp.max,
-                                          Math.max(0, Number(e.target.value) || 0)
-                                        );
-                                        setDraftScores((prev) => ({
-                                          ...prev,
-                                          [stu.id]: {
-                                            ...entry,
-                                            [comp.key]: val,
-                                          },
-                                        }));
-                                      }}
+                                      placeholder="0"
+                                      value={
+                                        rawEntry && rawEntry[comp.key] > 0
+                                          ? rawEntry[comp.key]
+                                          : rawEntry && hasVal && rawEntry[comp.key] === 0
+                                            ? 0
+                                            : ''
+                                      }
+                                      onFocus={(e) => e.target.select()}
+                                      onChange={(e) =>
+                                        updateDraftField(
+                                          stu.id,
+                                          comp.key,
+                                          e.target.value,
+                                          comp.max
+                                        )
+                                      }
                                       className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none"
                                     />
                                   </td>
                                 ))}
                               <td className="py-2.5 px-3 text-center font-bold text-slate-900">
-                                {total}
+                                {hasVal ? total : '—'}
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <span
                                   className={`font-bold ${
-                                    rule.grade === 'F9' ? 'text-rose-600' : 'text-teal-700'
+                                    !hasVal
+                                      ? 'text-slate-400'
+                                      : rule.grade === 'F9'
+                                        ? 'text-rose-600'
+                                        : 'text-teal-700'
                                   }`}
                                 >
-                                  {rule.grade}
+                                  {hasVal ? rule.grade : '—'}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">
-                                {rule.remark}
+                                {hasVal ? rule.remark : 'NOT ENTERED'}
                               </td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">
                                 <button
@@ -1127,6 +1684,8 @@ export const SubjectAssessPage: React.FC = () => {
                                       delete next[stu.id];
                                       return next;
                                     });
+                                    setModalDirty(true);
+                                    setModalAutoSaveStatus('saving');
                                   }}
                                   title="Remove this subject from this student only (other students in class keep it)"
                                   className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
@@ -1144,61 +1703,91 @@ export const SubjectAssessPage: React.FC = () => {
 
                   {/* Mobile Card Stack View */}
                   <div className="block sm:hidden space-y-3">
-                    {targetStudents.map((stu) => {
-                      const entry = draftScores[stu.id] || {
-                        ca1: 0,
-                        ca2: 0,
-                        ca3: 0,
-                        exam: 0,
-                      };
-                      const total = computeEntryTotal(entry, targetComponents);
+                    {filteredModalStudents.map((stu, idx) => {
+                      const rawEntry = draftScores[stu.id];
+                      const hasVal = hasScoreEntryValue(rawEntry, targetComponents);
+                      const entry = rawEntry || EMPTY_ENTRY;
+                      const total = hasVal ? computeEntryTotal(entry, targetComponents) : 0;
                       const rule = lookupGrade(total, targetGradeRules);
 
                       return (
-                        <div key={stu.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+                        <div
+                          key={stu.id}
+                          className={`rounded-xl border p-4 shadow-xs space-y-3 ${
+                            hasVal
+                              ? 'border-teal-200 bg-white'
+                              : 'border-slate-200 bg-slate-50/40'
+                          }`}
+                        >
                           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                            <div>
-                              <span className="font-mono text-[11px] text-slate-500">{stu.serialNumber}</span>
-                              <h4 className="font-display text-sm font-bold text-slate-800">{getStudentFullName(stu)}</h4>
+                            <div className="min-w-0 pr-2">
+                              <span className="font-mono text-[11px] text-slate-500">
+                                #{idx + 1} · {stu.serialNumber}
+                              </span>
+                              <h4 className="font-display text-sm font-bold text-slate-800 truncate">
+                                {getStudentFullName(stu)}
+                              </h4>
                             </div>
-                            <div className="text-right">
+                            <div className="text-right shrink-0">
                               <span className="inline-block rounded-lg bg-teal-50 px-2.5 py-1 font-bold text-teal-700 text-sm">
-                                Total: {total}
+                                {hasVal ? `Total: ${total}` : 'Pending'}
                               </span>
                               <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                                Grade: <span className={rule.grade === 'F9' ? 'text-rose-600 font-bold' : 'text-teal-700 font-bold'}>{rule.grade}</span> ({rule.remark})
+                                {hasVal ? (
+                                  <>
+                                    <span
+                                      className={
+                                        rule.grade === 'F9'
+                                          ? 'text-rose-600 font-bold'
+                                          : 'text-teal-700 font-bold'
+                                      }
+                                    >
+                                      {rule.grade}
+                                    </span>{' '}
+                                    · {rule.remark}
+                                  </>
+                                ) : (
+                                  'Tap below to enter'
+                                )}
                               </div>
                             </div>
                           </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            {targetComponents.filter((c) => c.enabled).map((comp) => (
-                              <div key={comp.key} className="space-y-1">
-                                <label className="block text-[11px] font-semibold text-slate-600">
-                                  {comp.label} <span className="text-slate-400">({comp.max})</span>
-                                </label>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={comp.max}
-                                  step="0.5"
-                                  value={entry[comp.key]}
-                                  onChange={(e) => {
-                                    const val = Math.min(
-                                      comp.max,
-                                      Math.max(0, Number(e.target.value) || 0)
-                                    );
-                                    setDraftScores((prev) => ({
-                                      ...prev,
-                                      [stu.id]: {
-                                        ...entry,
-                                        [comp.key]: val,
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-center font-mono text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
-                                />
-                              </div>
-                            ))}
+                          <div className="grid grid-cols-2 gap-2.5">
+                            {targetComponents
+                              .filter((c) => c.enabled)
+                              .map((comp) => (
+                                <div key={comp.key} className="space-y-1">
+                                  <label className="block text-[11px] font-semibold text-slate-600">
+                                    {comp.label}{' '}
+                                    <span className="text-slate-400">(/{comp.max})</span>
+                                  </label>
+                                  <input
+                                    type="number"
+                                    inputMode="decimal"
+                                    min={0}
+                                    max={comp.max}
+                                    step="0.5"
+                                    placeholder="0"
+                                    value={
+                                      rawEntry && rawEntry[comp.key] > 0
+                                        ? rawEntry[comp.key]
+                                        : rawEntry && hasVal && rawEntry[comp.key] === 0
+                                          ? 0
+                                          : ''
+                                    }
+                                    onFocus={(e) => e.target.select()}
+                                    onChange={(e) =>
+                                      updateDraftField(
+                                        stu.id,
+                                        comp.key,
+                                        e.target.value,
+                                        comp.max
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-center font-mono text-base font-bold text-slate-900 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none"
+                                  />
+                                </div>
+                              ))}
                           </div>
                           <div className="flex justify-end pt-1">
                             <button
@@ -1214,6 +1803,8 @@ export const SubjectAssessPage: React.FC = () => {
                                   delete next[stu.id];
                                   return next;
                                 });
+                                setModalDirty(true);
+                                setModalAutoSaveStatus('saving');
                               }}
                               className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
                             >
@@ -1231,7 +1822,8 @@ export const SubjectAssessPage: React.FC = () => {
               {excludedTargetStudents.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 space-y-2">
                   <p className="text-xs font-semibold text-amber-900">
-                    Students Not Offering {inputTarget.subjectName} ({excludedTargetStudents.length}):
+                    Students Not Offering {inputTarget.subjectName} (
+                    {excludedTargetStudents.length}):
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {excludedTargetStudents.map((stu) => (
@@ -1240,10 +1832,6 @@ export const SubjectAssessPage: React.FC = () => {
                         type="button"
                         onClick={() => {
                           toggleStudentSubjectExclusion(stu.id, inputTarget.subjectId, true);
-                          setDraftScores((prev) => ({
-                            ...prev,
-                            [stu.id]: prev[stu.id] || { ca1: 0, ca2: 0, ca3: 0, exam: 0 },
-                          }));
                         }}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
                       >
@@ -1256,49 +1844,39 @@ export const SubjectAssessPage: React.FC = () => {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-6 py-3.5">
-              <span className="text-xs text-slate-500 tabular-nums">
-                {targetStudents.length} student(s) taking this subject
-              </span>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6 sm:py-3.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+                <span>
+                  {modalScoredCount} of {targetStudents.length} student(s) scored
+                </span>
+                <span className="text-slate-300">·</span>
+                <span className="text-[11px] text-slate-500">
+                  {modalAutoSaveStatus === 'saving'
+                    ? 'Saving...'
+                    : modalAutoSaveStatus === 'saved'
+                      ? `Auto-saved at ${modalSavedTime}`
+                      : 'Changes auto-save automatically'}
+                </span>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setInputTarget(null)}
-                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+                  onClick={closeInputModal}
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-600 cursor-pointer"
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    saveSubjectScores(
-                      activeSession,
-                      activeTerm,
-                      inputTarget.classId,
-                      inputTarget.subjectId,
-                      draftScores,
-                      'Draft'
-                    );
-                    setInputTarget(null);
-                  }}
-                  className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-600 cursor-pointer"
+                  onClick={() => handleSaveModal('Draft')}
+                  className="flex-1 sm:flex-initial rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-600 cursor-pointer"
                 >
                   Save Draft
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    saveSubjectScores(
-                      activeSession,
-                      activeTerm,
-                      inputTarget.classId,
-                      inputTarget.subjectId,
-                      draftScores,
-                      'Submitted'
-                    );
-                    setInputTarget(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
+                  onClick={() => handleSaveModal('Submitted')}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#17b083] cursor-pointer"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   Submit Scores
@@ -1311,17 +1889,17 @@ export const SubjectAssessPage: React.FC = () => {
 
       {/* VIEW SCORES & ANALYTICS MODAL */}
       {viewTarget && viewStats && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-5">
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 sm:p-5">
+          <div className="flex h-[90vh] sm:h-auto sm:max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl sm:rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
               <div>
-                <h3 className="font-display text-base font-bold text-slate-800 flex items-center gap-2">
-                  <BarChart2 className="h-4 w-4 text-blue-600" />
+                <h3 className="font-display text-sm sm:text-base font-bold text-slate-800 flex items-center gap-2">
+                  <BarChart2 className="h-4 w-4 text-blue-600 shrink-0" />
                   {viewTarget.className} · {viewTarget.subjectName} — Score Sheet
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Status: {viewTarget.status} · Last Updated by{' '}
-                  {viewStats.sheet?.updatedBy || 'N/A'}
+                <p className="text-[11px] sm:text-xs text-slate-500">
+                  Status: {viewTarget.isGenerated ? 'Generated (Locked)' : viewTarget.status} ·
+                  Last Updated by {viewStats.sheet?.updatedBy || 'N/A'}
                 </p>
               </div>
               <button
@@ -1333,7 +1911,7 @@ export const SubjectAssessPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-b border-slate-100 bg-slate-50 px-6 py-3 text-xs tabular-nums">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-b border-slate-100 bg-slate-50 px-4 py-3 sm:px-6 text-xs tabular-nums">
               <div>
                 <span className="text-slate-500">Class Average:</span>{' '}
                 <strong className="text-slate-900">{viewStats.average}%</strong>
@@ -1354,60 +1932,62 @@ export const SubjectAssessPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6">
-              <table className="w-full text-left border-collapse text-xs tabular-nums">
-                <thead>
-                  <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
-                    <th className="py-2.5 px-3">Pos</th>
-                    <th className="py-2.5 px-3">Reg No</th>
-                    <th className="py-2.5 px-3">Student Name</th>
-                    {targetComponents
-                      .filter((c) => c.enabled)
-                      .map((c) => (
-                        <th key={c.key} className="py-2.5 px-2 text-center">
-                          {c.label}
-                        </th>
-                      ))}
-                    <th className="py-2.5 px-3 text-center">Total</th>
-                    <th className="py-2.5 px-3 text-center">Grade</th>
-                    <th className="py-2.5 px-3">Remark</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {viewStats.items.map(({ stu, entry, total, grade }) => (
-                    <tr key={stu.id}>
-                      <td className="py-2.5 px-3 font-bold text-teal-700">
-                        {entry ? formatOrdinal(viewStats.positions[stu.id] || 0) : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-500">
-                        {stu.serialNumber}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-800">
-                        {getStudentFullName(stu)}
-                      </td>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs tabular-nums">
+                  <thead>
+                    <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="py-2.5 px-3">Pos</th>
+                      <th className="py-2.5 px-3">Reg No</th>
+                      <th className="py-2.5 px-3">Student Name</th>
                       {targetComponents
                         .filter((c) => c.enabled)
                         .map((c) => (
-                          <td key={c.key} className="py-2.5 px-2 text-center">
-                            {entry ? entry[c.key] : '-'}
-                          </td>
+                          <th key={c.key} className="py-2.5 px-2 text-center">
+                            {c.label}
+                          </th>
                         ))}
-                      <td className="py-2.5 px-3 text-center font-bold">
-                        {entry ? total : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-bold">
-                        {grade ? grade.grade : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {grade ? grade.remark : 'NOT ENTERED'}
-                      </td>
+                      <th className="py-2.5 px-3 text-center">Total</th>
+                      <th className="py-2.5 px-3 text-center">Grade</th>
+                      <th className="py-2.5 px-3">Remark</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {viewStats.items.map(({ stu, entry, total, grade }) => (
+                      <tr key={stu.id}>
+                        <td className="py-2.5 px-3 font-bold text-teal-700">
+                          {entry ? formatOrdinal(viewStats.positions[stu.id] || 0) : '-'}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500">
+                          {stu.serialNumber}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-800 whitespace-nowrap">
+                          {getStudentFullName(stu)}
+                        </td>
+                        {targetComponents
+                          .filter((c) => c.enabled)
+                          .map((c) => (
+                            <td key={c.key} className="py-2.5 px-2 text-center">
+                              {entry ? entry[c.key] : '-'}
+                            </td>
+                          ))}
+                        <td className="py-2.5 px-3 text-center font-bold">
+                          {entry ? total : '-'}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold">
+                          {grade ? grade.grade : '-'}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {grade ? grade.remark : 'NOT ENTERED'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-6 py-3">
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
               {canStaffEdit(viewTarget) && (
                 <button
                   type="button"

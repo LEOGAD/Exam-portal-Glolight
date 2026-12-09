@@ -1104,40 +1104,44 @@ export const ExtraResultPage: React.FC = () => {
             No active students in this class yet.
           </p>
         ) : (
-          <table className="w-full text-left border-collapse text-xs tabular-nums">
-            <thead>
-              <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
-                <th className="py-2.5 px-3">Reg No</th>
-                <th className="py-2.5 px-3">Student Name</th>
-                <th className="py-2.5 px-3 text-center">Score (/ {maxScore})</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {students.map((stu) => (
-                <tr key={stu.id}>
-                  <td className="py-2.5 px-3 font-mono text-slate-500">{stu.serialNumber}</td>
-                  <td className="py-2.5 px-3 font-semibold text-slate-800">
-                    {getStudentFullName(stu)}
-                  </td>
-                  <td className="py-2 px-3 text-center">
-                    <input
-                      type="number"
-                      min={0}
-                      max={maxScore}
-                      value={scores[stu.id] ?? 0}
-                      onChange={(e) =>
-                        setScores((prev) => ({
-                          ...prev,
-                          [stu.id]: Math.min(maxScore, Math.max(0, Number(e.target.value) || 0)),
-                        }))
-                      }
-                      className="w-24 rounded border border-slate-300 px-2.5 py-1 text-center font-mono font-bold"
-                    />
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs tabular-nums">
+              <thead>
+                <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
+                  <th className="py-2.5 px-3">Reg No</th>
+                  <th className="py-2.5 px-3">Student Name</th>
+                  <th className="py-2.5 px-3 text-center">Score (/ {maxScore})</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {students.map((stu) => (
+                  <tr key={stu.id}>
+                    <td className="py-2.5 px-3 font-mono text-slate-500">{stu.serialNumber}</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-800">
+                      {getStudentFullName(stu)}
+                    </td>
+                    <td className="py-2 px-3 text-center">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        max={maxScore}
+                        value={scores[stu.id] ?? 0}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) =>
+                          setScores((prev) => ({
+                            ...prev,
+                            [stu.id]: Math.min(maxScore, Math.max(0, Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="w-24 rounded border border-slate-300 px-2.5 py-1.5 text-center font-mono font-bold"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <button
           type="button"

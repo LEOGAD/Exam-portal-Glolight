@@ -647,7 +647,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (lastSuccess && !isDirtyRef.current && hadPriorRetry) {
-        showToastRef.current('Database synced online — changes are now live for staff.', 'success');
+        if (dbRef.current.adminUsername) {
+          // Toast will show on admin panel / if admin is active
+          showToastRef.current('Database synced online — changes are now live.', 'success');
+        }
       }
 
       if (!lastSuccess && isDirtyRef.current) {

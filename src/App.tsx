@@ -42,7 +42,7 @@ import {
 } from './components/Pages/Result/ResultSettingsPages';
 
 const PortalShell: React.FC = () => {
-  const { session, activePage, toasts, cloudAuthorized } = usePortal();
+  const { session, activePage, toasts } = usePortal();
 
   const renderPage = () => {
     switch (activePage) {
@@ -128,9 +128,7 @@ const PortalShell: React.FC = () => {
             <span>
               {session.role === 'staff'
                 ? 'Academic Staff Workspace'
-                : cloudAuthorized
-                  ? 'Synced with Cloud Firestore Database'
-                  : 'Local session mode — connect Cloud Database in Settings or Sign-In'}
+                : 'Administrator Portal'}
             </span>
           </footer>
         </main>

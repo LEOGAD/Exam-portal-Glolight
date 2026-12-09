@@ -33,19 +33,10 @@ import {
   makeSheetKey,
   makeStudentTermKey,
 } from '../utils/examEngine';
-import { onAuthStateChanged, User } from 'firebase/auth';
-import { hashPasswordSha256, parseStaffInviteHash } from '../utils/portalSync';
-import { auth, signInWithGooglePopup, signOutFirebase } from '../firebase';
-import {
-  checkIsAuthorizedAdmin,
-  loadPortalFromFirestore,
-  pushFullDatabaseToFirestore,
-  syncPortalChangesToFirestore,
-} from '../utils/firestorePortalSync';
 
-const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
-const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
-const SESSION_STORAGE_KEY = 'glolight_exam_portal_session_v1';
+const LEGACY_DB_STORAGE_KEY_V2 = 'glolight_exam_portal_db_v2';
+const LEGACY_DB_STORAGE_KEY_V1 = 'glolight_exam_portal_db_v1';
+const LEGACY_SESSION_STORAGE_KEY = 'glolight_exam_portal_session_v1';
 const ACTIVE_PAGE_STORAGE_KEY = 'glolight_exam_portal_active_page_v1';
 
 const VALID_PORTAL_PAGES = new Set<PortalPageId>([
@@ -84,9 +75,23 @@ export interface ToastItem {
   type: 'success' | 'error' | 'info';
 }
 
+export interface PublicPortalStatus {
+  loaded: boolean;
+  adminInitialized: boolean;
+  staffCount: number;
+  schoolInfo: {
+    name: string;
+    address: string;
+    activeSession: string;
+    activeTerm: TermName;
+    logoUrl: string;
+  };
+}
+
 interface PortalContextValue {
   db: PortalDatabase;
   session: AuthSession | null;
+  publicStatus: PublicPortalStatus;
   activePage: PortalPageId;
   setActivePage: (page: PortalPageId) => void;
   sidebarOpen: boolean;
@@ -97,23 +102,27 @@ interface PortalContextValue {
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 
   // Auth & Sync
-  cloudAuthReady: boolean;
-  firebaseUser: User | null;
-  cloudAuthorized: boolean;
-  cloudSyncing: boolean;
-  cloudError: string | null;
-  lastCloudSyncAt: number | null;
-  connectCloudDatabase: () => Promise<boolean>;
-  disconnectCloudDatabase: () => Promise<void>;
-  loginAsAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  setupAdminAccount: (
+    username: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginAsAdmin: (
+    username: string,
+    password: string
+  ) => Promise<{ ok: boolean; needsSetup?: boolean; error?: string }>;
   loginAsStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   refreshFromServer: () => Promise<PortalDatabase>;
-  pendingInviteStaff: { username: string; fullName: string } | null;
-  clearPendingInviteStaff: () => void;
   switchToStaffView: (staffId: string) => void;
   switchBackToAdmin: () => void;
   logout: () => void;
-  changeAdminPassword: (currentPwd: string, newPwd: string) => { ok: boolean; error?: string };
+  changeAdminPassword: (
+    currentPwd: string,
+    newPwd: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  changeStaffOwnPassword: (
+    currentPwd: string,
+    newPwd: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   currentStaff: Staff | null;
 
   // Students
@@ -255,40 +264,40 @@ function hasCustomPortalData(d: PortalDatabase): boolean {
     d.parents.length > 0 ||
     Object.keys(d.scoreSheets || {}).length > 0 ||
     Boolean(d.schoolInfo.stampUrl) ||
-    Boolean(d.schoolInfo.logoUrl) ||
-    d.adminPassword !== INITIAL_PORTAL_DATA.adminPassword
+    Boolean(d.schoolInfo.logoUrl)
   );
 }
 
-function loadInitialDb(): PortalDatabase {
+function readLegacyLocalDbIfCustom(): PortalDatabase | null {
   try {
-    localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
-    const raw = localStorage.getItem(DB_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_DB_STORAGE_KEY_V1);
+    localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    const raw = localStorage.getItem(LEGACY_DB_STORAGE_KEY_V2);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PortalDatabase> & {
         subscription?: { smsUnits?: number };
       };
       if (parsed && parsed.schoolInfo && Array.isArray(parsed.classes)) {
-        return hydrateDatabase(parsed);
+        const hydrated = hydrateDatabase(parsed);
+        if (hasCustomPortalData(hydrated)) {
+          return hydrated;
+        }
       }
     }
   } catch {
-    // Fallback to initial data
+    // Ignore invalid storage
   }
-  return INITIAL_PORTAL_DATA;
+  return null;
 }
 
-function loadInitialSession(): AuthSession | null {
+function clearLegacyLocalStorage(): void {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw || raw === 'SIGNED_OUT') {
-      return null;
-    }
-    return JSON.parse(raw) as AuthSession;
+    localStorage.removeItem(LEGACY_DB_STORAGE_KEY_V2);
+    localStorage.removeItem(LEGACY_DB_STORAGE_KEY_V1);
+    localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
   } catch {
     // Ignore
   }
-  return null;
 }
 
 function parsePageFromHash(hash: string): PortalPageId | null {
@@ -313,144 +322,55 @@ function loadInitialActivePage(): PortalPageId {
   return 'dashboard';
 }
 
-async function pushDbToServer(data: PortalDatabase): Promise<void> {
-  try {
-    await fetch('/api/portal-db', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ db: data }),
-    });
-  } catch {
-    // Offline or static preview; localStorage remains active
-  }
-}
-
-async function fetchServerDbSnapshot(): Promise<PortalDatabase | null> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch('/api/portal-db', { signal: controller.signal });
-    clearTimeout(timeout);
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      exists?: boolean;
-      db?: Partial<PortalDatabase> | null;
-    };
-    if (data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
-      return hydrateDatabase(data.db);
-    }
-  } catch {
-    // Offline or static preview
-  }
-  return null;
-}
-
-function mergeStaffWorkFromServer(
-  cloudDb: PortalDatabase,
-  serverDb: PortalDatabase | null
-): { mergedDb: PortalDatabase; changed: boolean } {
-  if (!serverDb) return { mergedDb: cloudDb, changed: false };
-  const validClassIds = new Set(cloudDb.classes.map((c) => c.id));
-  const validSubjectIds = new Set(cloudDb.subjects.map((s) => s.id));
-  const studentClassMap = new Map(cloudDb.students.map((s) => [s.id, s.classId]));
-
-  let changed = false;
-  const nextScoreSheets = { ...cloudDb.scoreSheets };
-  for (const [key, srvSheet] of Object.entries(serverDb.scoreSheets || {})) {
-    if (!validClassIds.has(srvSheet.classId) || !validSubjectIds.has(srvSheet.subjectId)) continue;
-    const genKey = makeClassTermKey(srvSheet.session, srvSheet.term, srvSheet.classId);
-    if (cloudDb.generatedResults[genKey]?.status === 'Ready') continue;
-    const cldSheet = nextScoreSheets[key];
-    if (!cldSheet || (srvSheet.updatedAt && (!cldSheet.updatedAt || srvSheet.updatedAt > cldSheet.updatedAt))) {
-      nextScoreSheets[key] = srvSheet;
-      changed = true;
-    }
-  }
-
-  const nextExtraSheets = { ...cloudDb.extraSheets };
-  for (const [key, srvExtra] of Object.entries(serverDb.extraSheets || {})) {
-    if (!validClassIds.has(srvExtra.classId) || !validSubjectIds.has(srvExtra.subjectId)) continue;
-    const genKey = makeClassTermKey(srvExtra.session, srvExtra.term, srvExtra.classId);
-    if (cloudDb.generatedResults[genKey]?.status === 'Ready') continue;
-    const cldExtra = nextExtraSheets[key];
-    if (!cldExtra || (srvExtra.updatedAt && (!cldExtra.updatedAt || srvExtra.updatedAt > cldExtra.updatedAt))) {
-      nextExtraSheets[key] = srvExtra;
-      changed = true;
-    }
-  }
-
-  const nextBehaviours = { ...cloudDb.behaviours };
-  for (const [key, srvBeh] of Object.entries(serverDb.behaviours || {})) {
-    const parts = key.split('__');
-    const studentId = parts[parts.length - 1];
-    const classId = studentId ? studentClassMap.get(studentId) : undefined;
-    if (!classId) continue;
-    const genKey = makeClassTermKey(parts[0] || '', (parts[1] as TermName) || '1st Term', classId);
-    if (cloudDb.generatedResults[genKey]?.status === 'Ready') continue;
-    if (!nextBehaviours[key]) {
-      nextBehaviours[key] = srvBeh;
-      changed = true;
-    }
-  }
-
-  const nextRemarks = { ...cloudDb.remarks };
-  for (const [key, srvRem] of Object.entries(serverDb.remarks || {})) {
-    const parts = key.split('__');
-    const studentId = parts[parts.length - 1];
-    const classId = studentId ? studentClassMap.get(studentId) : undefined;
-    if (!classId) continue;
-    const genKey = makeClassTermKey(parts[0] || '', (parts[1] as TermName) || '1st Term', classId);
-    if (cloudDb.generatedResults[genKey]?.status === 'Ready') continue;
-    if (!nextRemarks[key]) {
-      nextRemarks[key] = srvRem;
-      changed = true;
-    }
-  }
-
-  if (!changed) return { mergedDb: cloudDb, changed: false };
-  return {
-    mergedDb: {
-      ...cloudDb,
-      scoreSheets: nextScoreSheets,
-      extraSheets: nextExtraSheets,
-      behaviours: nextBehaviours,
-      remarks: nextRemarks,
-    },
-    changed: true,
-  };
-}
+const DEFAULT_PUBLIC_STATUS: PublicPortalStatus = {
+  loaded: false,
+  adminInitialized: true,
+  staffCount: 0,
+  schoolInfo: {
+    name: INITIAL_PORTAL_DATA.schoolInfo.name,
+    address: INITIAL_PORTAL_DATA.schoolInfo.address,
+    activeSession: INITIAL_PORTAL_DATA.schoolInfo.activeSession,
+    activeTerm: INITIAL_PORTAL_DATA.schoolInfo.activeTerm,
+    logoUrl: INITIAL_PORTAL_DATA.schoolInfo.logoUrl || '',
+  },
+};
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [db, setDbRaw] = useState<PortalDatabase>(loadInitialDb);
-  const [session, setSession] = useState<AuthSession | null>(loadInitialSession);
+  const [db, setDbRaw] = useState<PortalDatabase>(INITIAL_PORTAL_DATA);
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [publicStatus, setPublicStatus] = useState<PublicPortalStatus>(DEFAULT_PUBLIC_STATUS);
   const [activePage, setActivePage] = useState<PortalPageId>(loadInitialActivePage);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [pendingInviteStaff, setPendingInviteStaff] = useState<{
-    username: string;
-    fullName: string;
-  } | null>(null);
+  const [mutationSeq, setMutationSeq] = useState(0);
 
-  const [cloudAuthReady, setCloudAuthReady] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [cloudAuthorized, setCloudAuthorized] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [cloudError, setCloudError] = useState<string | null>(null);
-  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
-  const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
-
+  // Strictly in-memory session token (never stored in localStorage/sessionStorage)
+  const authTokenRef = useRef<string | null>(null);
   const dbRef = useRef(db);
   dbRef.current = db;
   const sessionRef = useRef(session);
   sessionRef.current = session;
-  const serverReadyRef = useRef(false);
-  const skipNextServerPushRef = useRef(false);
-  const cloudAuthorizedRef = useRef(false);
-  const lastSyncedDbRef = useRef<PortalDatabase | null>(null);
+  const publicStatusRef = useRef(publicStatus);
+  publicStatusRef.current = publicStatus;
+  const pendingMutationRef = useRef(false);
+  const inFlightSaveRef = useRef(false);
+  const lastSyncedStudentsRef = useRef<Student[]>([]);
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
 
+  const showToast = useCallback(
+    (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev, { id, message, type }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+    },
+    []
+  );
+
   const setDb: React.Dispatch<React.SetStateAction<PortalDatabase>> = useCallback((updater) => {
+    pendingMutationRef.current = true;
     setDbRaw((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       return {
@@ -458,372 +378,234 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         metaUpdatedAt: Date.now(),
       };
     });
+    setMutationSeq((n) => n + 1);
   }, []);
 
-  const hydrateFromFirestore = useCallback(async (): Promise<PortalDatabase> => {
-    setCloudSyncing(true);
+  const fetchPublicStatus = useCallback(async (): Promise<PublicPortalStatus> => {
     try {
-      const [cloudRes, serverDb] = await Promise.all([
-        loadPortalFromFirestore(),
-        fetchServerDbSnapshot(),
-      ]);
-      const localDb = dbRef.current;
-      const localHasData = hasCustomPortalData(localDb);
-
-      if (!cloudRes.exists || !cloudRes.db) {
-        const seedSource =
-          !localHasData && serverDb && hasCustomPortalData(serverDb) ? serverDb : localDb;
-        await pushFullDatabaseToFirestore(seedSource);
-        lastSyncedDbRef.current = seedSource;
-        setDbRaw(seedSource);
-        dbRef.current = seedSource;
-        setLastCloudSyncAt(Date.now());
-        void pushDbToServer(seedSource);
-        return seedSource;
+      const res = await fetch('/api/portal/public-status', { cache: 'no-store' });
+      if (!res.ok) return publicStatusRef.current;
+      const data = (await res.json()) as {
+        adminInitialized?: boolean;
+        staffCount?: number;
+        schoolInfo?: PublicPortalStatus['schoolInfo'];
+      };
+      const nextStatus: PublicPortalStatus = {
+        loaded: true,
+        adminInitialized: Boolean(data.adminInitialized),
+        staffCount: Number(data.staffCount) || 0,
+        schoolInfo: data.schoolInfo || DEFAULT_PUBLIC_STATUS.schoolInfo,
+      };
+      setPublicStatus(nextStatus);
+      if (!sessionRef.current) {
+        setDbRaw((prev) => ({
+          ...prev,
+          schoolInfo: {
+            ...prev.schoolInfo,
+            name: nextStatus.schoolInfo.name,
+            address: nextStatus.schoolInfo.address,
+            activeSession: nextStatus.schoolInfo.activeSession,
+            activeTerm: nextStatus.schoolInfo.activeTerm,
+            logoUrl: nextStatus.schoolInfo.logoUrl,
+          },
+        }));
       }
-
-      const cloudHasData = hasCustomPortalData(cloudRes.db);
-      if (!cloudHasData && localHasData) {
-        await pushFullDatabaseToFirestore(localDb, cloudRes.db);
-        lastSyncedDbRef.current = localDb;
-        setLastCloudSyncAt(Date.now());
-        void pushDbToServer(localDb);
-        return localDb;
-      }
-
-      const { mergedDb, changed } = mergeStaffWorkFromServer(cloudRes.db, serverDb);
-      if (changed) {
-        await syncPortalChangesToFirestore(cloudRes.db, mergedDb);
-      }
-
-      skipNextServerPushRef.current = true;
-      lastSyncedDbRef.current = mergedDb;
-      setDbRaw(mergedDb);
-      dbRef.current = mergedDb;
-      setLastCloudSyncAt(Date.now());
-      void pushDbToServer(mergedDb);
-      return mergedDb;
-    } finally {
-      setCloudSyncing(false);
+      return nextStatus;
+    } catch {
+      return publicStatusRef.current;
     }
-  }, []);
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (!user) {
-        cloudAuthorizedRef.current = false;
-        setCloudAuthorized(false);
-        lastSyncedDbRef.current = null;
-        setCloudError(null);
-        setCloudAuthReady(true);
-        return;
-      }
-
-      if (!user.emailVerified) {
-        cloudAuthorizedRef.current = false;
-        setCloudAuthorized(false);
-        lastSyncedDbRef.current = null;
-        setCloudError('Your Google account email must be verified to access the Cloud Database.');
-        setCloudAuthReady(true);
-        return;
-      }
-
-      try {
-        const adminAuthorized = await checkIsAuthorizedAdmin(user);
-        if (!adminAuthorized) {
-          cloudAuthorizedRef.current = false;
-          setCloudAuthorized(false);
-          lastSyncedDbRef.current = null;
-          setCloudError(
-            `Signed in as ${user.email || user.uid}, which is not yet authorized in the school admin list.`
-          );
-          setCloudAuthReady(true);
-          return;
-        }
-
-        cloudAuthorizedRef.current = true;
-        setCloudAuthorized(true);
-        setCloudError(null);
-        await hydrateFromFirestore();
-      } catch (err) {
-        setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
-      } finally {
-        setCloudAuthReady(true);
-      }
-    });
-
-    return () => unsubscribe();
-  }, [hydrateFromFirestore]);
-
-  const connectCloudDatabase = useCallback(async (): Promise<boolean> => {
-    setCloudError(null);
-    try {
-      const user = await signInWithGooglePopup();
-      if (!user.emailVerified) {
-        setCloudError('Google account email is not verified.');
-        return false;
-      }
-
-      const adminAuthorized = await checkIsAuthorizedAdmin(user);
-      if (!adminAuthorized) {
-        setCloudError(
-          `Signed in as ${user.email || user.uid}, which does not have admin access yet.`
-        );
-        return false;
-      }
-
-      cloudAuthorizedRef.current = true;
-      setCloudAuthorized(true);
-      await hydrateFromFirestore();
-      showToast('Connected to Cloud Firestore Database');
-      return true;
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.';
-      if (!message.includes('popup-closed-by-user')) {
-        setCloudError(message);
-        showToast('Could not connect Cloud Database', 'error');
-      }
-      return false;
-    }
-  }, [hydrateFromFirestore]);
-
-  const disconnectCloudDatabase = useCallback(async (): Promise<void> => {
-    await signOutFirebase();
-    cloudAuthorizedRef.current = false;
-    setCloudAuthorized(false);
-    lastSyncedDbRef.current = null;
-    setCloudError(null);
-    showToast('Disconnected Google Cloud session', 'info');
   }, []);
 
   const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
-    if (cloudAuthorizedRef.current) {
-      try {
-        return await hydrateFromFirestore();
-      } catch (err) {
-        setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
-        return dbRef.current;
-      }
+    const token = authTokenRef.current;
+    if (!token) {
+      await fetchPublicStatus();
+      return dbRef.current;
+    }
+
+    if (pendingMutationRef.current || inFlightSaveRef.current) {
+      return dbRef.current;
     }
 
     try {
-      const serverDb = await fetchServerDbSnapshot();
-      const localDb = dbRef.current;
-      const localHasData = hasCustomPortalData(localDb);
-      const localTime = localDb.metaUpdatedAt || 0;
-
-      if (serverDb) {
-        const serverHasData = hasCustomPortalData(serverDb);
-        const serverTime = serverDb.metaUpdatedAt || 0;
-
-        if (!serverHasData && localHasData) {
-          await pushDbToServer(localDb);
-          return localDb;
-        }
-
-        // Pull server staff directory if this browser has none yet and isn't mid-edit as admin
-        if (!sessionRef.current && localDb.staff.length === 0 && serverDb.staff.length > 0) {
-          skipNextServerPushRef.current = true;
-          setDbRaw(serverDb);
-          dbRef.current = serverDb;
-          return serverDb;
-        }
-
-        // Never overwrite local staff accounts with an empty staff list unless server was explicitly updated later
-        if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= serverTime) {
-          await pushDbToServer(localDb);
-          return localDb;
-        }
-
-        if (localHasData && localTime > serverTime) {
-          await pushDbToServer(localDb);
-          return localDb;
-        }
-
-        if (serverHasData || !localHasData) {
-          skipNextServerPushRef.current = true;
-          setDbRaw(serverDb);
-          dbRef.current = serverDb;
-          return serverDb;
-        }
+      const res = await fetch('/api/portal/state', {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (res.status === 401 || res.status === 403) {
+        authTokenRef.current = null;
+        setSession(null);
+        setDbRaw(INITIAL_PORTAL_DATA);
+        await fetchPublicStatus();
+        showToast('Your portal session expired. Please sign in again.', 'info');
+        return INITIAL_PORTAL_DATA;
       }
-
-      if (!serverDb && localHasData) {
-        await pushDbToServer(localDb);
+      if (!res.ok) return dbRef.current;
+      const payload = (await res.json()) as { ok?: boolean; db?: Partial<PortalDatabase> };
+      if (
+        payload.ok &&
+        payload.db &&
+        !pendingMutationRef.current &&
+        !inFlightSaveRef.current
+      ) {
+        const hydrated = hydrateDatabase(payload.db);
+        setDbRaw(hydrated);
+        dbRef.current = hydrated;
+        lastSyncedStudentsRef.current = hydrated.students;
+        return hydrated;
       }
     } catch {
-      // Static preview or offline fallback
+      // Transient network error
     }
     return dbRef.current;
-  }, [hydrateFromFirestore]);
+  }, [fetchPublicStatus, showToast]);
 
-  // Process portable #staff-invite=... URL links & hydrate from shared server DB on startup
+  // Initial public status load
   useEffect(() => {
-    let active = true;
-    (async () => {
-      const invite =
-        typeof window !== 'undefined' ? parseStaffInviteHash(window.location.hash) : null;
+    void fetchPublicStatus();
+  }, [fetchPublicStatus]);
 
-      if (invite) {
-        setDbRaw((prev) => {
-          const existingIdx = prev.staff.findIndex(
-            (s) =>
-              s.id === invite.staff.id ||
-              (s.username &&
-                s.username.toLowerCase() === invite.staff.username.toLowerCase())
-          );
-          const mergedStaff =
-            existingIdx >= 0
-              ? prev.staff.map((s, idx) =>
-                  idx === existingIdx
-                    ? {
-                        ...s,
-                        ...invite.staff,
-                        password: s.password || invite.staff.password,
-                        passwordHash: invite.staff.passwordHash || s.passwordHash,
-                      }
-                    : s
-                )
-              : [invite.staff, ...prev.staff];
-
-          const next: PortalDatabase = {
-            ...prev,
-            metaUpdatedAt: Date.now(),
-            schoolInfo: {
-              ...invite.schoolInfo,
-              logoUrl: prev.schoolInfo.logoUrl || invite.schoolInfo.logoUrl,
-              stampUrl: prev.schoolInfo.stampUrl || invite.schoolInfo.stampUrl,
-            },
-            classes: invite.classes.length > 0 ? invite.classes : prev.classes,
-            subjects: invite.subjects.length > 0 ? invite.subjects : prev.subjects,
-            students: invite.students.length > 0 ? invite.students : prev.students,
-            subjectAllocations:
-              invite.subjectAllocations.length > 0
-                ? invite.subjectAllocations
-                : prev.subjectAllocations,
-            classTeacherAllocations:
-              invite.classTeacherAllocations.length > 0
-                ? invite.classTeacherAllocations
-                : prev.classTeacherAllocations,
-            scoreSettings: invite.scoreSettings || prev.scoreSettings,
-            gradeSettings: invite.gradeSettings || prev.gradeSettings,
-            staffSettings: invite.staffSettings || prev.staffSettings,
-            headSettings: invite.headSettings || prev.headSettings,
-            scoreSheets:
-              invite.scoreSheets && Object.keys(invite.scoreSheets).length > 0
-                ? { ...prev.scoreSheets, ...invite.scoreSheets }
-                : prev.scoreSheets,
-            staff: mergedStaff,
-          };
-          dbRef.current = next;
-          void pushDbToServer(next);
-          return next;
-        });
-
-        setSession(null);
-        setPendingInviteStaff({
-          username: invite.staff.username,
-          fullName: invite.staff.fullName,
-        });
-        window.history.replaceState(
-          null,
-          '',
-          window.location.pathname + window.location.search
-        );
-        if (active) {
-          serverReadyRef.current = true;
-        }
-        return;
-      }
-
-      await refreshFromServer();
-      if (active) {
-        serverReadyRef.current = true;
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [refreshFromServer]);
-
-  // Refresh latest staff/school DB when returning to Login tab
+  // Global cross-device live sync: refresh on focus & periodic interval
   useEffect(() => {
-    if (session) return;
     const onFocus = () => {
-      void refreshFromServer();
+      if (authTokenRef.current) {
+        void refreshFromServer();
+      } else {
+        void fetchPublicStatus();
+      }
     };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [session, refreshFromServer]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(db));
-    } catch {
-      // Handle storage quota gracefully
-    }
-
-    if (cloudAuthorizedRef.current) {
-      if (skipNextServerPushRef.current) {
-        skipNextServerPushRef.current = false;
-        return;
+    const interval = setInterval(() => {
+      if (authTokenRef.current && !pendingMutationRef.current && !inFlightSaveRef.current) {
+        void refreshFromServer();
       }
-      const timer = setTimeout(() => {
-        const targetSnapshot = dbRef.current;
-        if (!cloudAuthorizedRef.current || lastSyncedDbRef.current === targetSnapshot) return;
-        syncQueueRef.current = syncQueueRef.current.then(async () => {
-          if (!cloudAuthorizedRef.current || lastSyncedDbRef.current === targetSnapshot) return;
-          setCloudSyncing(true);
-          try {
-            await syncPortalChangesToFirestore(lastSyncedDbRef.current, targetSnapshot);
-            void pushDbToServer(targetSnapshot);
-            lastSyncedDbRef.current = targetSnapshot;
-            setLastCloudSyncAt(Date.now());
-          } catch (err) {
-            setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
-          } finally {
-            setCloudSyncing(false);
-          }
-        });
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
+    }, 15000);
 
-    if (!serverReadyRef.current) return;
-    if (skipNextServerPushRef.current) {
-      skipNextServerPushRef.current = false;
-      return;
-    }
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      clearInterval(interval);
+    };
+  }, [fetchPublicStatus, refreshFromServer]);
+
+  // Debounced transactional persistence to Cloud SQL PostgreSQL on local edits
+  useEffect(() => {
+    if (mutationSeq === 0) return;
 
     const timer = setTimeout(() => {
-      void pushDbToServer(db);
+      const token = authTokenRef.current;
+      const currentSession = sessionRef.current;
+      const targetSnapshot = dbRef.current;
+
+      if (!token || !currentSession) {
+        pendingMutationRef.current = false;
+        return;
+      }
+
+      syncQueueRef.current = syncQueueRef.current.then(async () => {
+        const activeToken = authTokenRef.current;
+        const activeSess = sessionRef.current;
+        if (!activeToken || !activeSess) {
+          pendingMutationRef.current = false;
+          return;
+        }
+
+        inFlightSaveRef.current = true;
+        pendingMutationRef.current = false;
+        try {
+          const isAdminWrite =
+            activeSess.role === 'admin' || Boolean(activeSess.impersonatedByAdmin);
+
+          if (isAdminWrite) {
+            const res = await fetch('/api/portal/admin/state', {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${activeToken}`,
+              },
+              body: JSON.stringify({ db: targetSnapshot }),
+            });
+            if (res.status === 401 || res.status === 403) {
+              authTokenRef.current = null;
+              setSession(null);
+              showToast('Administrator session expired. Please sign in again.', 'error');
+              return;
+            }
+            if (!res.ok) {
+              showToast('Could not save changes to server. Please try again.', 'error');
+              return;
+            }
+            lastSyncedStudentsRef.current = targetSnapshot.students;
+          } else {
+            const prevMap = new Map(
+              lastSyncedStudentsRef.current.map((s) => [s.id, s])
+            );
+            const studentSubjectUpdates = targetSnapshot.students
+              .filter((s) => {
+                const prev = prevMap.get(s.id);
+                if (!prev) return false;
+                return (
+                  JSON.stringify(prev.subjectIds || []) !==
+                    JSON.stringify(s.subjectIds || []) ||
+                  JSON.stringify(prev.excludedSubjectIds || []) !==
+                    JSON.stringify(s.excludedSubjectIds || [])
+                );
+              })
+              .map((s) => ({
+                studentId: s.id,
+                subjectIds: s.subjectIds || [],
+                excludedSubjectIds: s.excludedSubjectIds || [],
+              }));
+
+            const res = await fetch('/api/portal/staff/state', {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${activeToken}`,
+              },
+              body: JSON.stringify({
+                scoreSheets: targetSnapshot.scoreSheets,
+                extraSheets: targetSnapshot.extraSheets,
+                behaviours: targetSnapshot.behaviours,
+                remarks: targetSnapshot.remarks,
+                studentSubjectUpdates,
+                postLikes: targetSnapshot.posts.map((p) => ({
+                  id: p.id,
+                  likes: p.likes,
+                })),
+                cbtAssessments: targetSnapshot.cbtAssessments,
+              }),
+            });
+            if (res.status === 401 || res.status === 403) {
+              authTokenRef.current = null;
+              setSession(null);
+              showToast('Staff session expired or inactive. Please sign in again.', 'error');
+              return;
+            }
+            if (!res.ok) {
+              showToast('Could not save staff updates to server.', 'error');
+              return;
+            }
+            lastSyncedStudentsRef.current = targetSnapshot.students;
+          }
+        } catch {
+          showToast('Connection error while saving changes.', 'error');
+        } finally {
+          inFlightSaveRef.current = false;
+        }
+      });
     }, 150);
 
     return () => clearTimeout(timer);
-  }, [db]);
-
-  useEffect(() => {
-    try {
-      if (session) {
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-      } else {
-        localStorage.setItem(SESSION_STORAGE_KEY, 'SIGNED_OUT');
-      }
-    } catch {
-      // Ignore
-    }
-  }, [session]);
+  }, [mutationSeq, showToast]);
 
   useEffect(() => {
     if (!session) return;
     try {
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePage);
-      if (
-        typeof window !== 'undefined' &&
-        !window.location.hash.includes('staff-invite=')
-      ) {
+      if (typeof window !== 'undefined') {
         const targetHash = `#page=${activePage}`;
         if (window.location.hash !== targetHash) {
           window.history.replaceState(
@@ -861,130 +643,136 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
-  };
-
   const currentStaff =
     session?.role === 'staff' && session.staffId
       ? db.staff.find((s) => s.id === session.staffId) || null
       : null;
 
   // Auth
-  const loginAsAdmin = async (
+  const setupAdminAccount = async (
     username: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    const latestDb = await refreshFromServer();
-    const cleanUser = username.trim().toLowerCase();
-    const expectedUser = (latestDb.adminUsername || 'admin').toLowerCase();
-    const schoolEmail = (latestDb.schoolInfo.email || '').trim().toLowerCase();
-    if (!cleanUser || (cleanUser !== expectedUser && (!schoolEmail || cleanUser !== schoolEmail))) {
-      return { ok: false, error: 'Invalid Administrator username.' };
+    try {
+      const legacySeed = readLegacyLocalDbIfCustom();
+      const res = await fetch('/api/auth/admin/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: username.trim() || 'admin',
+          password,
+          initialDb: legacySeed,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        db?: Partial<PortalDatabase>;
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.token || !data.db) {
+        return { ok: false, error: data.error || 'Could not initialize Administrator account.' };
+      }
+
+      clearLegacyLocalStorage();
+      const hydrated = hydrateDatabase(data.db);
+      authTokenRef.current = data.token;
+      pendingMutationRef.current = false;
+      setDbRaw(hydrated);
+      dbRef.current = hydrated;
+      lastSyncedStudentsRef.current = hydrated.students;
+      setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: true }));
+      setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+      setActivePage('dashboard');
+      showToast('Administrator account created & signed in');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to reach server. Please try again.' };
     }
-    if (password !== latestDb.adminPassword) {
-      return { ok: false, error: 'Invalid Administrator password.' };
+  };
+
+  const loginAsAdmin = async (
+    username: string,
+    password: string
+  ): Promise<{ ok: boolean; needsSetup?: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/auth/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        needsSetup?: boolean;
+        token?: string;
+        db?: Partial<PortalDatabase>;
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.token || !data.db) {
+        if (data.needsSetup) {
+          setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: false }));
+        }
+        return {
+          ok: false,
+          needsSetup: data.needsSetup,
+          error: data.error || 'Invalid Administrator credentials.',
+        };
+      }
+
+      const hydrated = hydrateDatabase(data.db);
+      authTokenRef.current = data.token;
+      pendingMutationRef.current = false;
+      setDbRaw(hydrated);
+      dbRef.current = hydrated;
+      lastSyncedStudentsRef.current = hydrated.students;
+      setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+      setActivePage('dashboard');
+      showToast('Signed in as Administrator');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to connect to portal server. Please try again.' };
     }
-    setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
-    setActivePage('dashboard');
-    showToast('Signed in as Administrator');
-    return { ok: true };
   };
 
   const loginAsStaff = async (
     identifier: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    const latestDb = await refreshFromServer();
-    const clean = identifier
-      .replace(/^(username|login|staff code|code|name)\s*:\s*/i, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase();
-    const cleanPwd = password.replace(/^password\s*:\s*/i, '').trim();
-
-    if (!clean) {
-      return { ok: false, error: 'Please enter your Staff Username or Staff Code.' };
-    }
-
-    const cleanAlphaNum = clean.replace(/[^a-z0-9]/g, '');
-
-    let staffMember = latestDb.staff.find((s) => {
-      const uname = (s.username || '').trim().toLowerCase();
-      const scode = (s.staffCode || '').trim().toLowerCase();
-      const scodeAlpha = scode.replace(/[^a-z0-9]/g, '');
-      const sname = (s.fullName || '').replace(/\s+/g, ' ').trim().toLowerCase();
-
-      return (
-        uname === clean ||
-        scode === clean ||
-        (cleanAlphaNum.length >= 3 && scodeAlpha === cleanAlphaNum) ||
-        sname === clean
-      );
-    });
-
-    // Fallback: unique first-name / last-name match when unambiguous
-    if (!staffMember) {
-      const tokenMatches = latestDb.staff.filter((s) =>
-        (s.fullName || '')
-          .trim()
-          .toLowerCase()
-          .split(/\s+/)
-          .some((part) => part === clean)
-      );
-      if (tokenMatches.length === 1) {
-        staffMember = tokenMatches[0];
+    try {
+      const res = await fetch('/api/auth/staff/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        staff?: Staff;
+        db?: Partial<PortalDatabase>;
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.token || !data.staff || !data.db) {
+        return { ok: false, error: data.error || 'Unable to sign in.' };
       }
+
+      const hydrated = hydrateDatabase(data.db);
+      authTokenRef.current = data.token;
+      pendingMutationRef.current = false;
+      setDbRaw(hydrated);
+      dbRef.current = hydrated;
+      lastSyncedStudentsRef.current = hydrated.students;
+      setSession({
+        role: 'staff',
+        staffId: data.staff.id,
+        displayName: data.staff.fullName,
+        impersonatedByAdmin: false,
+      });
+      setActivePage('subject-assess');
+      showToast(`Signed in as ${data.staff.fullName}`);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to connect to portal server. Please try again.' };
     }
-
-    if (!staffMember) {
-      return {
-        ok: false,
-        error:
-          latestDb.staff.length === 0
-            ? 'No staff accounts exist yet. Sign in as Administrator and employ staff under Admin Panel → Staff.'
-            : 'Staff account not found. Check your Staff Username or Staff Code.',
-      };
-    }
-
-    if ((staffMember.mode || 'Active').toLowerCase() !== 'active') {
-      return { ok: false, error: 'This staff account is currently inactive. Ask Admin to activate it.' };
-    }
-
-    const storedPwd = (staffMember.password || '').trim();
-    const storedHash = (staffMember.passwordHash || '').trim();
-
-    if (!storedPwd && !storedHash) {
-      return {
-        ok: false,
-        error: 'This staff account has no password set. Ask Admin to set one under Staff → Credentials & Password.',
-      };
-    }
-
-    let passwordMatches = Boolean(storedPwd && storedPwd === cleanPwd);
-    if (!passwordMatches && storedHash) {
-      const candidateHash = await hashPasswordSha256(cleanPwd);
-      passwordMatches = candidateHash === storedHash;
-    }
-
-    if (!passwordMatches) {
-      return { ok: false, error: 'Incorrect custom staff password.' };
-    }
-
-    setPendingInviteStaff(null);
-    setSession({
-      role: 'staff',
-      staffId: staffMember.id,
-      displayName: staffMember.fullName,
-      impersonatedByAdmin: false,
-    });
-    setActivePage('subject-assess');
-    showToast(`Signed in as ${staffMember.fullName}`);
-    return { ok: true };
   };
 
   const switchToStaffView = (staffId: string) => {
@@ -1007,8 +795,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const logout = () => {
+    authTokenRef.current = null;
+    pendingMutationRef.current = false;
     setSession(null);
     setActivePage('dashboard');
+    setDbRaw({
+      ...INITIAL_PORTAL_DATA,
+      schoolInfo: {
+        ...INITIAL_PORTAL_DATA.schoolInfo,
+        ...publicStatusRef.current.schoolInfo,
+      },
+    });
     try {
       localStorage.removeItem(ACTIVE_PAGE_STORAGE_KEY);
       if (typeof window !== 'undefined' && window.location.hash.startsWith('#page=')) {
@@ -1021,19 +818,66 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {
       // Ignore
     }
+    void fetchPublicStatus();
     showToast('Signed out of portal', 'info');
   };
 
-  const changeAdminPassword = (currentPwd: string, newPwd: string) => {
-    if (currentPwd !== db.adminPassword) {
-      return { ok: false, error: 'Current password is incorrect.' };
-    }
+  const changeAdminPassword = async (
+    currentPwd: string,
+    newPwd: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const token = authTokenRef.current;
+    if (!token) return { ok: false, error: 'Not signed in.' };
     if (newPwd.trim().length < 4) {
       return { ok: false, error: 'New password must be at least 4 characters.' };
     }
-    setDb((prev) => ({ ...prev, adminPassword: newPwd.trim() }));
-    showToast('Administrator password updated');
-    return { ok: true };
+    try {
+      const res = await fetch('/api/auth/admin/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ currentPassword: currentPwd, newPassword: newPwd.trim() }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Could not update password.' };
+      }
+      showToast('Administrator password updated');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to update password.' };
+    }
+  };
+
+  const changeStaffOwnPassword = async (
+    currentPwd: string,
+    newPwd: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const token = authTokenRef.current;
+    if (!token) return { ok: false, error: 'Not signed in.' };
+    if (newPwd.trim().length < 4) {
+      return { ok: false, error: 'Password must be at least 4 characters.' };
+    }
+    try {
+      const res = await fetch('/api/auth/staff/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ currentPassword: currentPwd, newPassword: newPwd.trim() }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Could not update password.' };
+      }
+      showToast('Staff password updated');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to update password.' };
+    }
   };
 
   // Students
@@ -1338,7 +1182,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateStaffPassword = (staffId: string, newPassword: string) => {
     setDb((prev) => ({
       ...prev,
-      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, password: newPassword } : s)),
+      staff: prev.staff.map((s) =>
+        s.id === staffId ? { ...s, password: newPassword, passwordHash: '' } : s
+      ),
     }));
     showToast('Staff custom password updated');
   };
@@ -2004,72 +1850,29 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const importDatabase = (data: PortalDatabase) => {
-    const prevSnapshot = lastSyncedDbRef.current;
     const hydrated = {
       ...hydrateDatabase(data),
       metaUpdatedAt: Date.now(),
     };
-    if (cloudAuthorizedRef.current) {
-      skipNextServerPushRef.current = true;
-      setDbRaw(hydrated);
-      dbRef.current = hydrated;
-      void pushDbToServer(hydrated);
-      syncQueueRef.current = syncQueueRef.current.then(async () => {
-        setCloudSyncing(true);
-        try {
-          await pushFullDatabaseToFirestore(hydrated, prevSnapshot);
-          lastSyncedDbRef.current = hydrated;
-          setLastCloudSyncAt(Date.now());
-        } catch (err) {
-          setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
-        } finally {
-          setCloudSyncing(false);
-        }
-      });
-    } else {
-      setDbRaw(hydrated);
-      dbRef.current = hydrated;
-      void pushDbToServer(hydrated);
-    }
+    setDb(hydrated);
     showToast('Portal database restored from backup');
   };
 
   const resetDemoData = () => {
-    const prevSnapshot = lastSyncedDbRef.current;
     const fresh: PortalDatabase = {
       ...INITIAL_PORTAL_DATA,
       metaUpdatedAt: Date.now(),
     };
-    skipNextServerPushRef.current = true;
-    setDbRaw(fresh);
-    dbRef.current = fresh;
-    void pushDbToServer(fresh);
-    if (cloudAuthorizedRef.current) {
-      syncQueueRef.current = syncQueueRef.current.then(async () => {
-        setCloudSyncing(true);
-        try {
-          await pushFullDatabaseToFirestore(fresh, prevSnapshot);
-          lastSyncedDbRef.current = fresh;
-          setLastCloudSyncAt(Date.now());
-        } catch (err) {
-          setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
-        } finally {
-          setCloudSyncing(false);
-        }
-      });
-    }
+    setDb(fresh);
     showToast('All portal data cleared', 'info');
   };
-
-  if (fatalCloudError) {
-    throw fatalCloudError;
-  }
 
   return (
     <PortalContext.Provider
       value={{
         db,
         session,
+        publicStatus,
         activePage,
         setActivePage,
         sidebarOpen,
@@ -2078,23 +1881,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setCommandPaletteOpen,
         toasts,
         showToast,
-        cloudAuthReady,
-        firebaseUser,
-        cloudAuthorized,
-        cloudSyncing,
-        cloudError,
-        lastCloudSyncAt,
-        connectCloudDatabase,
-        disconnectCloudDatabase,
+        setupAdminAccount,
         loginAsAdmin,
         loginAsStaff,
         refreshFromServer,
-        pendingInviteStaff,
-        clearPendingInviteStaff: () => setPendingInviteStaff(null),
         switchToStaffView,
         switchBackToAdmin,
         logout,
         changeAdminPassword,
+        changeStaffOwnPassword,
         currentStaff,
         admitStudent,
         updateStudent,

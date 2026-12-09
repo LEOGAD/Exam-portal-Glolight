@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Link2,
   Search,
   Trash2,
   UserPlus,
@@ -14,7 +13,6 @@ import {
 import { usePortal } from '../../../context/PortalContext';
 import { Staff } from '../../../types/portal';
 import { calculateAge } from '../../../utils/examEngine';
-import { buildStaffInviteUrl } from '../../../utils/portalSync';
 import { EmployStaffModal } from './EmployStaffModal';
 
 export const StaffPage: React.FC = () => {
@@ -375,19 +373,6 @@ export const StaffPage: React.FC = () => {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={async () => {
-                                        setOpenMenuId(null);
-                                        const url = await buildStaffInviteUrl(db, stf);
-                                        await navigator.clipboard?.writeText(url);
-                                        showToast(`Copied cross-browser Staff Portal Link for ${stf.fullName}`);
-                                      }}
-                                      className="w-full px-3 py-1.5 hover:bg-teal-50 text-teal-700 font-medium cursor-pointer flex items-center gap-1.5"
-                                    >
-                                      <Link2 className="h-3.5 w-3.5 shrink-0" />
-                                      Copy Staff Portal Link
-                                    </button>
-                                    <button
-                                      type="button"
                                       onClick={() => {
                                         setOpenMenuId(null);
                                         switchToStaffView(stf.id);
@@ -739,18 +724,6 @@ export const StaffPage: React.FC = () => {
                   className="text-xs font-semibold text-teal-600 hover:underline cursor-pointer"
                 >
                   Open Staff Portal →
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const url = await buildStaffInviteUrl(db, credModalStaff);
-                    await navigator.clipboard?.writeText(url);
-                    showToast(`Copied Staff Portal Link for ${credModalStaff.fullName}`);
-                  }}
-                  className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-100 cursor-pointer"
-                >
-                  <Link2 className="h-3 w-3" />
-                  Copy Login Link
                 </button>
               </div>
               <div className="flex gap-2">

@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { INITIAL_PORTAL_DATA } from '../data/seedData';
@@ -43,6 +44,18 @@ export interface AdminUserRecord {
   uid: string;
   email: string;
   label: string;
+}
+
+export interface StaffAccessRecord {
+  id: string;
+  staffId: string;
+  staffCode: string;
+  fullName: string;
+  username: string;
+  email: string;
+  status: 'ACADEMIC STAFF' | 'NON-ACADEMIC STAFF';
+  group: Staff['group'];
+  mode: 'Active' | 'Inactive';
 }
 
 const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]+$/;
@@ -147,6 +160,27 @@ function toProfilePayload(db: PortalDatabase) {
   };
 }
 
+function toSchoolPublicInfoPayload(db: PortalDatabase) {
+  const si = db.schoolInfo;
+  return {
+    name: clampNonEmpty(si.name, 200, INITIAL_PORTAL_DATA.schoolInfo.name),
+    address: clampStr(si.address, 400),
+    motto: clampStr(si.motto, 200),
+    phone: clampStr(si.phone, 40),
+    email: clampStr(si.email, 160),
+    branchName: clampStr(si.branchName, 160),
+    activeSession: clampNonEmpty(si.activeSession, 32, '2026/2027'),
+    activeTerm: si.activeTerm || '1st Term',
+    availableSessions: clampStringList(si.availableSessions, 30, 32),
+    nextTermBegins: clampStr(si.nextTermBegins, 32),
+    publishDeadline: clampStr(si.publishDeadline, 32),
+    resumptionNote: clampStr(si.resumptionNote, 1000),
+    logoUrl: clampStr(si.logoUrl || '', 150000),
+    stampUrl: clampStr(si.stampUrl || '', 150000),
+    syncedAt: serverTimestamp(),
+  };
+}
+
 function toAcademicPayload(db: PortalDatabase) {
   return {
     scoreSettings: db.scoreSettings,
@@ -213,6 +247,31 @@ function toStudentPayload(s: Student) {
   };
 }
 
+function toStudentRosterPayload(s: Student) {
+  const id = clampId(s.id, `stu-${Date.now()}`);
+  return {
+    id,
+    serialNumber: clampNonEmpty(s.serialNumber, 48, id),
+    lastName: clampNonEmpty(s.lastName, 80, 'STUDENT'),
+    firstName: clampNonEmpty(s.firstName, 80, 'NAME'),
+    otherName: clampStr(s.otherName, 80),
+    classId: clampId(s.classId, 'cls-default'),
+    subclass: clampStr(s.subclass || 'NONE', 40),
+    gender: s.gender === 'FEMALE' ? 'FEMALE' : 'MALE',
+    type: s.type === 'OLD' ? 'OLD' : 'NEW',
+    subjectIds: clampStringList(s.subjectIds, 100, 128),
+    excludedSubjectIds: clampStringList(s.excludedSubjectIds || [], 100, 128),
+    mode: s.mode === 'Suspended' ? 'Suspended' : 'Active',
+    resultSetting: s.resultSetting || {
+      exemptFromPosition: false,
+      holdResult: false,
+      specialNote: '',
+    },
+    admittedAt: clampStr(s.admittedAt, 32),
+    syncedAt: serverTimestamp(),
+  };
+}
+
 function toParentPayload(p: Parent) {
   const id = clampId(p.id, `par-${Date.now()}`);
   return {
@@ -248,6 +307,22 @@ function toStaffPayload(s: Staff) {
     qualification: clampStr(s.qualification, 160),
     mode: s.mode === 'Inactive' ? 'Inactive' : 'Active',
     employedAt: clampStr(s.employedAt, 32),
+    syncedAt: serverTimestamp(),
+  };
+}
+
+function toStaffAccessPayload(s: Staff) {
+  const id = clampId(s.id, `stf-${Date.now()}`);
+  return {
+    id,
+    staffId: id,
+    staffCode: clampNonEmpty(s.staffCode, 48, id),
+    fullName: clampNonEmpty(s.fullName, 140, 'STAFF'),
+    username: clampNonEmpty(s.username, 80, id),
+    email: clampStr((s.email || '').trim().toLowerCase(), 160),
+    status: s.status === 'NON-ACADEMIC STAFF' ? 'NON-ACADEMIC STAFF' : 'ACADEMIC STAFF',
+    group: s.group || 'BOTH',
+    mode: s.mode === 'Inactive' ? 'Inactive' : 'Active',
     syncedAt: serverTimestamp(),
   };
 }
@@ -476,14 +551,19 @@ async function fetchCollection<T>(colName: string, maxDocs = 500): Promise<T[]> 
 export async function loadPortalFromFirestore(): Promise<{
   exists: boolean;
   db: PortalDatabase | null;
+  needsDirectoryBackfill?: boolean;
 }> {
   let profileDocData: Record<string, unknown> | null = null;
+  let publicInfoDocData: Record<string, unknown> | null = null;
   let academicDocData: Record<string, unknown> | null = null;
 
   try {
     const configSnap = await getDocs(query(collection(firestore, 'schoolConfig'), limit(10)));
     for (const d of configSnap.docs) {
       if (d.id === 'profile') profileDocData = stripSyncedAt(d.data() as Record<string, unknown>);
+      if (d.id === 'publicInfo') {
+        publicInfoDocData = stripSyncedAt(d.data() as Record<string, unknown>);
+      }
       if (d.id === 'academic') academicDocData = stripSyncedAt(d.data() as Record<string, unknown>);
     }
   } catch (error) {
@@ -496,6 +576,8 @@ export async function loadPortalFromFirestore(): Promise<{
     students,
     parents,
     staff,
+    staffAccessList,
+    studentRosterSample,
     subjectAllocations,
     classTeacherAllocations,
     scoreSheetList,
@@ -514,6 +596,8 @@ export async function loadPortalFromFirestore(): Promise<{
     fetchCollection<Student>('students', 1000),
     fetchCollection<Parent>('parents', 1000),
     fetchCollection<Staff>('staff', 300),
+    fetchCollection<StaffAccessRecord>('staffAccess', 300),
+    fetchCollection<Student>('studentRosters', 1),
     fetchCollection<SubjectAllocation>('subjectAllocations', 500),
     fetchCollection<ClassTeacherAllocation>('classTeacherAllocations', 300),
     fetchCollection<SubjectScoreSheet>('scoreSheets', 1000),
@@ -627,7 +711,39 @@ export async function loadPortalFromFirestore(): Promise<{
     notifications,
   };
 
-  return { exists: true, db: assembled };
+  const needsDirectoryBackfill =
+    !publicInfoDocData ||
+    staffAccessList.length < staff.length ||
+    (students.length > 0 && studentRosterSample.length === 0);
+
+  return { exists: true, db: assembled, needsDirectoryBackfill };
+}
+
+export async function backfillStaffDirectoryCollections(targetDb: PortalDatabase): Promise<void> {
+  const validClassIds = new Set(targetDb.classes.map((c) => c.id));
+  const ops: PendingOp[] = [
+    {
+      type: 'set',
+      col: 'schoolConfig',
+      docId: 'publicInfo',
+      data: toSchoolPublicInfoPayload(targetDb),
+    },
+    ...targetDb.staff.map((s) => ({
+      type: 'set' as const,
+      col: 'staffAccess',
+      docId: clampId(s.id, s.id),
+      data: toStaffAccessPayload(s),
+    })),
+    ...targetDb.students
+      .filter((s) => validClassIds.has(s.classId))
+      .map((s) => ({
+        type: 'set' as const,
+        col: 'studentRosters',
+        docId: clampId(s.id, s.id),
+        data: toStudentRosterPayload(s),
+      })),
+  ];
+  await commitOpsInChunks(ops);
 }
 
 interface PendingOp {
@@ -753,6 +869,12 @@ export async function syncPortalChangesToFirestore(
       docId: 'profile',
       data: toProfilePayload(nextDb),
     });
+    stage1Ops.push({
+      type: 'set',
+      col: 'schoolConfig',
+      docId: 'publicInfo',
+      data: toSchoolPublicInfoPayload(nextDb),
+    });
   }
 
   if (
@@ -782,6 +904,7 @@ export async function syncPortalChangesToFirestore(
   }
   if (prevDb.staff !== nextDb.staff) {
     diffArrayCollection('staff', prevDb.staff, nextDb.staff, toStaffPayload, tmpOps1);
+    diffArrayCollection('staffAccess', prevDb.staff, nextDb.staff, toStaffAccessPayload, tmpOps1);
   }
 
   for (const op of tmpOps1) {
@@ -797,6 +920,13 @@ export async function syncPortalChangesToFirestore(
       prevDb.students,
       nextDb.students,
       toStudentPayload,
+      tmpOps2
+    );
+    diffArrayCollection(
+      'studentRosters',
+      prevDb.students,
+      nextDb.students,
+      toStudentRosterPayload,
       tmpOps2
     );
   }
@@ -925,6 +1055,7 @@ export async function pushFullDatabaseToFirestore(
 
   const stage1Ops: PendingOp[] = [
     { type: 'set', col: 'schoolConfig', docId: 'profile', data: toProfilePayload(targetDb) },
+    { type: 'set', col: 'schoolConfig', docId: 'publicInfo', data: toSchoolPublicInfoPayload(targetDb) },
     { type: 'set', col: 'schoolConfig', docId: 'academic', data: toAcademicPayload(targetDb) },
     ...targetDb.classes.map((c) => ({
       type: 'set' as const,
@@ -950,6 +1081,12 @@ export async function pushFullDatabaseToFirestore(
       docId: clampId(s.id, s.id),
       data: toStaffPayload(s),
     })),
+    ...targetDb.staff.map((s) => ({
+      type: 'set' as const,
+      col: 'staffAccess',
+      docId: clampId(s.id, s.id),
+      data: toStaffAccessPayload(s),
+    })),
   ];
 
   const stage2Ops: PendingOp[] = [
@@ -960,6 +1097,14 @@ export async function pushFullDatabaseToFirestore(
         col: 'students',
         docId: clampId(s.id, s.id),
         data: toStudentPayload(s),
+      })),
+    ...targetDb.students
+      .filter((s) => validClassIds.has(s.classId))
+      .map((s) => ({
+        type: 'set' as const,
+        col: 'studentRosters',
+        docId: clampId(s.id, s.id),
+        data: toStudentRosterPayload(s),
       })),
     ...targetDb.subjectAllocations
       .filter(
@@ -1051,7 +1196,9 @@ export async function pushFullDatabaseToFirestore(
     diffArrayCollection('subjects', existingDb.subjects, [], toSubjectPayload, cleanupOps);
     diffArrayCollection('parents', existingDb.parents, [], toParentPayload, cleanupOps);
     diffArrayCollection('staff', existingDb.staff, [], toStaffPayload, cleanupOps);
+    diffArrayCollection('staffAccess', existingDb.staff, [], toStaffAccessPayload, cleanupOps);
     diffArrayCollection('students', existingDb.students, [], toStudentPayload, cleanupOps);
+    diffArrayCollection('studentRosters', existingDb.students, [], toStudentRosterPayload, cleanupOps);
     diffArrayCollection(
       'subjectAllocations',
       existingDb.subjectAllocations,
@@ -1104,4 +1251,298 @@ export async function pushFullDatabaseToFirestore(
 
   await commitOpsInChunks(stage1Ops);
   await commitOpsInChunks(stage2Ops);
+}
+
+export async function checkAndBindStaffSession(
+  user: User | null
+): Promise<
+  | { ok: true; access: StaffAccessRecord }
+  | { ok: false; reason: 'unverified' | 'not_found' | 'inactive' }
+> {
+  if (!user || !user.emailVerified || !user.email) {
+    return { ok: false, reason: 'unverified' };
+  }
+  const cleanEmail = user.email.trim().toLowerCase();
+
+  let matchedDocs: StaffAccessRecord[] = [];
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'staffAccess'), where('email', '==', cleanEmail), limit(5))
+    );
+    matchedDocs = snap.docs.map(
+      (d) => stripSyncedAt(d.data() as Record<string, unknown>) as unknown as StaffAccessRecord
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'staffAccess');
+  }
+
+  if (matchedDocs.length === 0) {
+    return { ok: false, reason: 'not_found' };
+  }
+
+  const activeAccess = matchedDocs.find((m) => m.mode === 'Active');
+  if (!activeAccess) {
+    return { ok: false, reason: 'inactive' };
+  }
+
+  const sessionPath = `staffSessions/${user.uid}`;
+  try {
+    await setDoc(doc(firestore, 'staffSessions', user.uid), {
+      uid: user.uid,
+      staffId: activeAccess.staffId,
+      email: cleanEmail,
+      syncedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, sessionPath);
+  }
+
+  return { ok: true, access: activeAccess };
+}
+
+export async function loadStaffPortalFromFirestore(
+  access: StaffAccessRecord
+): Promise<PortalDatabase> {
+  let publicInfoDocData: Record<string, unknown> | null = null;
+  let academicDocData: Record<string, unknown> | null = null;
+
+  try {
+    const pubSnap = await getDoc(doc(firestore, 'schoolConfig', 'publicInfo'));
+    if (pubSnap.exists()) {
+      publicInfoDocData = stripSyncedAt(pubSnap.data() as Record<string, unknown>);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'schoolConfig/publicInfo');
+  }
+
+  try {
+    const acadSnap = await getDoc(doc(firestore, 'schoolConfig', 'academic'));
+    if (acadSnap.exists()) {
+      academicDocData = stripSyncedAt(acadSnap.data() as Record<string, unknown>);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'schoolConfig/academic');
+  }
+
+  const [
+    classes,
+    subjects,
+    rosterDocs,
+    staffAccessDocs,
+    subjectAllocations,
+    classTeacherAllocations,
+    scoreSheetList,
+    extraSheetList,
+    behaviourList,
+    remarkList,
+    generatedResultList,
+    posts,
+    cbtAssessments,
+  ] = await Promise.all([
+    fetchCollection<SchoolClass>('classes', 200),
+    fetchCollection<Subject>('subjects', 300),
+    fetchCollection<Record<string, unknown>>('studentRosters', 1000),
+    fetchCollection<StaffAccessRecord>('staffAccess', 300),
+    fetchCollection<SubjectAllocation>('subjectAllocations', 500),
+    fetchCollection<ClassTeacherAllocation>('classTeacherAllocations', 300),
+    fetchCollection<SubjectScoreSheet>('scoreSheets', 1000),
+    fetchCollection<ExtraScoreSheet>('extraSheets', 500),
+    fetchCollection<StudentBehaviourRecord>('behaviours', 1000),
+    fetchCollection<StudentRemarkRecord>('remarks', 1000),
+    fetchCollection<GeneratedClassResult>('generatedResults', 300),
+    fetchCollection<PortalPost>('posts', 200),
+    fetchCollection<CbtAssessment>('cbtAssessments', 200),
+  ]);
+
+  const toRecord = <T extends { key: string }>(items: T[]): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const item of items) {
+      if (item.key) out[item.key] = item;
+    }
+    return out;
+  };
+
+  const p = publicInfoDocData || {};
+  const a = academicDocData || {};
+
+  const students: Student[] = rosterDocs.map((r) => ({
+    id: String(r.id || ''),
+    serialNumber: String(r.serialNumber || ''),
+    lastName: String(r.lastName || ''),
+    firstName: String(r.firstName || ''),
+    otherName: String(r.otherName || ''),
+    classId: String(r.classId || ''),
+    subclass: String(r.subclass || 'NONE'),
+    email: '',
+    gender: r.gender === 'FEMALE' ? 'FEMALE' : 'MALE',
+    religion: 'CHRISTIANITY',
+    dateOfBirth: '',
+    type: r.type === 'OLD' ? 'OLD' : 'NEW',
+    passportUrl: '',
+    medicalInfo: '',
+    parentId: null,
+    subjectIds: Array.isArray(r.subjectIds) ? (r.subjectIds as string[]) : [],
+    excludedSubjectIds: Array.isArray(r.excludedSubjectIds)
+      ? (r.excludedSubjectIds as string[])
+      : [],
+    mode: r.mode === 'Suspended' ? 'Suspended' : 'Active',
+    resultSetting: (r.resultSetting as Student['resultSetting']) || {
+      exemptFromPosition: false,
+      holdResult: false,
+      specialNote: '',
+    },
+    admittedAt: String(r.admittedAt || ''),
+  }));
+
+  const staffListSource =
+    staffAccessDocs.length > 0 ? staffAccessDocs : [access];
+
+  const staff: Staff[] = staffListSource.map((sa) => ({
+    id: sa.staffId || sa.id,
+    staffCode: sa.staffCode,
+    fullName: sa.fullName,
+    username: sa.username,
+    password: '',
+    passwordHash: '',
+    email: sa.email,
+    phone: '',
+    status: sa.status,
+    group: sa.group,
+    gender: 'MALE',
+    dateOfBirth: '',
+    qualification: '',
+    mode: sa.mode,
+    employedAt: '',
+  }));
+
+  return {
+    ...INITIAL_PORTAL_DATA,
+    schoolInfo: {
+      ...INITIAL_PORTAL_DATA.schoolInfo,
+      name: (p.name as string) || INITIAL_PORTAL_DATA.schoolInfo.name,
+      address: typeof p.address === 'string' ? p.address : INITIAL_PORTAL_DATA.schoolInfo.address,
+      motto: typeof p.motto === 'string' ? p.motto : INITIAL_PORTAL_DATA.schoolInfo.motto,
+      phone: typeof p.phone === 'string' ? p.phone : INITIAL_PORTAL_DATA.schoolInfo.phone,
+      email: typeof p.email === 'string' ? p.email : INITIAL_PORTAL_DATA.schoolInfo.email,
+      branchName:
+        typeof p.branchName === 'string'
+          ? p.branchName
+          : INITIAL_PORTAL_DATA.schoolInfo.branchName,
+      activeSession:
+        (p.activeSession as string) || INITIAL_PORTAL_DATA.schoolInfo.activeSession,
+      activeTerm:
+        (p.activeTerm as PortalDatabase['schoolInfo']['activeTerm']) ||
+        INITIAL_PORTAL_DATA.schoolInfo.activeTerm,
+      availableSessions: Array.isArray(p.availableSessions)
+        ? (p.availableSessions as string[])
+        : INITIAL_PORTAL_DATA.schoolInfo.availableSessions,
+      nextTermBegins: typeof p.nextTermBegins === 'string' ? p.nextTermBegins : '',
+      publishDeadline: typeof p.publishDeadline === 'string' ? p.publishDeadline : '',
+      resumptionNote: typeof p.resumptionNote === 'string' ? p.resumptionNote : '',
+      logoUrl: typeof p.logoUrl === 'string' ? p.logoUrl : '',
+      stampUrl: typeof p.stampUrl === 'string' ? p.stampUrl : '',
+    },
+    scoreSettings: {
+      ...INITIAL_PORTAL_DATA.scoreSettings,
+      ...((a.scoreSettings as PortalDatabase['scoreSettings']) || {}),
+    },
+    gradeSettings: {
+      ...INITIAL_PORTAL_DATA.gradeSettings,
+      ...((a.gradeSettings as PortalDatabase['gradeSettings']) || {}),
+    },
+    staffSettings: {
+      ...INITIAL_PORTAL_DATA.staffSettings,
+      ...((a.staffSettings as PortalDatabase['staffSettings']) || {}),
+    },
+    headSettings: {
+      ...INITIAL_PORTAL_DATA.headSettings,
+      ...((a.headSettings as PortalDatabase['headSettings']) || {}),
+    },
+    classes,
+    subjects,
+    students,
+    parents: [],
+    staff,
+    subjectAllocations,
+    classTeacherAllocations,
+    scoreSheets: toRecord(scoreSheetList),
+    extraSheets: toRecord(extraSheetList),
+    behaviours: toRecord(behaviourList),
+    remarks: toRecord(remarkList),
+    generatedResults: toRecord(generatedResultList),
+    posts,
+    smsLogs: [],
+    admissionInquiries: [],
+    cbtAssessments,
+    notifications: [],
+  };
+}
+
+export async function syncStaffPortalChangesToFirestore(
+  prevDb: PortalDatabase | null,
+  nextDb: PortalDatabase
+): Promise<void> {
+  if (!prevDb) return;
+  const rawOps: PendingOp[] = [];
+
+  if (prevDb.scoreSheets !== nextDb.scoreSheets) {
+    diffRecordCollection(
+      'scoreSheets',
+      prevDb.scoreSheets,
+      nextDb.scoreSheets,
+      toScoreSheetPayload,
+      rawOps
+    );
+  }
+  if (prevDb.extraSheets !== nextDb.extraSheets) {
+    diffRecordCollection(
+      'extraSheets',
+      prevDb.extraSheets,
+      nextDb.extraSheets,
+      toExtraSheetPayload,
+      rawOps
+    );
+  }
+  if (prevDb.behaviours !== nextDb.behaviours) {
+    diffRecordCollection(
+      'behaviours',
+      prevDb.behaviours,
+      nextDb.behaviours,
+      toBehaviourPayload,
+      rawOps
+    );
+  }
+  if (prevDb.remarks !== nextDb.remarks) {
+    diffRecordCollection('remarks', prevDb.remarks, nextDb.remarks, toRemarkPayload, rawOps);
+  }
+  if (prevDb.cbtAssessments !== nextDb.cbtAssessments) {
+    diffArrayCollection(
+      'cbtAssessments',
+      prevDb.cbtAssessments,
+      nextDb.cbtAssessments,
+      toCbtPayload,
+      rawOps
+    );
+  }
+  if (prevDb.posts !== nextDb.posts) {
+    diffArrayCollection('posts', prevDb.posts, nextDb.posts, toPostPayload, rawOps);
+  }
+  if (prevDb.students !== nextDb.students) {
+    const prevMap = new Map(prevDb.students.map((s) => [s.id, s]));
+    for (const s of nextDb.students) {
+      const prevStu = prevMap.get(s.id);
+      if (prevStu && prevStu !== s) {
+        rawOps.push({
+          type: 'set',
+          col: 'studentRosters',
+          docId: clampId(s.id, s.id),
+          data: toStudentRosterPayload(s),
+        });
+      }
+    }
+  }
+
+  // Staff cannot delete scoreSheets/posts/cbt/students in rules
+  const allowedWriteOps = rawOps.filter((op) => op.type === 'set');
+  await commitOpsInChunks(allowedWriteOps);
 }

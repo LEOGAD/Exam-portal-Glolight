@@ -30,9 +30,20 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'gadimohleonard60@gmail.com' ||
+        request.auth.token.email.lower() == 'gadimohleonard60@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isActiveStaff() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/staffSessions/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/staffAccess/$(get(/databases/$(database)/documents/staffSessions/$(request.auth.uid)).data.staffId))
+        && get(/databases/$(database)/documents/staffAccess/$(get(/databases/$(database)/documents/staffSessions/$(request.auth.uid)).data.staffId)).data.mode == 'Active';
+    }
+
+    function isAdminOrStaff() {
+      return isAdmin() || isActiveStaff();
     }
 
     function isValidTerm(t) {
@@ -76,6 +87,36 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStaffAccess(data, staffId) {
+      return data.keys().hasAll([
+          'id', 'staffId', 'staffCode', 'fullName', 'username', 'email',
+          'status', 'group', 'mode', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'staffId', 'staffCode', 'fullName', 'username', 'email',
+          'status', 'group', 'mode', 'syncedAt'
+        ])
+        && data.id is string && data.id == staffId && isValidId(data.id)
+        && data.staffId is string && data.staffId == staffId && isValidId(data.staffId)
+        && data.staffCode is string && data.staffCode.size() >= 1 && data.staffCode.size() <= 48
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && data.status in ['ACADEMIC STAFF', 'NON-ACADEMIC STAFF']
+        && data.group in ['NURSERY', 'PRIMARY', 'SECONDARY', 'BOTH']
+        && data.mode in ['Active', 'Inactive']
+        && data.syncedAt == request.time;
+    }
+
+    function isValidStaffSession(data, uid) {
+      return data.keys().hasAll(['uid', 'staffId', 'email', 'syncedAt'])
+        && data.keys().hasOnly(['uid', 'staffId', 'email', 'syncedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && isValidId(data.staffId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.syncedAt == request.time;
+    }
+
     function isValidSchoolProfile(data) {
       return data.keys().hasAll([
           'adminUsername', 'adminPassword', 'smsUnits', 'name', 'address', 'motto',
@@ -92,6 +133,36 @@ service cloud.firestore {
         && data.adminUsername is string && data.adminUsername.size() >= 1 && data.adminUsername.size() <= 80
         && data.adminPassword is string && data.adminPassword.size() >= 4 && data.adminPassword.size() <= 120
         && data.smsUnits is int && data.smsUnits >= 0 && data.smsUnits <= 10000000
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.address is string && data.address.size() <= 400
+        && data.motto is string && data.motto.size() <= 200
+        && data.phone is string && data.phone.size() <= 40
+        && data.email is string && data.email.size() <= 160
+        && data.branchName is string && data.branchName.size() <= 160
+        && data.activeSession is string && data.activeSession.size() >= 4 && data.activeSession.size() <= 32
+        && isValidTerm(data.activeTerm)
+        && isValidStringList(data.availableSessions, 30)
+        && data.nextTermBegins is string && data.nextTermBegins.size() <= 32
+        && data.publishDeadline is string && data.publishDeadline.size() <= 32
+        && data.resumptionNote is string && data.resumptionNote.size() <= 1000
+        && data.logoUrl is string && data.logoUrl.size() <= 150000
+        && data.stampUrl is string && data.stampUrl.size() <= 150000
+        && data.syncedAt == request.time;
+    }
+
+    function isValidSchoolPublicInfo(data) {
+      return data.keys().hasAll([
+          'name', 'address', 'motto', 'phone', 'email', 'branchName',
+          'activeSession', 'activeTerm', 'availableSessions',
+          'nextTermBegins', 'publishDeadline', 'resumptionNote',
+          'logoUrl', 'stampUrl', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'address', 'motto', 'phone', 'email', 'branchName',
+          'activeSession', 'activeTerm', 'availableSessions',
+          'nextTermBegins', 'publishDeadline', 'resumptionNote',
+          'logoUrl', 'stampUrl', 'syncedAt'
+        ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
         && data.address is string && data.address.size() <= 400
         && data.motto is string && data.motto.size() <= 200
@@ -175,6 +246,34 @@ service cloud.firestore {
         && data.passportUrl is string && data.passportUrl.size() <= 150000
         && data.medicalInfo is string && data.medicalInfo.size() <= 500
         && (data.parentId == null || (data.parentId is string && isValidId(data.parentId)))
+        && isValidStringList(data.subjectIds, 100)
+        && isValidStringList(data.excludedSubjectIds, 100)
+        && data.mode in ['Active', 'Suspended']
+        && data.resultSetting is map && data.resultSetting.size() <= 10
+        && data.admittedAt is string && data.admittedAt.size() <= 32
+        && data.syncedAt == request.time;
+    }
+
+    function isValidStudentRoster(data, studentId) {
+      return data.keys().hasAll([
+          'id', 'serialNumber', 'lastName', 'firstName', 'otherName', 'classId',
+          'subclass', 'gender', 'type', 'subjectIds', 'excludedSubjectIds',
+          'mode', 'resultSetting', 'admittedAt', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'serialNumber', 'lastName', 'firstName', 'otherName', 'classId',
+          'subclass', 'gender', 'type', 'subjectIds', 'excludedSubjectIds',
+          'mode', 'resultSetting', 'admittedAt', 'syncedAt'
+        ])
+        && data.id is string && data.id == studentId && isValidId(data.id)
+        && data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 48
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.otherName is string && data.otherName.size() <= 80
+        && isValidId(data.classId)
+        && data.subclass is string && data.subclass.size() <= 40
+        && data.gender in ['MALE', 'FEMALE']
+        && data.type in ['NEW', 'OLD']
         && isValidStringList(data.subjectIds, 100)
         && isValidStringList(data.excludedSubjectIds, 100)
         && data.mode in ['Active', 'Suspended']
@@ -433,13 +532,57 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(uid) && isAdmin();
     }
 
-    // School configuration singletons ('profile' and 'academic')
+    // Non-secret Staff Directory for email-verified Staff Sign-In (no passwords/phones/DOB)
+    match /staffAccess/{staffId} {
+      allow get: if isVerified() && isValidId(staffId) && (
+        isAdmin() ||
+        isActiveStaff() ||
+        (existing().email != '' && existing().email.lower() == request.auth.token.email.lower())
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        isActiveStaff() ||
+        resource.data.email == request.auth.token.email.lower()
+      );
+      allow create: if isVerified() && isValidId(staffId) && isValidStaffAccess(incoming(), staffId) && isAdmin();
+      allow update: if isVerified()
+        && isValidId(staffId)
+        && isValidStaffAccess(incoming(), staffId)
+        && incoming().id == existing().id
+        && incoming().staffId == existing().staffId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'staffCode', 'fullName', 'username', 'email', 'status', 'group', 'mode', 'syncedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerified() && isValidId(staffId) && isAdmin();
+    }
+
+    // Staff UID session bindings (strictly verified against admin-authored staffAccess)
+    match /staffSessions/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isVerified()
+        && isValidId(uid)
+        && isValidStaffSession(incoming(), uid)
+        && request.auth.uid == uid
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && exists(/databases/$(database)/documents/staffAccess/$(incoming().staffId))
+        && get(/databases/$(database)/documents/staffAccess/$(incoming().staffId)).data.email.lower() == request.auth.token.email.lower()
+        && get(/databases/$(database)/documents/staffAccess/$(incoming().staffId)).data.mode == 'Active';
+      allow delete: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+    }
+
+    // School configuration singletons ('profile' is admin-only; 'publicInfo' and 'academic' readable by active staff)
     match /schoolConfig/{configId} {
-      allow get: if isVerified() && isValidId(configId) && isAdmin();
+      allow get: if isVerified() && isValidId(configId) && (
+        isAdmin() ||
+        ((configId == 'publicInfo' || configId == 'academic') && isActiveStaff())
+      );
       allow list: if isAdmin();
       allow create: if isVerified()
         && isValidId(configId)
         && ((configId == 'profile' && isValidSchoolProfile(incoming())) ||
+            (configId == 'publicInfo' && isValidSchoolPublicInfo(incoming())) ||
             (configId == 'academic' && isValidAcademicConfig(incoming())))
         && isAdmin();
       allow update: if isVerified()
@@ -452,6 +595,14 @@ service cloud.firestore {
                 'availableSessions', 'nextTermBegins', 'publishDeadline', 'resumptionNote',
                 'logoUrl', 'stampUrl', 'syncedAt'
               ]))
+            || (configId == 'publicInfo'
+              && isValidSchoolPublicInfo(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'address', 'motto', 'phone', 'email', 'branchName',
+                'activeSession', 'activeTerm', 'availableSessions',
+                'nextTermBegins', 'publishDeadline', 'resumptionNote',
+                'logoUrl', 'stampUrl', 'syncedAt'
+              ]))
             || (configId == 'academic'
               && isValidAcademicConfig(incoming())
               && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -462,8 +613,8 @@ service cloud.firestore {
     }
 
     match /classes/{classId} {
-      allow get: if isVerified() && isValidId(classId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isVerified() && isValidId(classId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
       allow create: if isVerified() && isValidId(classId) && isValidSchoolClass(incoming(), classId) && isAdmin();
       allow update: if isVerified()
         && isValidId(classId)
@@ -477,8 +628,8 @@ service cloud.firestore {
     }
 
     match /subjects/{subjectId} {
-      allow get: if isVerified() && isValidId(subjectId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isVerified() && isValidId(subjectId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
       allow create: if isVerified() && isValidId(subjectId) && isValidSubject(incoming(), subjectId) && isAdmin();
       allow update: if isVerified()
         && isValidId(subjectId)
@@ -491,6 +642,7 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(subjectId) && isAdmin();
     }
 
+    // Full student records with PII (Admin only)
     match /students/{studentId} {
       allow get: if isVerified() && isValidId(studentId) && isAdmin();
       allow list: if isAdmin();
@@ -511,6 +663,29 @@ service cloud.firestore {
           'mode', 'resultSetting', 'syncedAt'
         ])
         && isAdmin();
+      allow delete: if isVerified() && isValidId(studentId) && isAdmin();
+    }
+
+    // Non-PII student roster for active staff (Tier 2 may update student subject opt-outs)
+    match /studentRosters/{studentId} {
+      allow get: if isVerified() && isValidId(studentId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified()
+        && isValidId(studentId)
+        && isValidStudentRoster(incoming(), studentId)
+        && isAdmin()
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId));
+      allow update: if isVerified()
+        && isValidId(studentId)
+        && isValidStudentRoster(incoming(), studentId)
+        && incoming().id == existing().id
+        && incoming().admittedAt == existing().admittedAt
+        && (
+          isAdmin() ||
+          (isActiveStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'subjectIds', 'excludedSubjectIds', 'syncedAt'
+          ]))
+        );
       allow delete: if isVerified() && isValidId(studentId) && isAdmin();
     }
 
@@ -549,8 +724,8 @@ service cloud.firestore {
     }
 
     match /subjectAllocations/{allocationId} {
-      allow get: if isVerified() && isValidId(allocationId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isVerified() && isValidId(allocationId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
       allow create: if isVerified()
         && isValidId(allocationId)
         && isValidSubjectAllocation(incoming(), allocationId)
@@ -568,8 +743,8 @@ service cloud.firestore {
     }
 
     match /classTeacherAllocations/{allocationId} {
-      allow get: if isVerified() && isValidId(allocationId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isVerified() && isValidId(allocationId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
       allow create: if isVerified()
         && isValidId(allocationId)
         && isValidClassTeacherAllocation(incoming(), allocationId)
@@ -586,9 +761,9 @@ service cloud.firestore {
     }
 
     match /scoreSheets/{sheetId} {
-      allow get: if isVerified() && isValidId(sheetId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(sheetId) && isValidScoreSheet(incoming()) && isAdmin();
+      allow get: if isVerified() && isValidId(sheetId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified() && isValidId(sheetId) && isValidScoreSheet(incoming()) && isAdminOrStaff();
       allow update: if isVerified()
         && isValidId(sheetId)
         && isValidScoreSheet(incoming())
@@ -598,14 +773,14 @@ service cloud.firestore {
         && incoming().classId == existing().classId
         && incoming().subjectId == existing().subjectId
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedBy', 'updatedAt', 'scores', 'syncedAt'])
-        && isAdmin();
+        && isAdminOrStaff();
       allow delete: if isVerified() && isValidId(sheetId) && isAdmin();
     }
 
     match /extraSheets/{sheetId} {
-      allow get: if isVerified() && isValidId(sheetId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(sheetId) && isValidExtraSheet(incoming()) && isAdmin();
+      allow get: if isVerified() && isValidId(sheetId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified() && isValidId(sheetId) && isValidExtraSheet(incoming()) && isAdminOrStaff();
       allow update: if isVerified()
         && isValidId(sheetId)
         && isValidExtraSheet(incoming())
@@ -615,39 +790,39 @@ service cloud.firestore {
         && incoming().classId == existing().classId
         && incoming().subjectId == existing().subjectId
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'maxScore', 'scores', 'updatedAt', 'syncedAt'])
-        && isAdmin();
+        && isAdminOrStaff();
       allow delete: if isVerified() && isValidId(sheetId) && isAdmin();
     }
 
     match /behaviours/{recordId} {
-      allow get: if isVerified() && isValidId(recordId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(recordId) && isValidBehaviour(incoming()) && isAdmin();
+      allow get: if isVerified() && isValidId(recordId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified() && isValidId(recordId) && isValidBehaviour(incoming()) && isAdminOrStaff();
       allow update: if isVerified()
         && isValidId(recordId)
         && isValidBehaviour(incoming())
         && incoming().key == existing().key
         && incoming().diff(existing()).affectedKeys().hasOnly(['daysOpened', 'daysPresent', 'traits', 'affective', 'psychomotor', 'syncedAt'])
-        && isAdmin();
+        && isAdminOrStaff();
       allow delete: if isVerified() && isValidId(recordId) && isAdmin();
     }
 
     match /remarks/{recordId} {
-      allow get: if isVerified() && isValidId(recordId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(recordId) && isValidRemark(incoming()) && isAdmin();
+      allow get: if isVerified() && isValidId(recordId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified() && isValidId(recordId) && isValidRemark(incoming()) && isAdminOrStaff();
       allow update: if isVerified()
         && isValidId(recordId)
         && isValidRemark(incoming())
         && incoming().key == existing().key
         && incoming().diff(existing()).affectedKeys().hasOnly(['classTeacherRemark', 'headTeacherRemark', 'syncedAt'])
-        && isAdmin();
+        && isAdminOrStaff();
       allow delete: if isVerified() && isValidId(recordId) && isAdmin();
     }
 
     match /generatedResults/{resultId} {
-      allow get: if isVerified() && isValidId(resultId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isVerified() && isValidId(resultId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
       allow create: if isVerified() && isValidId(resultId) && isValidGeneratedResult(incoming()) && isAdmin();
       allow update: if isVerified()
         && isValidId(resultId)
@@ -663,16 +838,18 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow get: if isVerified() && isValidId(postId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(postId) && isValidPost(incoming(), postId) && isAdmin();
+      allow get: if isVerified() && isValidId(postId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified() && isValidId(postId) && isValidPost(incoming(), postId) && isAdminOrStaff();
       allow update: if isVerified()
         && isValidId(postId)
         && isValidPost(incoming(), postId)
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'audience', 'author', 'likes', 'syncedAt'])
-        && isAdmin();
+        && (
+          isAdmin() ||
+          (isActiveStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'syncedAt']))
+        );
       allow delete: if isVerified() && isValidId(postId) && isAdmin();
     }
 
@@ -702,9 +879,9 @@ service cloud.firestore {
     }
 
     match /cbtAssessments/{cbtId} {
-      allow get: if isVerified() && isValidId(cbtId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(cbtId) && isValidCbtAssessment(incoming(), cbtId) && isAdmin();
+      allow get: if isVerified() && isValidId(cbtId) && isAdminOrStaff();
+      allow list: if isAdminOrStaff();
+      allow create: if isVerified() && isValidId(cbtId) && isValidCbtAssessment(incoming(), cbtId) && isAdminOrStaff();
       allow update: if isVerified()
         && isValidId(cbtId)
         && isValidCbtAssessment(incoming(), cbtId)
@@ -712,7 +889,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'classId', 'subjectId', 'durationMinutes', 'status', 'questions', 'syncedAt'
         ])
-        && isAdmin();
+        && isAdminOrStaff();
       allow delete: if isVerified() && isValidId(cbtId) && isAdmin();
     }
 

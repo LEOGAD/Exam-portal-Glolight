@@ -126,9 +126,11 @@ const PortalShell: React.FC = () => {
               <strong className="font-semibold text-slate-600">Glolight by Leo</strong> · School Exam &amp; Result Portal
             </span>
             <span>
-              {cloudAuthorized
-                ? 'Synced with Cloud Firestore Database'
-                : 'Local session mode — connect Cloud Database in Settings or Sign-In'}
+              {session.role === 'staff'
+                ? 'Academic Staff Workspace'
+                : cloudAuthorized
+                  ? 'Synced with Cloud Firestore Database'
+                  : 'Local session mode — connect Cloud Database in Settings or Sign-In'}
             </span>
           </footer>
         </main>

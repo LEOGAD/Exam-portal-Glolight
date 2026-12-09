@@ -621,6 +621,83 @@ export function getStudentHeadProfile(
   };
 }
 
+export const DEFAULT_CLASS_TEACHER_REMARK_BRACKETS = [
+  {
+    minAvg: 80,
+    maxAvg: 100,
+    remark: 'Excellent performance, keep up the outstanding work.',
+  },
+  {
+    minAvg: 70,
+    maxAvg: 79.99,
+    remark: 'Very impressive performance, keep striving for the best.',
+  },
+  {
+    minAvg: 60,
+    maxAvg: 69.99,
+    remark: 'Impressive. Keep working hard for greater success.',
+  },
+  {
+    minAvg: 50,
+    maxAvg: 59.99,
+    remark: 'Encouraging performance. Put in more effort to improve.',
+  },
+  {
+    minAvg: 0,
+    maxAvg: 49.99,
+    remark: 'Fair. You need to work much harder, pay attention in class, and practice regularly.',
+  },
+];
+
+export function resolveRemarkFromBrackets(
+  average: number,
+  brackets: { minAvg: number; maxAvg: number; remark: string }[]
+): string {
+  if (!Array.isArray(brackets) || brackets.length === 0) return '';
+  const exact = brackets.find((b) => average >= b.minAvg && average <= b.maxAvg);
+  if (exact) return exact.remark;
+  const floored = Math.floor(average);
+  const floorMatch = brackets.find((b) => floored >= b.minAvg && floored <= b.maxAvg);
+  if (floorMatch) return floorMatch.remark;
+  const rounded = Math.round(average);
+  return brackets.find((b) => rounded >= b.minAvg && rounded <= b.maxAvg)?.remark || '';
+}
+
+export function resolveHeadTeacherRemark(
+  average: number,
+  subjectsWithScores: number,
+  manualRemark: string | undefined,
+  headSettings: {
+    autoGenerateHeadRemark: boolean;
+    remarkBrackets: { minAvg: number; maxAvg: number; remark: string }[];
+  }
+): string {
+  if (manualRemark && manualRemark.trim()) return manualRemark;
+  if (!headSettings.autoGenerateHeadRemark || subjectsWithScores === 0) return '';
+  return resolveRemarkFromBrackets(average, headSettings.remarkBrackets);
+}
+
+export function resolveClassTeacherRemark(
+  average: number,
+  subjectsWithScores: number,
+  manualRemark: string | undefined,
+  headSettings: {
+    autoGenerateClassTeacherRemark?: boolean;
+    classTeacherRemarkBrackets?: { minAvg: number; maxAvg: number; remark: string }[];
+  }
+): string {
+  if (manualRemark && manualRemark.trim()) return manualRemark;
+  if (headSettings.autoGenerateClassTeacherRemark === false || subjectsWithScores === 0) {
+    return '';
+  }
+  const brackets =
+    headSettings.classTeacherRemarkBrackets &&
+    headSettings.classTeacherRemarkBrackets.length > 0
+      ? headSettings.classTeacherRemarkBrackets
+      : DEFAULT_CLASS_TEACHER_REMARK_BRACKETS;
+  return resolveRemarkFromBrackets(average, brackets);
+}
+
 export interface AnnualSubjectLine {
   subjectId: string;
   subjectName: string;

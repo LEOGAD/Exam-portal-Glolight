@@ -28,6 +28,8 @@ import {
   getStudentFullName,
   getStudentHeadProfile,
   makeStudentTermKey,
+  resolveClassTeacherRemark,
+  resolveHeadTeacherRemark,
 } from '../../../utils/examEngine';
 
 export const ResultModeTabs: React.FC = () => {
@@ -190,14 +192,32 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
     [classSummary.schoolClass, db.headSettings]
   );
 
-  const autoHeadRemark = useMemo(() => {
-    if (remark?.headTeacherRemark) return remark.headTeacherRemark;
-    if (!db.headSettings.autoGenerateHeadRemark || studentResult.subjectsWithScores === 0) return '';
-    const bracket = db.headSettings.remarkBrackets.find(
-      (b) => studentResult.average >= b.minAvg && studentResult.average <= b.maxAvg
-    );
-    return bracket?.remark || '';
-  }, [remark?.headTeacherRemark, db.headSettings, studentResult.average, studentResult.subjectsWithScores]);
+  const autoHeadRemark = useMemo(
+    () =>
+      resolveHeadTeacherRemark(
+        studentResult.average,
+        studentResult.subjectsWithScores,
+        remark?.headTeacherRemark,
+        db.headSettings
+      ),
+    [remark?.headTeacherRemark, db.headSettings, studentResult.average, studentResult.subjectsWithScores]
+  );
+
+  const autoClassTeacherRemark = useMemo(
+    () =>
+      resolveClassTeacherRemark(
+        studentResult.average,
+        studentResult.subjectsWithScores,
+        remark?.classTeacherRemark,
+        db.headSettings
+      ),
+    [
+      remark?.classTeacherRemark,
+      db.headSettings,
+      studentResult.average,
+      studentResult.subjectsWithScores,
+    ]
+  );
 
   const classTeacher =
     db.classTeacherAllocations.find(
@@ -536,7 +556,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           </div>
           <div className="border-b border-slate-400 pb-1.5">
             <span className="font-bold">Class Teacher&apos;s Comment: </span>
-            <span className="uppercase">{remark?.classTeacherRemark || ''}</span>
+            <span className="uppercase">{autoClassTeacherRemark || ''}</span>
           </div>
         </div>
 

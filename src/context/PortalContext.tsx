@@ -249,6 +249,17 @@ function hydrateDatabase(
     ...rest,
     adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
     smsUnits: migratedSmsUnits,
+    headSettings: {
+      ...INITIAL_PORTAL_DATA.headSettings,
+      ...(rest.headSettings || {}),
+      autoGenerateClassTeacherRemark:
+        rest.headSettings?.autoGenerateClassTeacherRemark ?? true,
+      classTeacherRemarkBrackets:
+        rest.headSettings?.classTeacherRemarkBrackets &&
+        rest.headSettings.classTeacherRemarkBrackets.length > 0
+          ? rest.headSettings.classTeacherRemarkBrackets
+          : INITIAL_PORTAL_DATA.headSettings.classTeacherRemarkBrackets,
+    },
   };
 }
 

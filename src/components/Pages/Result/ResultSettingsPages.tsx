@@ -10,10 +10,13 @@ import {
 } from '../../../types/portal';
 import {
   computeClassResults,
+  DEFAULT_CLASS_TEACHER_REMARK_BRACKETS,
   getStudentFullName,
   isClassResultGenerated,
   makeSheetKey,
   makeStudentTermKey,
+  resolveClassTeacherRemark,
+  resolveHeadTeacherRemark,
 } from '../../../utils/examEngine';
 import { readResizedImageDataUrl } from '../../../utils/portalSync';
 
@@ -481,6 +484,12 @@ export const SchoolHeadSettingPage: React.FC = () => {
     nurseryHead: db.headSettings.nurseryHead || { headName: '', headTitle: 'Head of Nursery', signatureText: '' },
     primaryHead: db.headSettings.primaryHead || { headName: '', headTitle: 'Head Teacher (Primary)', signatureText: '' },
     secondaryHead: db.headSettings.secondaryHead || { headName: '', headTitle: 'Principal (Secondary)', signatureText: '' },
+    autoGenerateClassTeacherRemark: db.headSettings.autoGenerateClassTeacherRemark ?? true,
+    classTeacherRemarkBrackets:
+      db.headSettings.classTeacherRemarkBrackets &&
+      db.headSettings.classTeacherRemarkBrackets.length > 0
+        ? db.headSettings.classTeacherRemarkBrackets
+        : DEFAULT_CLASS_TEACHER_REMARK_BRACKETS,
   });
 
   const handleStampUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -709,7 +718,7 @@ export const SchoolHeadSettingPage: React.FC = () => {
         </div>
 
         <div className="space-y-2 pt-2">
-          <p className="font-bold text-slate-800">Automatic Remark Brackets</p>
+          <p className="font-bold text-slate-800">Head Teacher Automatic Remark Brackets</p>
           {form.remarkBrackets.map((b, idx) => (
             <div key={idx} className="grid grid-cols-12 gap-2 items-center tabular-nums">
               <input
@@ -738,6 +747,68 @@ export const SchoolHeadSettingPage: React.FC = () => {
                   const next = [...form.remarkBrackets];
                   next[idx] = { ...b, remark: e.target.value };
                   setForm({ ...form, remarkBrackets: next });
+                }}
+                className="col-span-8 rounded border border-slate-200 px-3 py-1.5"
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="space-y-3 border-t border-slate-200 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.autoGenerateClassTeacherRemark}
+                onChange={(e) =>
+                  setForm({ ...form, autoGenerateClassTeacherRemark: e.target.checked })
+                }
+                className="h-4 w-4 text-teal-600"
+              />
+              Auto-assign Class Teacher Remark by Average Bracket
+            </label>
+            <button
+              type="button"
+              onClick={() =>
+                setForm({
+                  ...form,
+                  classTeacherRemarkBrackets: DEFAULT_CLASS_TEACHER_REMARK_BRACKETS,
+                })
+              }
+              className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              Reset Class Teacher Defaults
+            </button>
+          </div>
+          <p className="font-bold text-slate-800">Class Teacher Automatic Remark Brackets</p>
+          {form.classTeacherRemarkBrackets.map((b, idx) => (
+            <div key={idx} className="grid grid-cols-12 gap-2 items-center tabular-nums">
+              <input
+                type="number"
+                value={b.minAvg}
+                onChange={(e) => {
+                  const next = [...form.classTeacherRemarkBrackets];
+                  next[idx] = { ...b, minAvg: Number(e.target.value) };
+                  setForm({ ...form, classTeacherRemarkBrackets: next });
+                }}
+                className="col-span-2 rounded border border-slate-200 px-2 py-1.5 text-center"
+              />
+              <input
+                type="number"
+                value={b.maxAvg}
+                onChange={(e) => {
+                  const next = [...form.classTeacherRemarkBrackets];
+                  next[idx] = { ...b, maxAvg: Number(e.target.value) };
+                  setForm({ ...form, classTeacherRemarkBrackets: next });
+                }}
+                className="col-span-2 rounded border border-slate-200 px-2 py-1.5 text-center"
+              />
+              <input
+                value={b.remark}
+                onChange={(e) => {
+                  const next = [...form.classTeacherRemarkBrackets];
+                  next[idx] = { ...b, remark: e.target.value };
+                  setForm({ ...form, classTeacherRemarkBrackets: next });
                 }}
                 className="col-span-8 rounded border border-slate-200 px-3 py-1.5"
               />
@@ -1381,12 +1452,30 @@ export const RemarkResultPage: React.FC = () => {
     Record<string, { classTeacherRemark: string; headTeacherRemark: string }>
   >({});
 
+  const classSummary = useMemo(
+    () => (classId ? computeClassResults(db, activeSession, activeTerm, classId) : null),
+    [db, activeSession, activeTerm, classId]
+  );
+
+  const studentResultMap = useMemo(() => {
+    const map = new Map<string, { average: number; subjectsWithScores: number }>();
+    if (classSummary) {
+      for (const r of classSummary.studentResults) {
+        map.set(r.student.id, {
+          average: r.average,
+          subjectsWithScores: r.subjectsWithScores,
+        });
+      }
+    }
+    return map;
+  }, [classSummary]);
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="font-display text-xl font-bold text-slate-800">A-Remark Result</h1>
         <p className="mt-0.5 text-xs text-slate-500">
-          Enter or update Class Teacher and Head Teacher remarks per student.
+          Class Teacher and Head Teacher remarks are auto-generated from student averages. Leave a box blank to use the automated remark, or enter a custom remark to manually edit it.
         </p>
       </div>
 
@@ -1452,16 +1541,41 @@ export const RemarkResultPage: React.FC = () => {
               classTeacherRemark: saved?.classTeacherRemark || '',
               headTeacherRemark: saved?.headTeacherRemark || '',
             };
+            const stats = studentResultMap.get(stu.id);
+            const avg = stats?.average || 0;
+            const subsScored = stats?.subjectsWithScores || 0;
+            const autoClassRemark = resolveClassTeacherRemark(
+              avg,
+              subsScored,
+              '',
+              db.headSettings
+            );
+            const autoHeadRemark = resolveHeadTeacherRemark(
+              avg,
+              subsScored,
+              '',
+              db.headSettings
+            );
+            const hasManualClass = Boolean(current.classTeacherRemark.trim());
+            const hasManualHead = Boolean(current.headTeacherRemark.trim());
+
             return (
               <div
                 key={stu.id}
                 className="rounded-lg border border-slate-200 p-4 space-y-3 text-xs"
               >
-                <div className="flex items-center justify-between">
-                  <strong className="text-slate-800">
-                    {getStudentFullName(stu)}{' '}
-                    <span className="font-mono text-slate-400">({stu.serialNumber})</span>
-                  </strong>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-slate-800">
+                      {getStudentFullName(stu)}{' '}
+                      <span className="font-mono text-slate-400">({stu.serialNumber})</span>
+                    </strong>
+                    {subsScored > 0 && (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 tabular-nums">
+                        Avg: {avg}%
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     disabled={isClassGenerated}
@@ -1474,30 +1588,88 @@ export const RemarkResultPage: React.FC = () => {
                   </button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    disabled={isClassGenerated}
-                    value={current.classTeacherRemark}
-                    onChange={(e) =>
-                      setDrafts((p) => ({
-                        ...p,
-                        [stu.id]: { ...current, classTeacherRemark: e.target.value },
-                      }))
-                    }
-                    placeholder="Class Teacher's Remark..."
-                    className="rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500"
-                  />
-                  <input
-                    disabled={isClassGenerated}
-                    value={current.headTeacherRemark}
-                    onChange={(e) =>
-                      setDrafts((p) => ({
-                        ...p,
-                        [stu.id]: { ...current, headTeacherRemark: e.target.value },
-                      }))
-                    }
-                    placeholder="Head Teacher's Remark (optional override)..."
-                    className="rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500"
-                  />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-600">
+                        Class Teacher&apos;s Remark
+                      </span>
+                      {hasManualClass ? (
+                        <button
+                          type="button"
+                          disabled={isClassGenerated}
+                          onClick={() => {
+                            const updated = { ...current, classTeacherRemark: '' };
+                            setDrafts((p) => ({ ...p, [stu.id]: updated }));
+                            saveStudentRemark(activeSession, activeTerm, stu.id, updated);
+                          }}
+                          className="text-[11px] font-semibold text-teal-700 hover:underline disabled:opacity-45 cursor-pointer"
+                        >
+                          Reset to Auto
+                        </button>
+                      ) : autoClassRemark ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-teal-700">
+                          Auto Active
+                        </span>
+                      ) : null}
+                    </div>
+                    <input
+                      disabled={isClassGenerated}
+                      value={current.classTeacherRemark}
+                      onChange={(e) =>
+                        setDrafts((p) => ({
+                          ...p,
+                          [stu.id]: { ...current, classTeacherRemark: e.target.value },
+                        }))
+                      }
+                      placeholder={
+                        autoClassRemark
+                          ? `Auto: ${autoClassRemark}`
+                          : "Class Teacher's Remark (optional override)..."
+                      }
+                      className="w-full rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-600">
+                        Head Teacher&apos;s Remark
+                      </span>
+                      {hasManualHead ? (
+                        <button
+                          type="button"
+                          disabled={isClassGenerated}
+                          onClick={() => {
+                            const updated = { ...current, headTeacherRemark: '' };
+                            setDrafts((p) => ({ ...p, [stu.id]: updated }));
+                            saveStudentRemark(activeSession, activeTerm, stu.id, updated);
+                          }}
+                          className="text-[11px] font-semibold text-teal-700 hover:underline disabled:opacity-45 cursor-pointer"
+                        >
+                          Reset to Auto
+                        </button>
+                      ) : autoHeadRemark ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-teal-700">
+                          Auto Active
+                        </span>
+                      ) : null}
+                    </div>
+                    <input
+                      disabled={isClassGenerated}
+                      value={current.headTeacherRemark}
+                      onChange={(e) =>
+                        setDrafts((p) => ({
+                          ...p,
+                          [stu.id]: { ...current, headTeacherRemark: e.target.value },
+                        }))
+                      }
+                      placeholder={
+                        autoHeadRemark
+                          ? `Auto: ${autoHeadRemark}`
+                          : "Head Teacher's Remark (optional override)..."
+                      }
+                      className="w-full rounded border border-slate-200 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500"
+                    />
+                  </div>
                 </div>
               </div>
             );

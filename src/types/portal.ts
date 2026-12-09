@@ -286,6 +286,12 @@ export interface HeadProfile {
   signatureText: string;
 }
 
+export interface RemarkBracket {
+  minAvg: number;
+  maxAvg: number;
+  remark: string;
+}
+
 export interface SchoolHeadSettings {
   nurseryHead: HeadProfile;
   primaryHead: HeadProfile;
@@ -294,11 +300,9 @@ export interface SchoolHeadSettings {
   headTitle: string;
   signatureText: string;
   autoGenerateHeadRemark: boolean;
-  remarkBrackets: {
-    minAvg: number;
-    maxAvg: number;
-    remark: string;
-  }[];
+  remarkBrackets: RemarkBracket[];
+  autoGenerateClassTeacherRemark?: boolean;
+  classTeacherRemarkBrackets?: RemarkBracket[];
 }
 
 export interface PortalPost {

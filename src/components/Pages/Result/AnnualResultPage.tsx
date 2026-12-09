@@ -20,6 +20,8 @@ import {
   getStudentFullName,
   getStudentHeadProfile,
   makeStudentTermKey,
+  resolveClassTeacherRemark,
+  resolveHeadTeacherRemark,
 } from '../../../utils/examEngine';
 import { ResultModeTabs, SchoolCrestSvg, SchoolStampSvg } from './CheckResultPage';
 
@@ -47,19 +49,37 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
     [annualSummary.schoolClass, db.headSettings]
   );
 
-  const autoHeadRemark = useMemo(() => {
-    if (remark?.headTeacherRemark) return remark.headTeacherRemark;
-    if (!db.headSettings.autoGenerateHeadRemark || studentResult.subjectsWithScores === 0) return '';
-    const bracket = db.headSettings.remarkBrackets.find(
-      (b) => studentResult.annualAverage >= b.minAvg && studentResult.annualAverage <= b.maxAvg
-    );
-    return bracket?.remark || '';
-  }, [
-    remark?.headTeacherRemark,
-    db.headSettings,
-    studentResult.annualAverage,
-    studentResult.subjectsWithScores,
-  ]);
+  const autoHeadRemark = useMemo(
+    () =>
+      resolveHeadTeacherRemark(
+        studentResult.annualAverage,
+        studentResult.subjectsWithScores,
+        remark?.headTeacherRemark,
+        db.headSettings
+      ),
+    [
+      remark?.headTeacherRemark,
+      db.headSettings,
+      studentResult.annualAverage,
+      studentResult.subjectsWithScores,
+    ]
+  );
+
+  const autoClassTeacherRemark = useMemo(
+    () =>
+      resolveClassTeacherRemark(
+        studentResult.annualAverage,
+        studentResult.subjectsWithScores,
+        remark?.classTeacherRemark,
+        db.headSettings
+      ),
+    [
+      remark?.classTeacherRemark,
+      db.headSettings,
+      studentResult.annualAverage,
+      studentResult.subjectsWithScores,
+    ]
+  );
 
   const classTeacher =
     db.classTeacherAllocations.find(
@@ -372,7 +392,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
           </div>
           <div className="border-b border-slate-400 pb-1.5">
             <span className="font-bold">Class Teacher&apos;s Comment: </span>
-            <span className="uppercase">{remark?.classTeacherRemark || ''}</span>
+            <span className="uppercase">{autoClassTeacherRemark || ''}</span>
           </div>
         </div>
 

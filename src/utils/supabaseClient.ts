@@ -205,65 +205,6 @@ export async function savePortalDbToSupabase(
   const updatedAtIso = new Date().toISOString();
 
   try {
-    if (expectedUpdatedAt > 0) {
-      const { data: updatedRows, error: updateErr } = await withTimeout(
-        sb
-          .from(PORTAL_TABLE)
-          .update({
-            data: payloadDb,
-            updated_at: nextUpdatedAt,
-            updated_at_iso: updatedAtIso,
-          })
-          .eq('id', PORTAL_ROW_ID)
-          .eq('updated_at', expectedUpdatedAt)
-          .select('updated_at'),
-        WRITE_TIMEOUT_MS,
-        'Saving portal database'
-      );
-
-      if (updateErr) {
-        return { ok: false, error: updateErr.message };
-      }
-
-      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
-        return { ok: true, updatedAtNum: nextUpdatedAt };
-      }
-
-      // 0 rows matched: either another teacher/tab updated the row concurrently, or row doesn't exist yet
-      const latest = await fetchPortalDbFromSupabase();
-      if (latest?.error) {
-        return { ok: false, error: latest.error };
-      }
-      if (latest?.exists && latest.db) {
-        return {
-          ok: false,
-          conflict: true,
-          remoteDb: latest.db,
-          remoteUpdatedAtNum: latest.updatedAtNum,
-        };
-      }
-    } else {
-      // Fresh client without a known server version: check before inserting so we never blindly overwrite existing school data
-      const verCheck = await fetchPortalVersionFromSupabase();
-      if (verCheck && !verCheck.ok && verCheck.error) {
-        return { ok: false, error: verCheck.error };
-      }
-      if (verCheck?.ok && verCheck.exists && verCheck.updatedAtNum > 0) {
-        const latest = await fetchPortalDbFromSupabase();
-        if (latest?.error) {
-          return { ok: false, error: latest.error };
-        }
-        if (latest?.exists && latest.db) {
-          return {
-            ok: false,
-            conflict: true,
-            remoteDb: latest.db,
-            remoteUpdatedAtNum: latest.updatedAtNum,
-          };
-        }
-      }
-    }
-
     const { error: upsertErr } = await withTimeout(
       sb.from(PORTAL_TABLE).upsert(
         {

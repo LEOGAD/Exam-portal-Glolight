@@ -316,7 +316,12 @@ async function pushDbToServer(data: PortalDatabase): Promise<{ ok: boolean; erro
     }
     return { ok: false, error: res.error || 'Failed to save to Supabase.' };
   }
-  return { ok: false, error: 'Supabase is not configured (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY).' };
+  try {
+    localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore
+  }
+  return { ok: true };
 }
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

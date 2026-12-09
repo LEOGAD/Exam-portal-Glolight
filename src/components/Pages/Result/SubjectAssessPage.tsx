@@ -83,8 +83,7 @@ export const SubjectAssessPage: React.FC = () => {
   const availableClasses = useMemo(() => {
     if (isAdmin) return db.classes;
     if (!currentStaff) return [];
-    if (!onlyMySubjects) return db.classes;
-    const filtered = db.classes.filter(
+    return db.classes.filter(
       (c) =>
         db.classTeacherAllocations.some(
           (ct) => ct.classId === c.id && ct.staffId === currentStaff.id
@@ -93,8 +92,7 @@ export const SubjectAssessPage: React.FC = () => {
           (sa) => sa.classId === c.id && sa.staffId === currentStaff.id
         )
     );
-    return filtered.length > 0 ? filtered : db.classes;
-  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff, onlyMySubjects]);
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   // By-Student Result Input State
   const [selectedStudentClassId, setSelectedStudentClassId] = useState(
@@ -262,7 +260,7 @@ export const SubjectAssessPage: React.FC = () => {
             )
         );
 
-        if (!isAdmin && onlyMySubjects && !isMySubject && !isClassTeacher) continue;
+        if (!isAdmin && !isMySubject && !isClassTeacher) continue;
 
         const offering = activeInClass.filter((stu) =>
           doesStudentOfferSubject(stu, cls, sub.id)
@@ -465,7 +463,13 @@ export const SubjectAssessPage: React.FC = () => {
     if (row.status === 'Submitted' && !db.staffSettings.allowStaffEditSubmittedScores) {
       return false;
     }
-    return true;
+    const isClassTeacher = Boolean(
+      currentStaff &&
+        db.classTeacherAllocations.some(
+          (ct) => ct.classId === row.classId && ct.staffId === currentStaff.id
+        )
+    );
+    return Boolean(row.isMySubject || isClassTeacher);
   };
 
   const canStaffEditSingleSubject = (classId: string, subjectId: string) => {
@@ -476,12 +480,14 @@ export const SubjectAssessPage: React.FC = () => {
     if (sheet?.status === 'Submitted' && !db.staffSettings.allowStaffEditSubmittedScores) {
       return false;
     }
-    if (!onlyMySubjects) return true;
     const alloc = db.subjectAllocations.find(
       (a) => a.classId === classId && a.subjectId === subjectId
     );
-    const isClassTeacher = db.classTeacherAllocations.some(
-      (ct) => ct.classId === classId && ct.staffId === currentStaff?.id
+    const isClassTeacher = Boolean(
+      currentStaff &&
+        db.classTeacherAllocations.some(
+          (ct) => ct.classId === classId && ct.staffId === currentStaff.id
+        )
     );
     return Boolean(isClassTeacher || (currentStaff && alloc?.staffId === currentStaff.id));
   };
@@ -687,12 +693,28 @@ export const SubjectAssessPage: React.FC = () => {
     if (!selectedStudent || !selectedStudentClass) {
       return { offered: [], removed: [] };
     }
+    const isClassTeacher = Boolean(
+      isAdmin ||
+        (currentStaff &&
+          db.classTeacherAllocations.some(
+            (ct) => ct.classId === selectedStudentClass.id && ct.staffId === currentStaff.id
+          ))
+    );
     const offered: { id: string; name: string; shortForm: string }[] = [];
     const removed: { id: string; name: string; shortForm: string }[] = [];
 
     for (const subId of selectedStudentClass.subjectIds) {
       const sub = db.subjects.find((s) => s.id === subId);
       if (!sub) continue;
+      // Teachers who are not admin and not the class teacher can only see and assess their assigned subjects
+      if (!isAdmin && !isClassTeacher) {
+        const alloc = db.subjectAllocations.find(
+          (a) => a.classId === selectedStudentClass.id && a.subjectId === subId
+        );
+        if (!currentStaff || alloc?.staffId !== currentStaff.id) {
+          continue;
+        }
+      }
       if (doesStudentOfferSubject(selectedStudent, selectedStudentClass, subId)) {
         offered.push(sub);
       } else {
@@ -702,7 +724,15 @@ export const SubjectAssessPage: React.FC = () => {
     offered.sort((a, b) => a.name.localeCompare(b.name));
     removed.sort((a, b) => a.name.localeCompare(b.name));
     return { offered, removed };
-  }, [selectedStudent, selectedStudentClass, db.subjects]);
+  }, [
+    selectedStudent,
+    selectedStudentClass,
+    db.subjects,
+    db.subjectAllocations,
+    db.classTeacherAllocations,
+    isAdmin,
+    currentStaff,
+  ]);
 
   const studentComponents = selectedStudentClass
     ? db.scoreSettings[selectedStudentClass.group] || db.scoreSettings.PRIMARY
@@ -920,35 +950,37 @@ export const SubjectAssessPage: React.FC = () => {
         </div>
 
         {/* Mode Switcher */}
-        <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
-          <button
-            type="button"
-            onClick={() => {
-              if (studentDirty) flushStudentAutoSave();
-              setEntryMode('by-subject');
-            }}
-            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-              entryMode === 'by-subject'
-                ? 'bg-[#52C4A9] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            By Subject
-          </button>
-          <button
-            type="button"
-            onClick={() => setEntryMode('by-student')}
-            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-              entryMode === 'by-student'
-                ? 'bg-[#52C4A9] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Per Student
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (studentDirty) flushStudentAutoSave();
+                setEntryMode('by-subject');
+              }}
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                entryMode === 'by-subject'
+                  ? 'bg-[#52C4A9] text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              By Subject
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode('by-student')}
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                entryMode === 'by-student'
+                  ? 'bg-[#52C4A9] text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              Per Student
+            </button>
+          </div>
+        )}
       </div>
 
       {entryMode === 'by-subject' ? (

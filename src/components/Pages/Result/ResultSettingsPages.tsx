@@ -1709,12 +1709,11 @@ export const ClassAssessPage: React.FC = () => {
   const availableClasses = useMemo(() => {
     if (isAdmin) return db.classes;
     if (!currentStaff) return [];
-    const filtered = db.classes.filter(
+    return db.classes.filter(
       (c) =>
         db.classTeacherAllocations.some((ct) => ct.classId === c.id && ct.staffId === currentStaff.id) ||
         db.subjectAllocations.some((sa) => sa.classId === c.id && sa.staffId === currentStaff.id)
     );
-    return filtered.length > 0 ? filtered : db.classes;
   }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   return (

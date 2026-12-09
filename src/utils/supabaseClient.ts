@@ -76,9 +76,16 @@ export async function fetchPortalDbFromSupabase(): Promise<SupabasePortalRecord 
   }
 }
 
-export async function upsertPortalDbToSupabase(portalDb: PortalDatabase): Promise<boolean> {
+export interface SupabaseWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
+export async function upsertPortalDbToSupabase(
+  portalDb: PortalDatabase
+): Promise<SupabaseWriteResult> {
   const sb = getSupabaseClient();
-  if (!sb) return false;
+  if (!sb) return { ok: false, error: 'Supabase client is not configured.' };
 
   try {
     const { error } = await sb.from(PORTAL_TABLE).upsert(
@@ -90,9 +97,15 @@ export async function upsertPortalDbToSupabase(portalDb: PortalDatabase): Promis
       },
       { onConflict: 'id' }
     );
-    return !error;
-  } catch {
-    return false;
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to save to Supabase.',
+    };
   }
 }
 

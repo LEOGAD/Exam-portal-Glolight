@@ -259,9 +259,12 @@ export const LoginPage: React.FC = () => {
                           const reader = new FileReader();
                           reader.onload = () => {
                             try {
-                              const parsed = JSON.parse(String(reader.result)) as PortalDatabase;
-                              if (parsed && parsed.schoolInfo && Array.isArray(parsed.classes)) {
-                                importDatabase(parsed);
+                              const raw = JSON.parse(String(reader.result));
+                              const candidate = (
+                                raw && typeof raw === 'object' && raw.db ? raw.db : raw
+                              ) as PortalDatabase;
+                              if (candidate && candidate.schoolInfo && Array.isArray(candidate.classes)) {
+                                importDatabase(candidate);
                                 setError('');
                               } else {
                                 setError('Invalid portal backup file.');

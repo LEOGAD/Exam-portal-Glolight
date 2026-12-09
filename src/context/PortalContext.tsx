@@ -244,9 +244,13 @@ function hasCustomPortalData(d: PortalDatabase): boolean {
     d.students.length > 0 ||
     d.subjects.length > 0 ||
     d.parents.length > 0 ||
+    d.posts.length > 0 ||
+    d.cbtAssessments.length > 0 ||
+    d.admissionInquiries.length > 0 ||
     Object.keys(d.scoreSheets || {}).length > 0 ||
     Boolean(d.schoolInfo.stampUrl) ||
     Boolean(d.schoolInfo.logoUrl) ||
+    d.schoolInfo.name !== INITIAL_PORTAL_DATA.schoolInfo.name ||
     d.adminPassword !== INITIAL_PORTAL_DATA.adminPassword
   );
 }
@@ -304,21 +308,39 @@ function loadInitialActivePage(): PortalPageId {
   return 'dashboard';
 }
 
-async function pushDbToServer(data: PortalDatabase): Promise<void> {
+async function pushDbToServer(data: PortalDatabase): Promise<{ ok: boolean; error?: string }> {
+  let supabaseError: string | undefined;
   if (isSupabaseClientConfigured()) {
-    const savedToSupabase = await upsertPortalDbToSupabase(data);
-    if (savedToSupabase) {
-      return;
+    const res = await upsertPortalDbToSupabase(data);
+    if (res.ok) {
+      return { ok: true };
     }
+    supabaseError = res.error;
   }
   try {
-    await fetch('/api/portal-db', {
+    const res = await fetch('/api/portal-db', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ db: data }),
     });
-  } catch {
-    // Offline or static preview; localStorage remains active
+    if (!res.ok) {
+      let apiError = `Server returned HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) apiError = body.error;
+      } catch {
+        // Response may be HTML on static hosts like Netlify
+      }
+      return { ok: false, error: supabaseError || apiError };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        supabaseError ||
+        (err instanceof Error ? err.message : 'Unable to reach database server'),
+    };
   }
 }
 
@@ -554,7 +576,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const timer = setTimeout(() => {
-      void pushDbToServer(db);
+      void pushDbToServer(db).then((res) => {
+        if (!res.ok && res.error) {
+          showToast(`Database sync failed: ${res.error}`, 'error');
+        }
+      });
     }, 150);
 
     return () => clearTimeout(timer);
@@ -647,6 +673,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
     setActivePage('dashboard');
+    if (!latestDb.metaUpdatedAt) {
+      const initialized = { ...latestDb, metaUpdatedAt: Date.now() };
+      skipNextServerPushRef.current = true;
+      setDbRaw(initialized);
+      dbRef.current = initialized;
+      void pushDbToServer(initialized);
+    }
     showToast('Signed in as Administrator');
     return { ok: true };
   };
@@ -1729,10 +1762,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...hydrateDatabase(data),
       metaUpdatedAt: Date.now(),
     };
+    skipNextServerPushRef.current = true;
     setDbRaw(hydrated);
     dbRef.current = hydrated;
-    void pushDbToServer(hydrated);
-    showToast('Portal database restored from backup');
+    showToast('Portal database restored; syncing online...');
+    void pushDbToServer(hydrated).then((res) => {
+      if (res.ok) {
+        showToast('Portal data synced to database');
+      } else if (res.error) {
+        showToast(`Database sync failed: ${res.error}`, 'error');
+      }
+    });
   };
 
   const resetDemoData = () => {

@@ -134,16 +134,22 @@ async function startServer() {
       res.json({ ok: true, storage: 'local-file' });
       return;
     }
+    const keyMode = process.env.SUPABASE_SERVICE_ROLE_KEY
+      ? 'service-role'
+      : process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY
+        ? 'anon'
+        : 'none';
     try {
       const { data, error } = await supabaseServer
         .from(PORTAL_TABLE)
-        .select('id, updated_at_iso')
+        .select('id, data, updated_at, updated_at_iso')
         .eq('id', PORTAL_ROW_ID)
         .maybeSingle();
       if (error) {
         res.json({
           ok: true,
           storage: 'supabase',
+          keyMode,
           tableReady: false,
           errorCode: error.code || null,
           errorMessage: error.message,
@@ -153,6 +159,7 @@ async function startServer() {
       res.json({
         ok: true,
         storage: 'supabase',
+        keyMode,
         tableReady: true,
         hasRow: Boolean(data),
         updatedAt: (data?.updated_at_iso as string) || null,
@@ -161,6 +168,7 @@ async function startServer() {
       res.json({
         ok: true,
         storage: 'supabase',
+        keyMode,
         tableReady: false,
         errorMessage: err instanceof Error ? err.message : 'Supabase check failed',
       });

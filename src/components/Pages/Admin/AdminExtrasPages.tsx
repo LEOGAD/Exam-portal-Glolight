@@ -552,9 +552,10 @@ export const SettingsPage: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result));
-        if (parsed && parsed.schoolInfo && Array.isArray(parsed.classes)) {
-          importDatabase(parsed);
+        const raw = JSON.parse(String(reader.result));
+        const candidate = raw && typeof raw === 'object' && raw.db ? raw.db : raw;
+        if (candidate && candidate.schoolInfo && Array.isArray(candidate.classes)) {
+          importDatabase(candidate);
         } else {
           showToast('Invalid portal backup file', 'error');
         }

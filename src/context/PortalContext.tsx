@@ -316,29 +316,7 @@ async function pushDbToServer(data: PortalDatabase): Promise<{ ok: boolean; erro
     }
     return { ok: false, error: res.error || 'Failed to save to Supabase.' };
   }
-  try {
-    const res = await fetch('/api/portal-db', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ db: data }),
-    });
-    if (!res.ok) {
-      let apiError = `Server returned HTTP ${res.status}`;
-      try {
-        const body = (await res.json()) as { error?: string };
-        if (body?.error) apiError = body.error;
-      } catch {
-        // Response may be HTML on static hosts like Vercel/Netlify
-      }
-      return { ok: false, error: apiError };
-    }
-    return { ok: true };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Unable to reach database server',
-    };
-  }
+  return { ok: false, error: 'Supabase is not configured (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY).' };
 }
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -374,9 +352,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (isSupabaseClientConfigured()) {
         data = await fetchPortalDbFromSupabase();
-      }
-
-      if (!data) {
+      } else {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 3500);
         const res = await fetch('/api/portal-db', { signal: controller.signal });
@@ -393,7 +369,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const localHasData = hasCustomPortalData(localDb);
       const localTime = localDb.metaUpdatedAt || 0;
 
-      if (data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
+      if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
         const serverDb = hydrateDatabase(data.db);
         const serverHasData = hasCustomPortalData(serverDb);
         const serverTime = serverDb.metaUpdatedAt || 0;
@@ -423,7 +399,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return localDb;
       }
 
-      if (!data.exists && (localHasData || localTime > 0)) {
+      if (data && !data.exists && (localHasData || localTime > 0)) {
         await pushDbToServer(localDb);
       }
     } catch {

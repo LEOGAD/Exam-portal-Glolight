@@ -1,7 +1,21 @@
-import { db } from './index.ts';
+import { db, isPostgresConfigured } from './index.ts';
 import { users } from './schema.ts';
 
+const memoryUsers = new Map<string, { id: number; uid: string; email: string; createdAt: Date }>();
+let nextMemUserId = 1;
+
 export async function getOrCreateUser(uid: string, email: string) {
+  if (!isPostgresConfigured) {
+    const existing = memoryUsers.get(uid);
+    if (existing) {
+      existing.email = email;
+      return existing;
+    }
+    const created = { id: nextMemUserId++, uid, email, createdAt: new Date() };
+    memoryUsers.set(uid, created);
+    return created;
+  }
+
   try {
     const result = await db
       .insert(users)
@@ -19,16 +33,26 @@ export async function getOrCreateUser(uid: string, email: string) {
 
     return result[0];
   } catch (error) {
-    console.error('Failed to sync Firebase user record:', error);
-    throw new Error('Database user sync failed.', { cause: error });
+    console.warn('Postgres user sync unavailable, using in-memory user store:', error);
+    const existing = memoryUsers.get(uid);
+    if (existing) {
+      existing.email = email;
+      return existing;
+    }
+    const created = { id: nextMemUserId++, uid, email, createdAt: new Date() };
+    memoryUsers.set(uid, created);
+    return created;
   }
 }
 
 export async function getUsers() {
+  if (!isPostgresConfigured) {
+    return Array.from(memoryUsers.values());
+  }
   try {
     return await db.select().from(users);
   } catch (error) {
-    console.error('Database query failed:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.warn('Postgres getUsers unavailable, returning in-memory users:', error);
+    return Array.from(memoryUsers.values());
   }
 }

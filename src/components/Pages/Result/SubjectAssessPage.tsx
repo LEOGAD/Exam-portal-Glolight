@@ -83,7 +83,8 @@ export const SubjectAssessPage: React.FC = () => {
   const availableClasses = useMemo(() => {
     if (isAdmin) return db.classes;
     if (!currentStaff) return [];
-    return db.classes.filter(
+    if (!onlyMySubjects) return db.classes;
+    const filtered = db.classes.filter(
       (c) =>
         db.classTeacherAllocations.some(
           (ct) => ct.classId === c.id && ct.staffId === currentStaff.id
@@ -92,7 +93,8 @@ export const SubjectAssessPage: React.FC = () => {
           (sa) => sa.classId === c.id && sa.staffId === currentStaff.id
         )
     );
-  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
+    return filtered.length > 0 ? filtered : db.classes;
+  }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff, onlyMySubjects]);
 
   // By-Student Result Input State
   const [selectedStudentClassId, setSelectedStudentClassId] = useState(
@@ -125,10 +127,22 @@ export const SubjectAssessPage: React.FC = () => {
   }, [availableClasses, selectedStudentClassId]);
 
   const studentsInSelectedClass = useMemo(() => {
+    const targetClass = db.classes.find((c) => c.id === selectedStudentClassId);
     return db.students
-      .filter((s) => s.classId === selectedStudentClassId && s.mode === 'Active')
+      .filter((s) => {
+        if (s.mode !== 'Active') return false;
+        if (s.classId === selectedStudentClassId) return true;
+        if (
+          targetClass &&
+          (s.classId === targetClass.name ||
+            (s as unknown as { class?: string }).class === targetClass.name)
+        ) {
+          return true;
+        }
+        return false;
+      })
       .sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
-  }, [db.students, selectedStudentClassId]);
+  }, [db.students, db.classes, selectedStudentClassId]);
 
   useEffect(() => {
     if (
@@ -224,7 +238,11 @@ export const SubjectAssessPage: React.FC = () => {
       const generated = isClassResultGenerated(db, activeSession, activeTerm, cls.id);
       const comps = db.scoreSettings[cls.group] || db.scoreSettings.PRIMARY;
       const activeInClass = db.students.filter(
-        (s) => s.classId === cls.id && s.mode === 'Active'
+        (s) =>
+          (s.classId === cls.id ||
+            s.classId === cls.name ||
+            (s as unknown as { class?: string }).class === cls.name) &&
+          s.mode === 'Active'
       );
 
       for (const subId of cls.subjectIds) {
@@ -244,7 +262,7 @@ export const SubjectAssessPage: React.FC = () => {
             )
         );
 
-        if (!isAdmin && !isMySubject && !isClassTeacher) continue;
+        if (!isAdmin && onlyMySubjects && !isMySubject && !isClassTeacher) continue;
 
         const offering = activeInClass.filter((stu) =>
           doesStudentOfferSubject(stu, cls, sub.id)
@@ -318,7 +336,10 @@ export const SubjectAssessPage: React.FC = () => {
     const comps = db.scoreSettings[row.classGroup] || db.scoreSettings.PRIMARY;
     const classStudents = db.students.filter(
       (s) =>
-        s.classId === row.classId &&
+        (s.classId === row.classId ||
+          (cls &&
+            (s.classId === cls.name ||
+              (s as unknown as { class?: string }).class === cls.name))) &&
         s.mode === 'Active' &&
         doesStudentOfferSubject(s, cls, row.subjectId)
     );
@@ -350,7 +371,10 @@ export const SubjectAssessPage: React.FC = () => {
       const cls = db.classes.find((c) => c.id === inputTarget.classId);
       const classStudents = db.students.filter(
         (s) =>
-          s.classId === inputTarget.classId &&
+          (s.classId === inputTarget.classId ||
+            (cls &&
+              (s.classId === cls.name ||
+                (s as unknown as { class?: string }).class === cls.name))) &&
           s.mode === 'Active' &&
           doesStudentOfferSubject(s, cls, inputTarget.subjectId)
       );
@@ -385,7 +409,10 @@ export const SubjectAssessPage: React.FC = () => {
     return db.students
       .filter(
         (s) =>
-          s.classId === target.classId &&
+          (s.classId === target.classId ||
+            (cls &&
+              (s.classId === cls.name ||
+                (s as unknown as { class?: string }).class === cls.name))) &&
           s.mode === 'Active' &&
           doesStudentOfferSubject(s, cls, target.subjectId)
       )
@@ -409,7 +436,10 @@ export const SubjectAssessPage: React.FC = () => {
     return db.students
       .filter(
         (s) =>
-          s.classId === target.classId &&
+          (s.classId === target.classId ||
+            (cls &&
+              (s.classId === cls.name ||
+                (s as unknown as { class?: string }).class === cls.name))) &&
           s.mode === 'Active' &&
           !doesStudentOfferSubject(s, cls, target.subjectId)
       )
@@ -890,37 +920,35 @@ export const SubjectAssessPage: React.FC = () => {
         </div>
 
         {/* Mode Switcher */}
-        {isAdmin && (
-          <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => {
-                if (studentDirty) flushStudentAutoSave();
-                setEntryMode('by-subject');
-              }}
-              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                entryMode === 'by-subject'
-                  ? 'bg-[#52C4A9] text-white'
-                  : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              By Subject
-            </button>
-            <button
-              type="button"
-              onClick={() => setEntryMode('by-student')}
-              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                entryMode === 'by-student'
-                  ? 'bg-[#52C4A9] text-white'
-                  : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Per Student
-            </button>
-          </div>
-        )}
+        <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => {
+              if (studentDirty) flushStudentAutoSave();
+              setEntryMode('by-subject');
+            }}
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              entryMode === 'by-subject'
+                ? 'bg-[#52C4A9] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            By Subject
+          </button>
+          <button
+            type="button"
+            onClick={() => setEntryMode('by-student')}
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              entryMode === 'by-student'
+                ? 'bg-[#52C4A9] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Per Student
+          </button>
+        </div>
       </div>
 
       {entryMode === 'by-subject' ? (

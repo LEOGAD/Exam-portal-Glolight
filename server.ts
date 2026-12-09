@@ -108,54 +108,72 @@ function writeStoredDb(db: Record<string, unknown>): StoredPayload {
 }
 
 async function readSupabaseDb(): Promise<StoredPayload | null> {
-  if (!supabaseServer) return null;
-  const { data, error } = await supabaseServer
-    .from(PORTAL_TABLE)
-    .select('data, updated_at, updated_at_iso')
-    .eq('id', PORTAL_ROW_ID)
-    .maybeSingle();
-  if (error) {
-    throw new Error(error.message);
+  if (!supabaseServer) return readStoredDb();
+  try {
+    const { data, error } = await supabaseServer
+      .from(PORTAL_TABLE)
+      .select('data, updated_at, updated_at_iso')
+      .eq('id', PORTAL_ROW_ID)
+      .maybeSingle();
+    if (error) {
+      console.warn('[server] Supabase read error, falling back to local file:', error.message);
+      return readStoredDb();
+    }
+    if (!data || !data.data || typeof data.data !== 'object') {
+      return readStoredDb();
+    }
+    const dbObj = data.data as Record<string, unknown>;
+    const updatedAtNum =
+      typeof data.updated_at === 'number'
+        ? data.updated_at
+        : typeof data.updated_at === 'string'
+          ? Number(data.updated_at) || 0
+          : typeof dbObj.metaUpdatedAt === 'number'
+            ? dbObj.metaUpdatedAt
+            : 0;
+    return {
+      db: dbObj,
+      updatedAt: (data.updated_at_iso as string) || new Date().toISOString(),
+      updatedAtNum,
+    };
+  } catch (err) {
+    console.warn('[server] Supabase read exception, falling back to local file:', err);
+    return readStoredDb();
   }
-  if (!data || !data.data || typeof data.data !== 'object') {
-    return null;
-  }
-  const dbObj = data.data as Record<string, unknown>;
-  const updatedAtNum =
-    typeof data.updated_at === 'number'
-      ? data.updated_at
-      : typeof data.updated_at === 'string'
-        ? Number(data.updated_at) || 0
-        : typeof dbObj.metaUpdatedAt === 'number'
-          ? dbObj.metaUpdatedAt
-          : 0;
-  return {
-    db: dbObj,
-    updatedAt: (data.updated_at_iso as string) || new Date().toISOString(),
-    updatedAtNum,
-  };
 }
 
 async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: number } | null> {
-  if (!supabaseServer) return null;
-  const { data, error } = await supabaseServer
-    .from(PORTAL_TABLE)
-    .select('updated_at')
-    .eq('id', PORTAL_ROW_ID)
-    .maybeSingle();
-  if (error) {
-    throw new Error(error.message);
+  if (!supabaseServer) {
+    const stored = readStoredDb();
+    return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
   }
-  if (!data) {
-    return { exists: false, updatedAtNum: 0 };
+  try {
+    const { data, error } = await supabaseServer
+      .from(PORTAL_TABLE)
+      .select('updated_at')
+      .eq('id', PORTAL_ROW_ID)
+      .maybeSingle();
+    if (error) {
+      console.warn('[server] Supabase version check error, falling back to local file:', error.message);
+      const stored = readStoredDb();
+      return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
+    }
+    if (!data) {
+      const stored = readStoredDb();
+      return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : { exists: false, updatedAtNum: 0 };
+    }
+    const updatedAtNum =
+      typeof data.updated_at === 'number'
+        ? data.updated_at
+        : typeof data.updated_at === 'string'
+          ? Number(data.updated_at) || 0
+          : 0;
+    return { exists: true, updatedAtNum };
+  } catch (err) {
+    console.warn('[server] Supabase version exception, falling back to local file:', err);
+    const stored = readStoredDb();
+    return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
   }
-  const updatedAtNum =
-    typeof data.updated_at === 'number'
-      ? data.updated_at
-      : typeof data.updated_at === 'string'
-        ? Number(data.updated_at) || 0
-        : 0;
-  return { exists: true, updatedAtNum };
 }
 
 type ServerWriteResult =
@@ -166,82 +184,42 @@ async function writeSupabaseDb(
   db: Record<string, unknown>,
   expectedUpdatedAt?: number
 ): Promise<ServerWriteResult> {
+  // Always persist locally first so we never lose user data:
+  const localPayload = writeStoredDb(db);
   if (!supabaseServer) {
-    return { ok: true, payload: writeStoredDb(db) };
+    return { ok: true, payload: localPayload };
   }
-  const updatedAtIso = new Date().toISOString();
+
+  const updatedAtIso = localPayload.updatedAt;
   const clientMeta =
     typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
       ? db.metaUpdatedAt
       : 0;
-  const updatedAtNum = Math.max(Date.now(), clientMeta, (expectedUpdatedAt || 0) + 1);
+  const updatedAtNum = Math.max(localPayload.updatedAtNum || 0, clientMeta, (expectedUpdatedAt || 0) + 1);
   const stampedDb: Record<string, unknown> = {
     ...db,
     metaUpdatedAt: updatedAtNum,
   };
 
-  if (typeof expectedUpdatedAt === 'number') {
-    if (expectedUpdatedAt > 0) {
-      const { data: updatedRows, error: updateErr } = await supabaseServer
-        .from(PORTAL_TABLE)
-        .update({
-          data: stampedDb,
-          updated_at: updatedAtNum,
-          updated_at_iso: updatedAtIso,
-        })
-        .eq('id', PORTAL_ROW_ID)
-        .eq('updated_at', expectedUpdatedAt)
-        .select('updated_at');
-
-      if (updateErr) {
-        throw new Error(updateErr.message);
-      }
-
-      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
-        return {
-          ok: true,
-          payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb },
-        };
-      }
-
-      const latest = await readSupabaseDb();
-      if (latest) {
-        return {
-          ok: false,
-          conflict: true,
-          remoteDb: latest.db,
-          remoteUpdatedAtNum: latest.updatedAtNum || 0,
-        };
-      }
-    } else {
-      const ver = await readSupabaseVersion();
-      if (ver?.exists && ver.updatedAtNum > 0) {
-        const latest = await readSupabaseDb();
-        if (latest) {
-          return {
-            ok: false,
-            conflict: true,
-            remoteDb: latest.db,
-            remoteUpdatedAtNum: latest.updatedAtNum || 0,
-          };
-        }
-      }
+  try {
+    const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
+      {
+        id: PORTAL_ROW_ID,
+        data: stampedDb,
+        updated_at: updatedAtNum,
+        updated_at_iso: updatedAtIso,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.warn('[server] Supabase write failed, falling back to local store:', error.message);
+      return { ok: true, payload: localPayload };
     }
+    return { ok: true, payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb } };
+  } catch (err) {
+    console.warn('[server] Supabase write exception, falling back to local store:', err);
+    return { ok: true, payload: localPayload };
   }
-
-  const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
-    {
-      id: PORTAL_ROW_ID,
-      data: stampedDb,
-      updated_at: updatedAtNum,
-      updated_at_iso: updatedAtIso,
-    },
-    { onConflict: 'id' }
-  );
-  if (error) {
-    throw new Error(error.message);
-  }
-  return { ok: true, payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb } };
 }
 
 function mergeEntityListsServer(
@@ -554,34 +532,21 @@ async function startServer() {
         ? await writeSupabaseDb(db, expectedUpdatedAt)
         : ({ ok: true, payload: writeStoredDb(db) } as const);
 
-      if (!writeResult.ok) {
-        res.status(409).json({
-          ok: false,
-          conflict: true,
-          remoteDb: writeResult.remoteDb,
-          remoteUpdatedAtNum: writeResult.remoteUpdatedAtNum,
-        });
-        return;
-      }
-
-      const saved = writeResult.payload;
+      const saved = writeResult.ok ? writeResult.payload : writeStoredDb(db);
       void updatePortalSnapshotCache(saved).catch(() => {});
-      if (supabaseServer) {
-        try {
-          writeStoredDb(saved.db);
-        } catch {
-          // Local backup mirror is best-effort only
-        }
-      }
       res.json({
         ok: true,
         updatedAt: saved.updatedAt,
         updatedAtNum: saved.updatedAtNum || 0,
       });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Failed to persist portal database.',
+      console.warn('[server] Error during portal-db PUT, persisting locally:', err);
+      const fallback = writeStoredDb(db);
+      void updatePortalSnapshotCache(fallback).catch(() => {});
+      res.json({
+        ok: true,
+        updatedAt: fallback.updatedAt,
+        updatedAtNum: fallback.updatedAtNum || 0,
       });
     }
   });

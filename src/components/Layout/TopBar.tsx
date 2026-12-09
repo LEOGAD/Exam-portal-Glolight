@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Home, Maximize2, Minimize2, Menu, Power, Search, ShieldCheck } from 'lucide-react';
+import { Bell, Home, Maximize2, Minimize2, Menu, Power, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 
 export const TopBar: React.FC = () => {
@@ -14,10 +14,29 @@ export const TopBar: React.FC = () => {
     switchBackToAdmin,
     markNotificationRead,
     markAllNotificationsRead,
+    syncWithServer,
+    showToast,
   } = usePortal();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSyncAll = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    const res = await syncWithServer();
+    if (res.ok && res.supabaseSaved) {
+      showToast('All portal records synced to online database');
+    } else if (res.ok && res.error) {
+      showToast(`Saved locally; online database needs setup (${res.error})`, 'error');
+    } else if (res.ok && !res.supabaseConfigured) {
+      showToast('Synced with local server storage (configure Supabase secrets for cloud sync)', 'info');
+    } else {
+      showToast(res.error || 'Could not reach online database', 'error');
+    }
+    setSyncing(false);
+  };
 
   const unreadCount = db.notifications.filter((n) => !n.read).length;
 
@@ -90,6 +109,18 @@ export const TopBar: React.FC = () => {
             Admin View
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={handleSyncAll}
+          disabled={syncing}
+          title="Sync everything to online database"
+          aria-label="Sync everything to online database"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 text-xs font-semibold text-teal-200 hover:bg-teal-500/25 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">{syncing ? 'Syncing...' : 'Sync Online'}</span>
+        </button>
 
         <button
           type="button"

@@ -11,6 +11,7 @@ import {
   MailCheck,
   MessageSquare,
   MonitorCheck,
+  RefreshCw,
   Smartphone,
   UsersRound,
   X,
@@ -28,9 +29,28 @@ export const DashboardPage: React.FC = () => {
     changeAdminPassword,
     switchSessionTerm,
     updateStaffPassword,
+    syncWithServer,
+    showToast,
   } = usePortal();
 
   const isAdmin = session?.role === 'admin';
+  const [syncingAll, setSyncingAll] = useState(false);
+
+  const handleSyncEverything = async () => {
+    if (syncingAll) return;
+    setSyncingAll(true);
+    const res = await syncWithServer();
+    if (res.ok && res.supabaseSaved) {
+      showToast('All portal data synced to online database');
+    } else if (res.ok && res.error) {
+      showToast(`Saved locally; online sync error: ${res.error}`, 'error');
+    } else if (res.ok && !res.supabaseConfigured) {
+      showToast('Synced to server storage; add Supabase secrets in Settings for cloud sync', 'info');
+    } else {
+      showToast(res.error || 'Could not reach online database', 'error');
+    }
+    setSyncingAll(false);
+  };
 
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [curPwd, setCurPwd] = useState('');
@@ -159,6 +179,16 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={syncingAll}
+            onClick={handleSyncEverything}
+            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+            {syncingAll ? 'Syncing...' : 'Sync Everything Online'}
+          </button>
+
           <button
             type="button"
             onClick={() => {

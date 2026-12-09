@@ -35,7 +35,10 @@ const SUPABASE_URL = normalizeSupabaseUrl(
 );
 const SUPABASE_KEY = (
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SERVICE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
   process.env.SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_KEY ||
   process.env.VITE_SUPABASE_ANON_KEY ||
   ''
 ).trim();
@@ -51,6 +54,27 @@ const supabaseServer: SupabaseClient | null =
         },
       })
     : null;
+
+let supabaseBackoffUntil = 0;
+let lastSupabaseFallbackMsg = '';
+
+function recordSupabaseFallback(message: string, code?: string | null) {
+  const isSetupOrPerm =
+    code === '42501' ||
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    /permission denied|does not exist|schema cache/i.test(message);
+  supabaseBackoffUntil = Date.now() + (isSetupOrPerm ? 30_000 : 8_000);
+  if (lastSupabaseFallbackMsg !== message) {
+    lastSupabaseFallbackMsg = message;
+    console.info(`[server] Using local storage fallback until Supabase ${PORTAL_TABLE} is accessible (${message}).`);
+  }
+}
+
+function clearSupabaseFallback() {
+  supabaseBackoffUntil = 0;
+  lastSupabaseFallbackMsg = '';
+}
 
 interface StoredPayload {
   updatedAt: string;
@@ -101,14 +125,23 @@ function writeStoredDb(db: Record<string, unknown>): StoredPayload {
     updatedAtNum,
     db,
   };
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
+  const tmpFile = `${DB_FILE}.${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(payload), 'utf8');
+    fs.renameSync(tmpFile, DB_FILE);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
   return payload;
 }
 
 async function readSupabaseDb(): Promise<StoredPayload | null> {
-  if (!supabaseServer) return readStoredDb();
+  if (!supabaseServer || Date.now() < supabaseBackoffUntil) return readStoredDb();
   try {
     const { data, error } = await supabaseServer
       .from(PORTAL_TABLE)
@@ -116,9 +149,10 @@ async function readSupabaseDb(): Promise<StoredPayload | null> {
       .eq('id', PORTAL_ROW_ID)
       .maybeSingle();
     if (error) {
-      console.warn('[server] Supabase read error, falling back to local file:', error.message);
+      recordSupabaseFallback(error.message, error.code);
       return readStoredDb();
     }
+    clearSupabaseFallback();
     if (!data || !data.data || typeof data.data !== 'object') {
       return readStoredDb();
     }
@@ -137,13 +171,13 @@ async function readSupabaseDb(): Promise<StoredPayload | null> {
       updatedAtNum,
     };
   } catch (err) {
-    console.warn('[server] Supabase read exception, falling back to local file:', err);
+    recordSupabaseFallback(err instanceof Error ? err.message : String(err));
     return readStoredDb();
   }
 }
 
 async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: number } | null> {
-  if (!supabaseServer) {
+  if (!supabaseServer || Date.now() < supabaseBackoffUntil) {
     const stored = readStoredDb();
     return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
   }
@@ -154,10 +188,11 @@ async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: n
       .eq('id', PORTAL_ROW_ID)
       .maybeSingle();
     if (error) {
-      console.warn('[server] Supabase version check error, falling back to local file:', error.message);
+      recordSupabaseFallback(error.message, error.code);
       const stored = readStoredDb();
       return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
     }
+    clearSupabaseFallback();
     if (!data) {
       const stored = readStoredDb();
       return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : { exists: false, updatedAtNum: 0 };
@@ -170,7 +205,7 @@ async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: n
           : 0;
     return { exists: true, updatedAtNum };
   } catch (err) {
-    console.warn('[server] Supabase version exception, falling back to local file:', err);
+    recordSupabaseFallback(err instanceof Error ? err.message : String(err));
     const stored = readStoredDb();
     return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
   }
@@ -186,7 +221,7 @@ async function writeSupabaseDb(
 ): Promise<ServerWriteResult> {
   // Always persist locally first so we never lose user data:
   const localPayload = writeStoredDb(db);
-  if (!supabaseServer) {
+  if (!supabaseServer || Date.now() < supabaseBackoffUntil) {
     return { ok: true, payload: localPayload };
   }
 
@@ -212,12 +247,13 @@ async function writeSupabaseDb(
       { onConflict: 'id' }
     );
     if (error) {
-      console.warn('[server] Supabase write failed, falling back to local store:', error.message);
+      recordSupabaseFallback(error.message, error.code);
       return { ok: true, payload: localPayload };
     }
+    clearSupabaseFallback();
     return { ok: true, payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb } };
   } catch (err) {
-    console.warn('[server] Supabase write exception, falling back to local store:', err);
+    recordSupabaseFallback(err instanceof Error ? err.message : String(err));
     return { ok: true, payload: localPayload };
   }
 }
@@ -440,6 +476,222 @@ async function startServer() {
     }
   });
 
+  const PORTAL_SQL_SCHEMA = `CREATE TABLE IF NOT EXISTS public.portal_state (
+  id TEXT PRIMARY KEY,
+  data JSONB NOT NULL,
+  updated_at BIGINT NOT NULL DEFAULT 0,
+  updated_at_iso TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.portal_state ENABLE ROW LEVEL SECURITY;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.portal_state TO anon, authenticated;
+
+DROP POLICY IF EXISTS "Allow portal read" ON public.portal_state;
+CREATE POLICY "Allow portal read" ON public.portal_state FOR SELECT TO anon, authenticated USING (id = 'main');
+
+DROP POLICY IF EXISTS "Allow portal insert" ON public.portal_state;
+CREATE POLICY "Allow portal insert" ON public.portal_state FOR INSERT TO anon, authenticated WITH CHECK (id = 'main');
+
+DROP POLICY IF EXISTS "Allow portal update" ON public.portal_state;
+CREATE POLICY "Allow portal update" ON public.portal_state FOR UPDATE TO anon, authenticated USING (id = 'main') WITH CHECK (id = 'main');`;
+
+  app.get('/api/database-status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const configured = Boolean(SUPABASE_URL && SUPABASE_KEY);
+    let connected = false;
+    let tableExists = false;
+    let hasRow = false;
+    let rowUpdatedAt: string | null = null;
+    let errorMsg: string | null = null;
+
+    if (supabaseServer) {
+      try {
+        const { data, error } = await supabaseServer
+          .from(PORTAL_TABLE)
+          .select('id, updated_at_iso')
+          .eq('id', PORTAL_ROW_ID)
+          .maybeSingle();
+
+        if (error) {
+          errorMsg = error.message;
+        } else {
+          clearSupabaseFallback();
+          connected = true;
+          tableExists = true;
+          if (data) {
+            hasRow = true;
+            rowUpdatedAt = (data.updated_at_iso as string) || null;
+          }
+        }
+      } catch (err) {
+        errorMsg = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    res.json({
+      supabase: {
+        configured,
+        connected,
+        tableExists,
+        hasRow,
+        rowUpdatedAt,
+        url: SUPABASE_URL || null,
+        error: errorMsg,
+        sqlSchema: PORTAL_SQL_SCHEMA,
+      },
+      local: {
+        active: true,
+        exists: fs.existsSync(DB_FILE),
+      },
+    });
+  });
+
+  app.post('/api/portal-db/sync', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const body = req.body as { db?: Record<string, unknown> } | null;
+    const clientDb =
+      body?.db && typeof body.db === 'object' && body.db.schoolInfo && Array.isArray(body.db.classes)
+        ? body.db
+        : null;
+    const clientVer =
+      clientDb && typeof clientDb.metaUpdatedAt === 'number' && Number.isFinite(clientDb.metaUpdatedAt)
+        ? clientDb.metaUpdatedAt
+        : clientDb
+          ? 1
+          : 0;
+
+    const stored = readStoredDb();
+    const localVer = stored ? stored.updatedAtNum || 0 : 0;
+
+    let supaDb: Record<string, unknown> | null = null;
+    let supaVer = 0;
+    let supabaseError: string | null = null;
+
+    if (supabaseServer) {
+      try {
+        const { data, error } = await supabaseServer
+          .from(PORTAL_TABLE)
+          .select('data, updated_at, updated_at_iso')
+          .eq('id', PORTAL_ROW_ID)
+          .maybeSingle();
+
+        if (error) {
+          supabaseError = error.message;
+        } else {
+          clearSupabaseFallback();
+          if (data && data.data && typeof data.data === 'object') {
+            supaDb = data.data as Record<string, unknown>;
+            supaVer =
+              typeof data.updated_at === 'number'
+                ? data.updated_at
+                : typeof data.updated_at === 'string'
+                  ? Number(data.updated_at) || 0
+                  : typeof supaDb.metaUpdatedAt === 'number'
+                    ? supaDb.metaUpdatedAt
+                    : 0;
+          }
+        }
+      } catch (err) {
+        supabaseError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    let winnerDb: Record<string, unknown> | null = clientDb;
+    let winnerVer = clientVer;
+    let winnerSource: 'client' | 'local' | 'supabase' = 'client';
+
+    if (stored && (!winnerDb || localVer > winnerVer)) {
+      winnerDb = stored.db;
+      winnerVer = localVer;
+      winnerSource = 'local';
+    }
+    if (supaDb && (!winnerDb || supaVer > winnerVer)) {
+      winnerDb = supaDb;
+      winnerVer = supaVer;
+      winnerSource = 'supabase';
+    }
+
+    // If client and remote diverged cleanly on separate items/scores, preserve both via merge when client has edits
+    if (clientDb && winnerDb && winnerDb !== clientDb && clientVer > 0) {
+      winnerDb = mergeBeaconDb(clientDb, winnerDb);
+      winnerVer = typeof winnerDb.metaUpdatedAt === 'number' ? winnerDb.metaUpdatedAt : Date.now();
+      winnerSource = 'client';
+    }
+
+    if (!winnerDb) {
+      res.json({
+        ok: true,
+        exists: false,
+        db: null,
+        source: 'none',
+        updatedAtNum: 0,
+        supabase: {
+          configured: Boolean(supabaseServer),
+          saved: false,
+          error: supabaseError,
+        },
+      });
+      return;
+    }
+
+    const finalVer = Math.max(winnerVer || 0, Date.now());
+    const stampedWinner: Record<string, unknown> = {
+      ...winnerDb,
+      metaUpdatedAt: finalVer,
+    };
+
+    let savedLocal: StoredPayload | null = null;
+    try {
+      savedLocal = writeStoredDb(stampedWinner);
+      void updatePortalSnapshotCache(savedLocal).catch(() => {});
+    } catch {
+      // Ignore local file write errors
+    }
+
+    let supabaseSaved = false;
+    if (supabaseServer && !supabaseError) {
+      if (winnerSource === 'supabase' && supaVer === finalVer) {
+        supabaseSaved = true;
+      } else {
+        try {
+          const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
+            {
+              id: PORTAL_ROW_ID,
+              data: stampedWinner,
+              updated_at: finalVer,
+              updated_at_iso: savedLocal?.updatedAt || new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          );
+          if (error) {
+            supabaseError = error.message;
+          } else {
+            clearSupabaseFallback();
+            supabaseSaved = true;
+          }
+        } catch (err) {
+          supabaseError = err instanceof Error ? err.message : String(err);
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      exists: true,
+      db: stampedWinner,
+      source: winnerSource,
+      updatedAt: savedLocal?.updatedAt || new Date().toISOString(),
+      updatedAtNum: finalVer,
+      supabase: {
+        configured: Boolean(supabaseServer),
+        saved: supabaseSaved,
+        error: supabaseError,
+      },
+    });
+  });
+
   app.get('/api/portal-db/version', async (_req, res) => {
     try {
       if (supabaseServer) {
@@ -629,6 +881,71 @@ async function startServer() {
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
+  }
+
+  // Keep .data/portal-db.json and Supabase portal_state synchronized even when browsers are closed
+  const backgroundReconcileServerAndSupabase = async () => {
+    if (!supabaseServer || Date.now() < supabaseBackoffUntil) return;
+    try {
+      const stored = readStoredDb();
+      const localVer = stored ? stored.updatedAtNum || 0 : 0;
+      const { data, error } = await supabaseServer
+        .from(PORTAL_TABLE)
+        .select('data, updated_at')
+        .eq('id', PORTAL_ROW_ID)
+        .maybeSingle();
+
+      if (error) {
+        recordSupabaseFallback(error.message, error.code);
+        return;
+      }
+      clearSupabaseFallback();
+      if (data && data.data && typeof data.data === 'object') {
+        const supaDb = data.data as Record<string, unknown>;
+        const supaVer =
+          typeof data.updated_at === 'number'
+            ? data.updated_at
+            : typeof data.updated_at === 'string'
+              ? Number(data.updated_at) || 0
+              : typeof supaDb.metaUpdatedAt === 'number'
+                ? supaDb.metaUpdatedAt
+                : 0;
+        if (!stored || supaVer > localVer) {
+          const saved = writeStoredDb({ ...supaDb, metaUpdatedAt: supaVer || Date.now() });
+          void updatePortalSnapshotCache(saved).catch(() => {});
+        } else if (stored && localVer > supaVer) {
+          await supabaseServer.from(PORTAL_TABLE).upsert(
+            {
+              id: PORTAL_ROW_ID,
+              data: stored.db,
+              updated_at: localVer,
+              updated_at_iso: new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          );
+        }
+      } else if (!data && stored) {
+        const ver = localVer || Date.now();
+        await supabaseServer.from(PORTAL_TABLE).upsert(
+          {
+            id: PORTAL_ROW_ID,
+            data: stored.db,
+            updated_at: ver,
+            updated_at_iso: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+      }
+    } catch {
+      // Ignore transient errors during background reconciliation
+    }
+  };
+
+  if (supabaseServer) {
+    void backgroundReconcileServerAndSupabase();
+    setInterval(() => {
+      void backgroundReconcileServerAndSupabase();
+    }, 60_000);
   }
 
   app.listen(PORT, '0.0.0.0', () => {

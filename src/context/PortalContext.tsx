@@ -108,6 +108,13 @@ interface PortalContextValue {
   loginAsAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginAsStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   refreshFromServer: () => Promise<PortalDatabase>;
+  syncWithServer: () => Promise<{
+    ok: boolean;
+    source?: string;
+    supabaseConfigured?: boolean;
+    supabaseSaved?: boolean;
+    error?: string;
+  }>;
   pendingInviteStaff: { username: string; fullName: string } | null;
   clearPendingInviteStaff: () => void;
   switchToStaffView: (staffId: string) => void;
@@ -879,6 +886,145 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [flushPushToServer, notifySameBrowserTabs]
   );
+
+  const syncWithServer = useCallback(async (): Promise<{
+    ok: boolean;
+    source?: string;
+    supabaseConfigured?: boolean;
+    supabaseSaved?: boolean;
+    error?: string;
+  }> => {
+    try {
+      const startedSnapshot = dbRef.current;
+      let currentCandidate = startedSnapshot;
+      const directSupabaseConfigured = isSupabaseClientConfigured();
+      let directSupabaseSaved = false;
+      let directError: string | undefined;
+
+      if (directSupabaseConfigured) {
+        const remoteRes = await fetchPortalDbFromSupabase();
+        if (remoteRes?.error) {
+          directError = remoteRes.error;
+        } else if (
+          remoteRes?.exists &&
+          remoteRes.db &&
+          remoteRes.db.schoolInfo &&
+          Array.isArray(remoteRes.db.classes)
+        ) {
+          const serverDb = hydrateDatabase(remoteRes.db);
+          currentCandidate = mergePortalDatabases(
+            lastSyncedDbRef.current,
+            currentCandidate,
+            serverDb,
+            true
+          );
+        }
+        if (!directError) {
+          const saveRes = await savePortalDbToSupabase(currentCandidate, 0);
+          if (saveRes.ok && saveRes.updatedAtNum) {
+            directSupabaseSaved = true;
+            currentCandidate = { ...currentCandidate, metaUpdatedAt: saveRes.updatedAtNum };
+            registerPushedVersion(saveRes.updatedAtNum);
+            void broadcastPortalSync(saveRes.updatedAtNum);
+          } else if (saveRes.error) {
+            directError = saveRes.error;
+          }
+        }
+      }
+
+      const res = await fetch('/api/portal-db/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ db: currentCandidate }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          exists?: boolean;
+          db?: Partial<PortalDatabase> | null;
+          source?: string;
+          updatedAtNum?: number;
+          supabase?: { configured?: boolean; saved?: boolean; error?: string | null };
+        };
+
+        const supabaseConfigured = Boolean(data.supabase?.configured || directSupabaseConfigured);
+        const supabaseSaved = Boolean(data.supabase?.saved || directSupabaseSaved);
+        const canClearDirty = !supabaseConfigured || supabaseSaved;
+        const hasConcurrentEdit = dbRef.current !== startedSnapshot;
+
+        if (data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
+          const synced = hydrateDatabase(data.db);
+          const ver = data.updatedAtNum || synced.metaUpdatedAt || Date.now();
+          synced.metaUpdatedAt = ver;
+          lastSyncedDbRef.current = synced;
+          lastSyncedVersionRef.current = ver;
+          if (hasConcurrentEdit) {
+            const merged = mergePortalDatabases(startedSnapshot, dbRef.current, synced, true);
+            isDirtyRef.current = true;
+            dbRef.current = merged;
+            persistDbToLocalStorage(merged, true);
+            setDbRaw(merged);
+            notifySameBrowserTabs(merged.metaUpdatedAt || ver, true);
+          } else {
+            isDirtyRef.current = !canClearDirty;
+            dbRef.current = synced;
+            persistDbToLocalStorage(synced, !canClearDirty);
+            setDbRaw(synced);
+            notifySameBrowserTabs(ver, !canClearDirty);
+          }
+        } else if (!hasConcurrentEdit) {
+          const ver = currentCandidate.metaUpdatedAt || Date.now();
+          lastSyncedDbRef.current = currentCandidate;
+          lastSyncedVersionRef.current = ver;
+          isDirtyRef.current = !canClearDirty;
+          dbRef.current = currentCandidate;
+          persistDbToLocalStorage(currentCandidate, !canClearDirty);
+          setDbRaw(currentCandidate);
+        }
+
+        const errMsg = !supabaseSaved ? data.supabase?.error || directError : undefined;
+        return {
+          ok: true,
+          source: data.source || (directSupabaseSaved ? 'supabase' : 'local'),
+          supabaseConfigured,
+          supabaseSaved,
+          error: errMsg,
+        };
+      }
+
+      if (directSupabaseSaved) {
+        const ver = currentCandidate.metaUpdatedAt || Date.now();
+        const hasConcurrentEdit = dbRef.current !== startedSnapshot;
+        lastSyncedDbRef.current = currentCandidate;
+        lastSyncedVersionRef.current = ver;
+        if (!hasConcurrentEdit) {
+          isDirtyRef.current = false;
+          dbRef.current = currentCandidate;
+          persistDbToLocalStorage(currentCandidate, false);
+          setDbRaw(currentCandidate);
+        }
+        return {
+          ok: true,
+          source: 'supabase',
+          supabaseConfigured: true,
+          supabaseSaved: true,
+        };
+      }
+
+      return {
+        ok: false,
+        supabaseConfigured: directSupabaseConfigured,
+        supabaseSaved: false,
+        error: directError || `Server sync returned ${res.status}`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to reach online database.',
+      };
+    }
+  }, [notifySameBrowserTabs]);
 
   const runOneTimeMediaOptimization = useCallback(() => {
     if (mediaCleanupDoneRef.current) return;
@@ -2693,6 +2839,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         loginAsAdmin,
         loginAsStaff,
         refreshFromServer,
+        syncWithServer,
         pendingInviteStaff,
         clearPendingInviteStaff: () => setPendingInviteStaff(null),
         switchToStaffView,

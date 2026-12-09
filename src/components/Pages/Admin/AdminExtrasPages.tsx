@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Copy,
+  Database,
   Download,
   Heart,
   Lock,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Send,
   Trash2,
@@ -556,6 +559,7 @@ export const SettingsPage: React.FC = () => {
     addAcademicSession,
     importDatabase,
     resetDemoData,
+    syncWithServer,
     showToast,
   } = usePortal();
 
@@ -568,6 +572,12 @@ export const SettingsPage: React.FC = () => {
   const [logoUrl, setLogoUrl] = useState(db.schoolInfo.logoUrl || '');
   const [stampUrl, setStampUrl] = useState(db.schoolInfo.stampUrl || '');
   const [newSess, setNewSess] = useState('');
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [cloudGuide, setCloudGuide] = useState<{
+    configured: boolean;
+    error: string | null;
+    sqlSchema: string;
+  } | null>(null);
 
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -835,12 +845,59 @@ export const SettingsPage: React.FC = () => {
 
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3 text-xs">
             <h2 className="font-display text-base font-bold text-slate-800">
-              Data Backup & Recovery
+              Data Backup &amp; Cloud Sync
             </h2>
             <p className="text-slate-500">
-              Export all students, staff, classes, scores, and generated results as JSON, or restore from a saved file.
+              Sync all students, staff, classes, scores, remarks, and generated results with Supabase &amp; server storage, or export/restore a JSON backup.
             </p>
             <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                disabled={syncingCloud}
+                onClick={async () => {
+                  setSyncingCloud(true);
+                  const res = await syncWithServer();
+                  if (res.ok && res.supabaseSaved) {
+                    setCloudGuide(null);
+                    showToast('All portal records synced with Supabase');
+                  } else if (res.ok && !res.supabaseConfigured) {
+                    try {
+                      const statusRes = await fetch('/api/database-status');
+                      const statusData = (await statusRes.json()) as {
+                        supabase?: { configured?: boolean; error?: string | null; sqlSchema?: string };
+                      };
+                      setCloudGuide({
+                        configured: false,
+                        error: 'Add SUPABASE_URL and SUPABASE_ANON_KEY to your environment Secrets.',
+                        sqlSchema: statusData.supabase?.sqlSchema || '',
+                      });
+                    } catch {
+                      showToast('Synced with local server storage', 'info');
+                    }
+                  } else if (res.ok && res.error) {
+                    try {
+                      const statusRes = await fetch('/api/database-status');
+                      const statusData = (await statusRes.json()) as {
+                        supabase?: { configured?: boolean; error?: string | null; sqlSchema?: string };
+                      };
+                      setCloudGuide({
+                        configured: Boolean(statusData.supabase?.configured),
+                        error: res.error,
+                        sqlSchema: statusData.supabase?.sqlSchema || '',
+                      });
+                    } catch {
+                      showToast(`Supabase sync issue: ${res.error}`, 'error');
+                    }
+                  } else {
+                    showToast(res.error || 'Synced with server backup', res.ok ? 'info' : 'error');
+                  }
+                  setSyncingCloud(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
+                {syncingCloud ? 'Syncing...' : 'Sync Everything Now'}
+              </button>
               <button
                 type="button"
                 onClick={handleExportBackup}
@@ -868,6 +925,50 @@ export const SettingsPage: React.FC = () => {
                 Clear All Data
               </button>
             </div>
+
+            {cloudGuide && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3.5 space-y-2 text-amber-950">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <Database className="h-4 w-4 text-amber-700" />
+                    <span>Supabase Table &amp; Secrets Setup</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCloudGuide(null)}
+                    className="text-[11px] font-semibold text-amber-700 underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                {cloudGuide.error && (
+                  <p className="text-[11px] text-amber-900">{cloudGuide.error}</p>
+                )}
+                {cloudGuide.sqlSchema && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold">
+                        Run this SQL in Supabase SQL Editor:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cloudGuide.sqlSchema);
+                          showToast('SQL schema copied');
+                        }}
+                        className="inline-flex items-center gap-1 rounded bg-white border border-amber-300 px-2 py-0.5 text-[10.5px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy SQL
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded bg-slate-900 p-2.5 font-mono text-[10.5px] text-emerald-300">
+                      {cloudGuide.sqlSchema}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

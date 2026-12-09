@@ -83,6 +83,24 @@ export interface SupabasePortalRecord {
   error?: string;
 }
 
+let clientBackoffUntil = 0;
+let clientBackoffMsg = '';
+
+function recordClientBackoff(message: string, code?: string) {
+  const isPermOrSchema =
+    code === '42501' ||
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    /permission denied|does not exist|schema cache/i.test(message);
+  clientBackoffUntil = Date.now() + (isPermOrSchema ? 30_000 : 8_000);
+  clientBackoffMsg = message;
+}
+
+function clearClientBackoff() {
+  clientBackoffUntil = 0;
+  clientBackoffMsg = '';
+}
+
 export async function fetchPortalVersionFromSupabase(): Promise<{
   ok: boolean;
   exists: boolean;
@@ -91,6 +109,9 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
 } | null> {
   const sb = getSupabaseClient();
   if (!sb) return null;
+  if (Date.now() < clientBackoffUntil) {
+    return { ok: false, exists: false, updatedAtNum: 0, error: clientBackoffMsg };
+  }
 
   try {
     const { data, error } = await withTimeout(
@@ -104,8 +125,10 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
     );
 
     if (error) {
+      recordClientBackoff(error.message, error.code);
       return { ok: false, exists: false, updatedAtNum: 0, error: error.message };
     }
+    clearClientBackoff();
     if (!data) {
       return { ok: true, exists: false, updatedAtNum: 0 };
     }
@@ -129,6 +152,9 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
 export async function fetchPortalDbFromSupabase(): Promise<SupabasePortalRecord | null> {
   const sb = getSupabaseClient();
   if (!sb) return null;
+  if (Date.now() < clientBackoffUntil) {
+    return { exists: false, db: null, updatedAt: null, updatedAtNum: 0, error: clientBackoffMsg };
+  }
 
   try {
     const { data, error } = await withTimeout(
@@ -142,6 +168,7 @@ export async function fetchPortalDbFromSupabase(): Promise<SupabasePortalRecord 
     );
 
     if (error) {
+      recordClientBackoff(error.message, error.code);
       return {
         exists: false,
         db: null,
@@ -151,6 +178,7 @@ export async function fetchPortalDbFromSupabase(): Promise<SupabasePortalRecord 
       };
     }
 
+    clearClientBackoff();
     if (!data || !data.data || typeof data.data !== 'object') {
       return { exists: false, db: null, updatedAt: null, updatedAtNum: 0 };
     }

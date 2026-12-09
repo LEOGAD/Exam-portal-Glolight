@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS public.portal_state (
 
 ALTER TABLE public.portal_state ENABLE ROW LEVEL SECURITY;
 
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.portal_state TO anon, authenticated;
+
 DROP POLICY IF EXISTS "Allow portal read" ON public.portal_state;
 CREATE POLICY "Allow portal read"
   ON public.portal_state FOR SELECT

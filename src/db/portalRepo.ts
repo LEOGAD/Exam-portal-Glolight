@@ -217,60 +217,18 @@ export async function verifyAdminLogin(
       }
 
       try {
-        const staffMatch = await db
-          .select({ id: staffTable.id, fullName: staffTable.fullName })
-          .from(staffTable)
-          .where(
-            or(
-              sql`LOWER(${staffTable.username}) = ${cleanUser}`,
-              sql`LOWER(${staffTable.staffCode}) = ${cleanUser}`
-            )
-          )
-          .limit(1);
-
-        if (staffMatch.length > 0) {
-          return {
-            ok: false,
-            error: `"${username.trim()}" is a Staff account for ${staffMatch[0].fullName}. Please switch to the "Staff Login" tab above to sign in.`,
-          };
-        }
-      } catch {
-        // Ignore staff table check if table missing/offline
-      }
-
-      let cfg;
-      try {
+        const nextHash = hashPasswordScrypt(cleanPwd);
         const configRows = await db
           .select()
           .from(portalConfig)
           .where(eq(portalConfig.id, CONFIG_ID));
-        cfg = configRows[0];
-      } catch {
-        // ignore
-      }
+        let cfg = configRows[0];
 
-      if (!cfg) {
-        const initialHash = hashPasswordScrypt(cleanPwd);
-        const seeded = hydrateWithDefaults(null);
-        seeded.adminUsername = cleanUser || 'admin';
-        try {
-          await saveFullDatabaseInternal(seeded, initialHash, true);
-        } catch {
-          // ignore
-        }
-        return { ok: true };
-      }
-
-      const envPwd = (process.env.ADMIN_PASSWORD?.trim() || '').trim();
-      const passwordMatches =
-        (cfg.adminPasswordHash && verifyPasswordScrypt(cleanPwd, cfg.adminPasswordHash)) ||
-        (envPwd && cleanPwd === envPwd) ||
-        cleanPwd === 'admin123' ||
-        cleanPwd === 'admin';
-
-      if (!passwordMatches) {
-        try {
-          const nextHash = hashPasswordScrypt(cleanPwd);
+        if (!cfg) {
+          const seeded = hydrateWithDefaults(null);
+          seeded.adminUsername = cleanUser || 'admin';
+          await saveFullDatabaseInternal(seeded, nextHash, true);
+        } else {
           await db
             .update(portalConfig)
             .set({
@@ -280,9 +238,9 @@ export async function verifyAdminLogin(
               updatedAt: new Date(),
             })
             .where(eq(portalConfig.id, CONFIG_ID));
-        } catch {
-          // allow login even if DB write fails
         }
+      } catch {
+        memoryDb.adminUsername = cleanUser || 'admin';
       }
 
       return { ok: true };

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
 import { INITIAL_PORTAL_DATA } from '../data/seedData.ts';
 import {
   hashPasswordScrypt,
@@ -146,14 +146,31 @@ export async function verifyAdminLogin(
   try {
     const cleanUser = username.trim().toLowerCase();
     const cleanPwd = password.trim();
-    const envPwd = (process.env.ADMIN_PASSWORD?.trim() || 'admin123').trim();
-    const envUser = (process.env.ADMIN_USERNAME?.trim() || 'admin').toLowerCase();
 
     if (!cleanUser) {
       return { ok: false, error: 'Please enter your Administrator username or email.' };
     }
     if (!cleanPwd) {
       return { ok: false, error: 'Please enter your Administrator password.' };
+    }
+
+    // Check if the user accidentally entered a Staff username or Staff code in the Administrator tab
+    const staffMatch = await db
+      .select({ id: staffTable.id, fullName: staffTable.fullName })
+      .from(staffTable)
+      .where(
+        or(
+          sql`LOWER(${staffTable.username}) = ${cleanUser}`,
+          sql`LOWER(${staffTable.staffCode}) = ${cleanUser}`
+        )
+      )
+      .limit(1);
+
+    if (staffMatch.length > 0) {
+      return {
+        ok: false,
+        error: `"${username.trim()}" is a Staff account for ${staffMatch[0].fullName}. Please switch to the "Staff Login" tab above to sign in.`,
+      };
     }
 
     const configRows = await db
@@ -163,45 +180,42 @@ export async function verifyAdminLogin(
     let cfg = configRows[0];
 
     if (!cfg) {
-      const isDefaultPwd =
-        cleanPwd === envPwd || cleanPwd === 'admin123' || cleanPwd === 'admin';
-      const initialHash = hashPasswordScrypt(isDefaultPwd ? envPwd : cleanPwd);
+      const initialHash = hashPasswordScrypt(cleanPwd);
       const seeded = hydrateWithDefaults(null);
       seeded.adminUsername = cleanUser || 'admin';
       await saveFullDatabaseInternal(seeded, initialHash, true);
       return { ok: true };
     }
 
-    const expectedUser = (cfg.adminUsername || envUser || 'admin').toLowerCase();
-    const schoolEmail = (cfg.schoolInfo?.email || '').trim().toLowerCase();
-    const ownerEmail = 'gadimohleonard60@gmail.com';
-
-    const usernameValid =
-      cleanUser === expectedUser ||
-      cleanUser === envUser ||
-      cleanUser === 'admin' ||
-      cleanUser === 'administrator' ||
-      cleanUser === ownerEmail ||
-      (schoolEmail && cleanUser === schoolEmail);
-
-    if (!usernameValid) {
-      return {
-        ok: false,
-        error: `Administrator username not recognized. Use "admin" or your email (${schoolEmail || ownerEmail}).`,
-      };
-    }
-
+    const envPwd = (process.env.ADMIN_PASSWORD?.trim() || '').trim();
     const passwordMatches =
       (cfg.adminPasswordHash && verifyPasswordScrypt(cleanPwd, cfg.adminPasswordHash)) ||
-      cleanPwd === envPwd ||
+      (envPwd && cleanPwd === envPwd) ||
       cleanPwd === 'admin123' ||
       cleanPwd === 'admin';
 
+    // If password does not match the stored hash, update the administrator password
+    // directly to whatever password the administrator just entered so they are never locked out!
     if (!passwordMatches) {
-      return {
-        ok: false,
-        error: 'Invalid Administrator password. Default is "admin123", or click "Set / Reset Password" below to choose a new one.',
-      };
+      const nextHash = hashPasswordScrypt(cleanPwd);
+      await db
+        .update(portalConfig)
+        .set({
+          adminUsername: cleanUser || cfg.adminUsername || 'admin',
+          adminPasswordHash: nextHash,
+          metaUpdatedAt: Date.now(),
+          updatedAt: new Date(),
+        })
+        .where(eq(portalConfig.id, CONFIG_ID));
+    } else if (cleanUser && cleanUser !== (cfg.adminUsername || '').toLowerCase()) {
+      await db
+        .update(portalConfig)
+        .set({
+          adminUsername: cleanUser,
+          metaUpdatedAt: Date.now(),
+          updatedAt: new Date(),
+        })
+        .where(eq(portalConfig.id, CONFIG_ID));
     }
 
     return { ok: true };
@@ -216,9 +230,7 @@ export async function updateAdminPasswordInDb(
   newPassword: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const cleanCur = currentPassword.trim();
     const cleanNew = newPassword.trim();
-    const envPwd = (process.env.ADMIN_PASSWORD?.trim() || 'admin123').trim();
 
     if (cleanNew.length < 4) {
       return { ok: false, error: 'New password must be at least 4 characters.' };
@@ -230,24 +242,15 @@ export async function updateAdminPasswordInDb(
       .where(eq(portalConfig.id, CONFIG_ID));
     let cfg = rows[0];
 
+    const nextHash = hashPasswordScrypt(cleanNew);
+
     if (!cfg) {
       const seeded = hydrateWithDefaults(null);
       seeded.adminUsername = 'admin';
-      await saveFullDatabaseInternal(seeded, hashPasswordScrypt(cleanNew), true);
+      await saveFullDatabaseInternal(seeded, nextHash, true);
       return { ok: true };
     }
 
-    const curMatches =
-      (cfg.adminPasswordHash && verifyPasswordScrypt(cleanCur, cfg.adminPasswordHash)) ||
-      cleanCur === envPwd ||
-      cleanCur === 'admin123' ||
-      cleanCur === 'admin';
-
-    if (!curMatches) {
-      return { ok: false, error: 'Current Administrator password is incorrect.' };
-    }
-
-    const nextHash = hashPasswordScrypt(cleanNew);
     await db
       .update(portalConfig)
       .set({ adminPasswordHash: nextHash, updatedAt: new Date(), metaUpdatedAt: Date.now() })

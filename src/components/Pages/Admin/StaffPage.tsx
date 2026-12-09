@@ -21,6 +21,7 @@ export const StaffPage: React.FC = () => {
   const {
     db,
     deleteStaff,
+    deleteStaffMembers,
     toggleStaffMode,
     updateStaffPassword,
     assignSubjectTeacher,
@@ -38,7 +39,9 @@ export const StaffPage: React.FC = () => {
   const [employOpen, setEmployOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteTargetStaff, setDeleteTargetStaff] = useState<Staff | null>(null);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
 
   // View/Reset Custom Password Modal
   const [credModalStaff, setCredModalStaff] = useState<Staff | null>(null);
@@ -70,6 +73,8 @@ export const StaffPage: React.FC = () => {
       );
     });
   }, [db.staff, search]);
+
+  const displayedStaff = filteredStaff.slice(0, pageSize);
 
   const effectiveSelClassId = db.classes.some((c) => c.id === selClassId)
     ? selClassId
@@ -193,24 +198,54 @@ export const StaffPage: React.FC = () => {
                   </select>
                   <span>entries</span>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-slate-600">
-                  <span>Search:</span>
-                  <div className="relative">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                    <input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Name, code, username..."
-                      className="rounded border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
-                    />
+                <div className="flex flex-wrap items-center gap-3">
+                  {selectedIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setBulkDeleteConfirmOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Selected ({selectedIds.length})
+                    </button>
+                  )}
+                  <div className="flex items-center gap-2 text-xs text-slate-600">
+                    <span>Search:</span>
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Name, code, username..."
+                        className="rounded border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div className="overflow-x-auto min-h-[220px]">
+              <div className="overflow-x-auto min-h-[300px]">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-y border-slate-200 bg-slate-50/70 text-[11.5px] font-semibold text-slate-600">
+                      <th className="py-3 px-3 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all displayed staff"
+                          checked={
+                            displayedStaff.length > 0 &&
+                            displayedStaff.every((s) => selectedIds.includes(s.id))
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds(displayedStaff.map((s) => s.id));
+                            } else {
+                              setSelectedIds([]);
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded text-teal-600 cursor-pointer"
+                        />
+                      </th>
                       <th className="py-3 px-3">Staff Name &amp; Login ID</th>
                       <th className="py-3 px-3">Status</th>
                       <th className="py-3 px-3">Group</th>
@@ -223,14 +258,14 @@ export const StaffPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {filteredStaff.length === 0 ? (
+                    {displayedStaff.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-10 text-center text-slate-400">
+                        <td colSpan={10} className="py-10 text-center text-slate-400">
                           No staff records found. Click Employ Staff to add a teacher or staff member.
                         </td>
                       </tr>
                     ) : (
-                      filteredStaff.slice(0, pageSize).map((stf, idx, arr) => {
+                      displayedStaff.map((stf, idx, arr) => {
                         const allocCount = db.subjectAllocations.filter(
                           (a) => a.staffId === stf.id
                         ).length;
@@ -238,6 +273,23 @@ export const StaffPage: React.FC = () => {
 
                         return (
                           <tr key={stf.id} className="hover:bg-slate-50/70">
+                            <td className="py-3 px-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${stf.fullName}`}
+                                checked={selectedIds.includes(stf.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedIds((prev) =>
+                                      prev.includes(stf.id) ? prev : [...prev, stf.id]
+                                    );
+                                  } else {
+                                    setSelectedIds((prev) => prev.filter((id) => id !== stf.id));
+                                  }
+                                }}
+                                className="h-3.5 w-3.5 rounded text-teal-600 cursor-pointer"
+                              />
+                            </td>
                             <td className="py-3 px-3">
                               <p className="font-medium text-slate-700">{stf.fullName}</p>
                               <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-slate-500">
@@ -316,16 +368,30 @@ export const StaffPage: React.FC = () => {
                               </button>
                             </td>
                             <td className="py-3 px-3 text-right relative whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpenMenuId(openMenuId === stf.id ? null : stf.id)
-                                }
-                                className="inline-flex items-center gap-1 rounded bg-[#52C4A9] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#40b398] cursor-pointer"
-                              >
-                                Action
-                                <ChevronDown className="h-3 w-3" />
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenMenuId(openMenuId === stf.id ? null : stf.id)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded bg-[#52C4A9] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#40b398] cursor-pointer"
+                                >
+                                  Action
+                                  <ChevronDown className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`Delete ${stf.fullName}`}
+                                  aria-label={`Delete ${stf.fullName}`}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setDeleteTargetStaff(stf);
+                                  }}
+                                  className="inline-flex items-center justify-center rounded border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                               {openMenuId === stf.id && (
                                 <>
                                   <div
@@ -400,11 +466,11 @@ export const StaffPage: React.FC = () => {
                                       type="button"
                                       onClick={() => {
                                         setOpenMenuId(null);
-                                        deleteStaff(stf.id);
+                                        setDeleteTargetStaff(stf);
                                       }}
-                                      className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                                      className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 font-semibold cursor-pointer"
                                     >
-                                      Remove Staff
+                                      Delete Staff
                                     </button>
                                   </div>
                                 </>
@@ -416,6 +482,12 @@ export const StaffPage: React.FC = () => {
                     )}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                <span>
+                  Showing {displayedStaff.length} of {filteredStaff.length} entries
+                </span>
               </div>
             </>
           )}
@@ -866,12 +938,73 @@ export const StaffPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  deleteStaff(deleteTargetStaff.id);
+                  const deletedId = deleteTargetStaff.id;
+                  deleteStaff(deletedId);
+                  setSelectedIds((prev) => prev.filter((id) => id !== deletedId));
+                  if (credModalStaff?.id === deletedId) setCredModalStaff(null);
+                  if (viewSubsStaff?.id === deletedId) setViewSubsStaff(null);
+                  if (editingStaff?.id === deletedId) {
+                    setEditingStaff(null);
+                    setEmployOpen(false);
+                  }
                   setDeleteTargetStaff(null);
                 }}
                 className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
               >
                 Delete Staff
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Staff Confirmation Modal */}
+      {bulkDeleteConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-base font-bold text-rose-600 flex items-center gap-2">
+                <Trash2 className="h-5 w-5" />
+                Delete {selectedIds.length} Selected Staff
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to permanently delete{' '}
+              <strong className="text-slate-900">{selectedIds.length} selected staff member(s)</strong>?
+              All associated subject and class teacher allocations will also be removed.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idSet = new Set(selectedIds);
+                  deleteStaffMembers(selectedIds);
+                  if (credModalStaff && idSet.has(credModalStaff.id)) setCredModalStaff(null);
+                  if (viewSubsStaff && idSet.has(viewSubsStaff.id)) setViewSubsStaff(null);
+                  if (editingStaff && idSet.has(editingStaff.id)) {
+                    setEditingStaff(null);
+                    setEmployOpen(false);
+                  }
+                  setSelectedIds([]);
+                  setBulkDeleteConfirmOpen(false);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                Delete Selected
               </button>
             </div>
           </div>

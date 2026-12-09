@@ -121,6 +121,7 @@ interface PortalContextValue {
   employStaff: (staff: Omit<Staff, 'id' | 'employedAt'>) => Staff;
   updateStaff: (id: string, patch: Partial<Staff>) => void;
   deleteStaff: (id: string) => void;
+  deleteStaffMembers: (ids: string[]) => void;
   toggleStaffMode: (id: string) => void;
   updateStaffPassword: (staffId: string, newPassword: string) => void;
   assignSubjectTeacher: (classId: string, subjectId: string, staffId: string) => void;
@@ -1012,14 +1013,33 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Staff record updated');
   };
 
-  const deleteStaff = (id: string) => {
+  const deleteStaffMembers = (ids: string[]) => {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return;
+
     setDb((prev) => ({
       ...prev,
-      staff: prev.staff.filter((s) => s.id !== id),
-      subjectAllocations: prev.subjectAllocations.filter((a) => a.staffId !== id),
-      classTeacherAllocations: prev.classTeacherAllocations.filter((a) => a.staffId !== id),
+      staff: prev.staff.filter((s) => !idSet.has(s.id)),
+      subjectAllocations: prev.subjectAllocations.filter((a) => !idSet.has(a.staffId)),
+      classTeacherAllocations: prev.classTeacherAllocations.filter((a) => !idSet.has(a.staffId)),
     }));
-    showToast('Staff removed', 'info');
+
+    if (session?.role === 'staff' && session.staffId && idSet.has(session.staffId)) {
+      if (session.impersonatedByAdmin) {
+        setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+      } else {
+        setSession(null);
+      }
+    }
+
+    showToast(
+      idSet.size === 1 ? 'Staff deleted' : `${idSet.size} staff members deleted`,
+      'info'
+    );
+  };
+
+  const deleteStaff = (id: string) => {
+    deleteStaffMembers([id]);
   };
 
   const toggleStaffMode = (id: string) => {
@@ -1717,6 +1737,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         employStaff,
         updateStaff,
         deleteStaff,
+        deleteStaffMembers,
         toggleStaffMode,
         updateStaffPassword,
         assignSubjectTeacher,

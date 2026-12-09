@@ -651,7 +651,7 @@ export const SubjectAssessPage: React.FC = () => {
     }
     const timer = window.setTimeout(() => {
       flushStudentAutoSave();
-    }, 650);
+    }, 500);
     return () => window.clearTimeout(timer);
   }, [
     entryMode,
@@ -662,6 +662,39 @@ export const SubjectAssessPage: React.FC = () => {
     studentDraftScores,
     flushStudentAutoSave,
   ]);
+
+  const latestModalFlushRef = useRef(flushModalAutoSave);
+  latestModalFlushRef.current = flushModalAutoSave;
+  const modalDirtyRef = useRef(modalDirty);
+  modalDirtyRef.current = modalDirty;
+
+  const latestStudentFlushRef = useRef(flushStudentAutoSave);
+  latestStudentFlushRef.current = flushStudentAutoSave;
+  const studentDirtyRef = useRef(studentDirty);
+  studentDirtyRef.current = studentDirty;
+
+  useEffect(() => {
+    const flushPendingDrafts = () => {
+      if (modalDirtyRef.current) {
+        latestModalFlushRef.current();
+      }
+      if (studentDirtyRef.current) {
+        latestStudentFlushRef.current();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingDrafts();
+      }
+    };
+    window.addEventListener('pagehide', flushPendingDrafts);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingDrafts);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushPendingDrafts();
+    };
+  }, []);
 
   const handleSaveByStudent = (status: 'Draft' | 'Submitted') => {
     if (!selectedStudent || !selectedStudentClass) return;

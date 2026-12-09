@@ -3,6 +3,7 @@ import { FolderOpen, Lock, X } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { Student } from '../../types/portal';
 import { getStudentOfferedSubjectIds, isClassResultGenerated } from '../../utils/examEngine';
+import { readResizedImageDataUrl } from '../../utils/portalSync';
 
 interface AdmitStudentModalProps {
   open: boolean;
@@ -95,16 +96,14 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
     }
   };
 
-  const handlePassportUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePassportUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPassportUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    const resized = await readResizedImageDataUrl(file, 240, 'image/jpeg');
+    if (resized) {
+      setPassportUrl(resized);
+    }
+    e.target.value = '';
   };
 
   const handleNext = () => {

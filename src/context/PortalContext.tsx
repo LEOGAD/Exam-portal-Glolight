@@ -33,12 +33,18 @@ import {
   makeSheetKey,
   makeStudentTermKey,
 } from '../utils/examEngine';
-import { hashPasswordSha256, parseStaffInviteHash } from '../utils/portalSync';
+import {
+  hashPasswordSha256,
+  mergePortalDatabases,
+  parseStaffInviteHash,
+  shrinkOversizedDataUrl,
+} from '../utils/portalSync';
 import {
   fetchPortalDbFromSupabase,
+  fetchPortalVersionFromSupabase,
   isSupabaseClientConfigured,
+  savePortalDbToSupabase,
   subscribePortalDbChanges,
-  upsertPortalDbToSupabase,
 } from '../utils/supabaseClient';
 
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
@@ -311,20 +317,12 @@ function loadInitialActivePage(): PortalPageId {
   return 'dashboard';
 }
 
-async function pushDbToServer(data: PortalDatabase): Promise<{ ok: boolean; error?: string }> {
-  if (isSupabaseClientConfigured()) {
-    const res = await upsertPortalDbToSupabase(data);
-    if (res.ok) {
-      return { ok: true };
-    }
-    return { ok: false, error: res.error || 'Failed to save to Supabase.' };
-  }
+function persistDbToLocalStorage(data: PortalDatabase): void {
   try {
     localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(data));
   } catch {
-    // Ignore
+    // Handle storage quota gracefully
   }
-  return { ok: true };
 }
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -344,79 +342,291 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const dbRef = useRef(db);
   dbRef.current = db;
   const serverReadyRef = useRef(false);
-  const skipNextServerPushRef = useRef(false);
+  const lastSyncedDbRef = useRef<PortalDatabase | null>(null);
+  const lastSyncedVersionRef = useRef<number>(0);
+  const lastPushedVersionRef = useRef<number>(0);
+  const isDirtyRef = useRef<boolean>(false);
+  const inFlightPushRef = useRef<Promise<boolean> | null>(null);
+  const pendingRepushRef = useRef<boolean>(false);
+  const lastVersionCheckAtRef = useRef<number>(0);
+  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const storageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mediaCleanupDoneRef = useRef<boolean>(false);
+  const showToastRef = useRef<
+    (message: string, type?: 'success' | 'error' | 'info') => void
+  >(() => {});
 
   const setDb: React.Dispatch<React.SetStateAction<PortalDatabase>> = useCallback((updater) => {
+    isDirtyRef.current = true;
     setDbRaw((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      return {
+      const stamped: PortalDatabase = {
         ...next,
         metaUpdatedAt: Date.now(),
       };
+      dbRef.current = stamped;
+      return stamped;
     });
   }, []);
 
-  const refreshFromServer = useCallback(async (): Promise<PortalDatabase> => {
-    try {
-      let data: { exists?: boolean; db?: Partial<PortalDatabase> | null } | null = null;
+  const flushPushToServer = useCallback(async (forceOverwrite = false): Promise<boolean> => {
+    if (pushTimerRef.current) {
+      clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
 
-      if (isSupabaseClientConfigured()) {
-        data = await fetchPortalDbFromSupabase();
-      } else {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3500);
-        const res = await fetch('/api/portal-db', { signal: controller.signal });
-        clearTimeout(timeout);
-        if (!res.ok) return dbRef.current;
+    if (inFlightPushRef.current) {
+      pendingRepushRef.current = true;
+      return inFlightPushRef.current;
+    }
 
-        data = (await res.json()) as {
+    const run = (async (): Promise<boolean> => {
+      let lastSuccess = true;
+      try {
+        do {
+          pendingRepushRef.current = false;
+          let candidate = dbRef.current;
+          let attempts = 0;
+          let pushedThisRound = false;
+
+          while (attempts < 4) {
+            attempts += 1;
+
+            if (isSupabaseClientConfigured()) {
+              const expectedVer = forceOverwrite ? 0 : lastSyncedVersionRef.current;
+              const res = await savePortalDbToSupabase(candidate, expectedVer);
+
+              if (res.ok && res.updatedAtNum) {
+                lastSyncedVersionRef.current = res.updatedAtNum;
+                lastPushedVersionRef.current = res.updatedAtNum;
+                const syncedSnapshot: PortalDatabase = {
+                  ...candidate,
+                  metaUpdatedAt: res.updatedAtNum,
+                };
+                lastSyncedDbRef.current = syncedSnapshot;
+                if (dbRef.current === candidate) {
+                  isDirtyRef.current = false;
+                  dbRef.current = syncedSnapshot;
+                  setDbRaw((prev) => (prev === candidate ? syncedSnapshot : prev));
+                }
+                persistDbToLocalStorage(syncedSnapshot);
+                pushedThisRound = true;
+                break;
+              }
+
+              if (res.conflict && res.remoteDb) {
+                const previousBase = lastSyncedDbRef.current;
+                const serverDb = hydrateDatabase(res.remoteDb);
+                const remoteVer = res.remoteUpdatedAtNum || serverDb.metaUpdatedAt || 0;
+                lastSyncedVersionRef.current = remoteVer;
+                lastSyncedDbRef.current = serverDb;
+
+                if (forceOverwrite) {
+                  // Explicit import/reset wins cleanly against current server version
+                  continue;
+                }
+
+                const latestLocal = dbRef.current;
+                const merged = mergePortalDatabases(previousBase, latestLocal, serverDb);
+                candidate = merged;
+                isDirtyRef.current = true;
+                dbRef.current = merged;
+                setDbRaw(merged);
+                persistDbToLocalStorage(merged);
+                continue;
+              }
+
+              lastSuccess = false;
+              if (res.error) {
+                showToastRef.current(`Database sync failed: ${res.error}`, 'error');
+              }
+              break;
+            } else {
+              try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 12_000);
+                const res = await fetch('/api/portal-db', {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ db: candidate }),
+                  signal: controller.signal,
+                });
+                clearTimeout(timeout);
+
+                if (res.ok) {
+                  const json = (await res.json()) as { updatedAtNum?: number };
+                  const ver = json.updatedAtNum || candidate.metaUpdatedAt || Date.now();
+                  lastSyncedVersionRef.current = ver;
+                  lastSyncedDbRef.current = candidate;
+                  if (dbRef.current === candidate) {
+                    isDirtyRef.current = false;
+                  }
+                  persistDbToLocalStorage(candidate);
+                  pushedThisRound = true;
+                } else {
+                  lastSuccess = false;
+                }
+              } catch {
+                lastSuccess = false;
+              }
+              break;
+            }
+          }
+
+          forceOverwrite = false;
+          if (!pushedThisRound) {
+            break;
+          }
+        } while (pendingRepushRef.current || isDirtyRef.current);
+      } finally {
+        inFlightPushRef.current = null;
+      }
+      return lastSuccess;
+    })();
+
+    inFlightPushRef.current = run;
+    return run;
+  }, []);
+
+  const refreshFromServer = useCallback(
+    async (forceFull = false): Promise<PortalDatabase> => {
+      try {
+        const now = Date.now();
+        if (!forceFull && now - lastVersionCheckAtRef.current < 2500 && lastSyncedVersionRef.current > 0) {
+          return dbRef.current;
+        }
+        lastVersionCheckAtRef.current = now;
+
+        // Fast lightweight version check before pulling full JSONB payload
+        if (!forceFull && lastSyncedVersionRef.current > 0) {
+          if (isSupabaseClientConfigured()) {
+            const ver = await fetchPortalVersionFromSupabase();
+            if (ver?.ok) {
+              if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
+                if (isDirtyRef.current && !inFlightPushRef.current) {
+                  void flushPushToServer();
+                }
+                return dbRef.current;
+              }
+            } else {
+              return dbRef.current;
+            }
+          } else {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 3000);
+            const verRes = await fetch('/api/portal-db/version', { signal: controller.signal });
+            clearTimeout(timeout);
+            if (verRes.ok) {
+              const ver = (await verRes.json()) as { exists?: boolean; updatedAtNum?: number };
+              if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
+                if (isDirtyRef.current && !inFlightPushRef.current) {
+                  void flushPushToServer();
+                }
+                return dbRef.current;
+              }
+            }
+          }
+        }
+
+        let data: {
           exists?: boolean;
           db?: Partial<PortalDatabase> | null;
-        };
-      }
+          updatedAtNum?: number;
+          error?: string;
+        } | null = null;
 
-      const localDb = dbRef.current;
-      const localHasData = hasCustomPortalData(localDb);
-      const localTime = localDb.metaUpdatedAt || 0;
+        if (isSupabaseClientConfigured()) {
+          data = await fetchPortalDbFromSupabase();
+          if (data?.error) {
+            return dbRef.current;
+          }
+        } else {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 6000);
+          const res = await fetch('/api/portal-db', { signal: controller.signal });
+          clearTimeout(timeout);
+          if (!res.ok) return dbRef.current;
 
-      if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
-        const serverDb = hydrateDatabase(data.db);
-        const serverHasData = hasCustomPortalData(serverDb);
-        const serverTime = serverDb.metaUpdatedAt || 0;
-
-        if (!serverHasData && localHasData) {
-          await pushDbToServer(localDb);
-          return localDb;
+          data = (await res.json()) as {
+            exists?: boolean;
+            db?: Partial<PortalDatabase> | null;
+            updatedAtNum?: number;
+          };
         }
 
-        // Never overwrite local staff accounts with an empty staff list unless server was explicitly updated later
-        if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= serverTime) {
-          await pushDbToServer(localDb);
-          return localDb;
-        }
+        const localDb = dbRef.current;
+        const localHasData = hasCustomPortalData(localDb);
+        const localTime = localDb.metaUpdatedAt || 0;
 
-        if (localTime > serverTime && (localHasData || localTime > 0)) {
-          await pushDbToServer(localDb);
-          return localDb;
-        }
+        if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
+          const serverDb = hydrateDatabase(data.db);
+          const serverHasData = hasCustomPortalData(serverDb);
+          const remoteVer = data.updatedAtNum || serverDb.metaUpdatedAt || 0;
 
-        if (serverTime > localTime || (!localHasData && localTime === 0 && serverHasData)) {
-          skipNextServerPushRef.current = true;
-          setDbRaw(serverDb);
+          if (!serverHasData && localHasData) {
+            lastSyncedVersionRef.current = remoteVer;
+            lastSyncedDbRef.current = serverDb;
+            isDirtyRef.current = true;
+            await flushPushToServer();
+            return dbRef.current;
+          }
+
+          if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= remoteVer) {
+            lastSyncedVersionRef.current = remoteVer;
+            lastSyncedDbRef.current = serverDb;
+            isDirtyRef.current = true;
+            await flushPushToServer();
+            return dbRef.current;
+          }
+
+          // Local cache is already at exact same version as server and has no unsaved edits
+          if (
+            !isDirtyRef.current &&
+            (!localHasData || (remoteVer > 0 && localTime === remoteVer))
+          ) {
+            lastSyncedDbRef.current = serverDb;
+            lastSyncedVersionRef.current = remoteVer;
+            dbRef.current = serverDb;
+            setDbRaw(serverDb);
+            persistDbToLocalStorage(serverDb);
+            return serverDb;
+          }
+
+          // Safe 3-way merge so concurrent local and remote changes both survive
+          const merged = mergePortalDatabases(lastSyncedDbRef.current, localDb, serverDb);
+          const shouldPushMerged = isDirtyRef.current || localTime > remoteVer;
+
+          lastSyncedDbRef.current = serverDb;
+          lastSyncedVersionRef.current = remoteVer;
+
+          if (shouldPushMerged) {
+            isDirtyRef.current = true;
+            dbRef.current = merged;
+            setDbRaw(merged);
+            persistDbToLocalStorage(merged);
+            await flushPushToServer();
+            return dbRef.current;
+          }
+
+          // Server was ahead and local had no dirty pending edits
+          isDirtyRef.current = false;
           dbRef.current = serverDb;
+          setDbRaw(serverDb);
+          persistDbToLocalStorage(serverDb);
           return serverDb;
         }
-        return localDb;
-      }
 
-      if (data && !data.exists && (localHasData || localTime > 0)) {
-        await pushDbToServer(localDb);
+        if (data && !data.exists && (localHasData || localTime > 0)) {
+          isDirtyRef.current = true;
+          await flushPushToServer();
+        }
+      } catch {
+        // Static preview or offline fallback
       }
-    } catch {
-      // Static preview or offline fallback
-    }
-    return dbRef.current;
-  }, []);
+      return dbRef.current;
+    },
+    [flushPushToServer]
+  );
 
   // Process portable #staff-invite=... URL links & hydrate from shared server DB on startup
   useEffect(() => {
@@ -426,6 +636,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         typeof window !== 'undefined' ? parseStaffInviteHash(window.location.hash) : null;
 
       if (invite) {
+        isDirtyRef.current = true;
         setDbRaw((prev) => {
           const existingIdx = prev.staff.findIndex(
             (s) =>
@@ -477,7 +688,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             staff: mergedStaff,
           };
           dbRef.current = next;
-          void pushDbToServer(next);
+          persistDbToLocalStorage(next);
           return next;
         });
 
@@ -493,11 +704,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
         if (active) {
           serverReadyRef.current = true;
+          void flushPushToServer();
         }
         return;
       }
 
-      await refreshFromServer();
+      await refreshFromServer(true);
       if (active) {
         serverReadyRef.current = true;
       }
@@ -505,69 +717,207 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       active = false;
     };
-  }, [refreshFromServer]);
+  }, [refreshFromServer, flushPushToServer]);
 
-  // Refresh latest staff/school DB when returning to browser tab
+  // One-time background shrink for oversized legacy passport/school images to keep DB payloads small & fast
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (mediaCleanupDoneRef.current || !serverReadyRef.current) return;
+      mediaCleanupDoneRef.current = true;
+      const current = dbRef.current;
+      const hasBloatedPassports = current.students.some(
+        (s) => s.passportUrl && s.passportUrl.length > 110_000
+      );
+      const hasBloatedLogo =
+        Boolean(current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 260_000);
+      const hasBloatedStamp =
+        Boolean(current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 260_000);
+
+      if (!hasBloatedPassports && !hasBloatedLogo && !hasBloatedStamp) return;
+
+      void (async () => {
+        const nextStudents = hasBloatedPassports
+          ? await Promise.all(
+              current.students.map(async (s) =>
+                s.passportUrl && s.passportUrl.length > 110_000
+                  ? {
+                      ...s,
+                      passportUrl: await shrinkOversizedDataUrl(
+                        s.passportUrl,
+                        240,
+                        110_000,
+                        'image/jpeg'
+                      ),
+                    }
+                  : s
+              )
+            )
+          : current.students;
+
+        const nextLogo =
+          hasBloatedLogo && current.schoolInfo.logoUrl
+            ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 420, 260_000, 'image/png')
+            : current.schoolInfo.logoUrl || '';
+        const nextStamp =
+          hasBloatedStamp && current.schoolInfo.stampUrl
+            ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 480, 260_000, 'image/png')
+            : current.schoolInfo.stampUrl || '';
+
+        setDb((prev) => {
+          const passportMap = new Map(nextStudents.map((s) => [s.id, s.passportUrl]));
+          return {
+            ...prev,
+            students: prev.students.map((s) => {
+              const shrunk = passportMap.get(s.id);
+              return shrunk && s.passportUrl.length > 110_000
+                ? { ...s, passportUrl: shrunk }
+                : s;
+            }),
+            schoolInfo: {
+              ...prev.schoolInfo,
+              logoUrl:
+                (prev.schoolInfo.logoUrl?.length || 0) > 260_000
+                  ? nextLogo
+                  : prev.schoolInfo.logoUrl,
+              stampUrl:
+                (prev.schoolInfo.stampUrl?.length || 0) > 260_000
+                  ? nextStamp
+                  : prev.schoolInfo.stampUrl,
+            },
+          };
+        });
+      })();
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [setDb]);
+
+  // Refresh latest staff/school DB when returning to browser tab & flush pending edits on hide/close
   useEffect(() => {
     const onFocus = () => {
       void refreshFromServer();
     };
+    const onOnline = () => {
+      if (isDirtyRef.current && serverReadyRef.current) {
+        void flushPushToServer();
+      } else {
+        void refreshFromServer();
+      }
+    };
+    const flushNow = () => {
+      persistDbToLocalStorage(dbRef.current);
+      if (serverReadyRef.current && isDirtyRef.current) {
+        void flushPushToServer();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      } else if (document.visibilityState === 'visible') {
+        void refreshFromServer();
+      }
+    };
+
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [refreshFromServer]);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [refreshFromServer, flushPushToServer]);
 
   // Live cross-device sync via Supabase Realtime when configured
   useEffect(() => {
     if (!isSupabaseClientConfigured()) return;
-    const unsubscribe = subscribePortalDbChanges((remoteRaw) => {
+    const unsubscribe = subscribePortalDbChanges((remoteRaw, remoteUpdatedAtNum) => {
       if (!remoteRaw || !remoteRaw.schoolInfo || !Array.isArray(remoteRaw.classes)) return;
-      const remoteDb = hydrateDatabase(remoteRaw);
-      const remoteTime = remoteDb.metaUpdatedAt || 0;
-      const localTime = dbRef.current.metaUpdatedAt || 0;
-      if (remoteTime > localTime) {
-        skipNextServerPushRef.current = true;
-        setDbRaw(remoteDb);
-        dbRef.current = remoteDb;
-        setSession((prevSession) => {
-          if (
-            prevSession?.role === 'staff' &&
-            prevSession.staffId &&
-            !remoteDb.staff.some((s) => s.id === prevSession.staffId)
-          ) {
-            return prevSession.impersonatedByAdmin
-              ? { role: 'admin', displayName: 'ADMINISTRATOR' }
-              : null;
-          }
-          return prevSession;
-        });
+      const remoteVer = remoteUpdatedAtNum || remoteRaw.metaUpdatedAt || 0;
+
+      // Ignore echo of our own push
+      if (remoteVer > 0 && remoteVer === lastPushedVersionRef.current) {
+        return;
       }
+
+      const serverDb = hydrateDatabase(remoteRaw);
+      const localDb = dbRef.current;
+
+      if (isDirtyRef.current) {
+        const merged = mergePortalDatabases(lastSyncedDbRef.current, localDb, serverDb);
+        lastSyncedDbRef.current = serverDb;
+        lastSyncedVersionRef.current = remoteVer;
+        dbRef.current = merged;
+        setDbRaw(merged);
+        persistDbToLocalStorage(merged);
+        void flushPushToServer();
+        return;
+      }
+
+      lastSyncedDbRef.current = serverDb;
+      lastSyncedVersionRef.current = remoteVer;
+      dbRef.current = serverDb;
+      setDbRaw(serverDb);
+      persistDbToLocalStorage(serverDb);
+
+      setSession((prevSession) => {
+        if (
+          prevSession?.role === 'staff' &&
+          prevSession.staffId &&
+          !serverDb.staff.some((s) => s.id === prevSession.staffId)
+        ) {
+          return prevSession.impersonatedByAdmin
+            ? { role: 'admin', displayName: 'ADMINISTRATOR' }
+            : null;
+        }
+        return prevSession;
+      });
     });
     return unsubscribe;
-  }, []);
+  }, [flushPushToServer]);
 
+  // Debounced localStorage write + serialized server sync when local edits occur
   useEffect(() => {
-    try {
-      localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(db));
-    } catch {
-      // Handle storage quota gracefully
+    if (storageTimerRef.current) {
+      clearTimeout(storageTimerRef.current);
     }
+    storageTimerRef.current = setTimeout(() => {
+      persistDbToLocalStorage(db);
+      storageTimerRef.current = null;
+    }, 350);
 
-    if (!serverReadyRef.current) return;
-    if (skipNextServerPushRef.current) {
-      skipNextServerPushRef.current = false;
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      void pushDbToServer(db).then((res) => {
-        if (!res.ok && res.error) {
-          showToast(`Database sync failed: ${res.error}`, 'error');
+    if (!serverReadyRef.current || !isDirtyRef.current) {
+      return () => {
+        if (storageTimerRef.current) {
+          clearTimeout(storageTimerRef.current);
+          storageTimerRef.current = null;
         }
-      });
-    }, 150);
+      };
+    }
 
-    return () => clearTimeout(timer);
-  }, [db]);
+    if (pushTimerRef.current) {
+      clearTimeout(pushTimerRef.current);
+    }
+    pushTimerRef.current = setTimeout(() => {
+      pushTimerRef.current = null;
+      void flushPushToServer();
+    }, 400);
+
+    return () => {
+      if (storageTimerRef.current) {
+        clearTimeout(storageTimerRef.current);
+        storageTimerRef.current = null;
+      }
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+        pushTimerRef.current = null;
+      }
+    };
+  }, [db, flushPushToServer]);
 
   useEffect(() => {
     try {
@@ -633,6 +983,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   };
+  showToastRef.current = showToast;
 
   const currentStaff =
     session?.role === 'staff' && session.staffId
@@ -658,10 +1009,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setActivePage('dashboard');
     if (!latestDb.metaUpdatedAt) {
       const initialized = { ...latestDb, metaUpdatedAt: Date.now() };
-      skipNextServerPushRef.current = true;
-      setDbRaw(initialized);
+      isDirtyRef.current = true;
       dbRef.current = initialized;
-      void pushDbToServer(initialized);
+      setDbRaw(initialized);
+      persistDbToLocalStorage(initialized);
+      void flushPushToServer();
     }
     showToast('Signed in as Administrator');
     return { ok: true };
@@ -1878,15 +2230,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...hydrateDatabase(data),
       metaUpdatedAt: Date.now(),
     };
-    skipNextServerPushRef.current = true;
-    setDbRaw(hydrated);
+    isDirtyRef.current = true;
     dbRef.current = hydrated;
+    setDbRaw(hydrated);
+    persistDbToLocalStorage(hydrated);
     showToast('Portal database restored; syncing online...');
-    void pushDbToServer(hydrated).then((res) => {
-      if (res.ok) {
+    void flushPushToServer(true).then((ok) => {
+      if (ok) {
         showToast('Portal data synced to database');
-      } else if (res.error) {
-        showToast(`Database sync failed: ${res.error}`, 'error');
       }
     });
   };
@@ -1896,10 +2247,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...INITIAL_PORTAL_DATA,
       metaUpdatedAt: Date.now(),
     };
-    skipNextServerPushRef.current = true;
-    setDbRaw(fresh);
+    isDirtyRef.current = true;
     dbRef.current = fresh;
-    void pushDbToServer(fresh);
+    setDbRaw(fresh);
+    persistDbToLocalStorage(fresh);
+    void flushPushToServer(true);
     showToast('All portal data cleared', 'info');
   };
 

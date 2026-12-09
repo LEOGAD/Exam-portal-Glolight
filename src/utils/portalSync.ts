@@ -206,7 +206,11 @@ export function parseStaffInviteHash(hash: string): StaffInviteBundle | null {
   return null;
 }
 
-export function readResizedImageDataUrl(file: File, maxDim = 480): Promise<string> {
+export function readResizedImageDataUrl(
+  file: File,
+  maxDim = 480,
+  mimeType: 'image/png' | 'image/jpeg' = 'image/png'
+): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -218,7 +222,8 @@ export function readResizedImageDataUrl(file: File, maxDim = 480): Promise<strin
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        if (scale >= 1 && rawDataUrl.length < 220_000) {
+        const maxKeepBytes = mimeType === 'image/jpeg' ? 45_000 : 140_000;
+        if (scale >= 1 && rawDataUrl.length < maxKeepBytes) {
           resolve(rawDataUrl);
           return;
         }
@@ -230,8 +235,15 @@ export function readResizedImageDataUrl(file: File, maxDim = 480): Promise<strin
           resolve(rawDataUrl);
           return;
         }
+        if (mimeType === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const out = canvas.toDataURL('image/png');
+        const out =
+          mimeType === 'image/jpeg'
+            ? canvas.toDataURL('image/jpeg', 0.78)
+            : canvas.toDataURL('image/png');
         resolve(out.length < rawDataUrl.length ? out : rawDataUrl);
       };
       img.onerror = () => resolve(rawDataUrl);
@@ -240,4 +252,415 @@ export function readResizedImageDataUrl(file: File, maxDim = 480): Promise<strin
     reader.onerror = () => resolve('');
     reader.readAsDataURL(file);
   });
+}
+
+export function shrinkOversizedDataUrl(
+  rawDataUrl: string,
+  maxDim = 240,
+  maxChars = 110_000,
+  mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg'
+): Promise<string> {
+  if (!rawDataUrl || rawDataUrl.length <= maxChars || !rawDataUrl.startsWith('data:image/')) {
+    return Promise.resolve(rawDataUrl);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      if (mimeType === 'image/jpeg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const out =
+        mimeType === 'image/jpeg'
+          ? canvas.toDataURL('image/jpeg', 0.76)
+          : canvas.toDataURL('image/png');
+      resolve(out.length < rawDataUrl.length ? out : rawDataUrl);
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (typeof a !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  const keysB = Object.keys(objB);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(objB, k)) return false;
+    if (!deepEqual(objA[k], objB[k])) return false;
+  }
+  return true;
+}
+
+function mergeScoreSheetsMap(
+  baseMap: PortalDatabase['scoreSheets'],
+  localMap: PortalDatabase['scoreSheets'],
+  remoteMap: PortalDatabase['scoreSheets'],
+  preferLocal: boolean
+): PortalDatabase['scoreSheets'] {
+  const keys = new Set([
+    ...Object.keys(baseMap || {}),
+    ...Object.keys(localMap || {}),
+    ...Object.keys(remoteMap || {}),
+  ]);
+  const out: PortalDatabase['scoreSheets'] = {};
+  for (const k of keys) {
+    const b = baseMap?.[k];
+    const l = localMap?.[k];
+    const r = remoteMap?.[k];
+    const lChanged = !deepEqual(l, b);
+    const rChanged = !deepEqual(r, b);
+
+    if (lChanged && !rChanged) {
+      if (l) out[k] = l;
+    } else if (!lChanged && rChanged) {
+      if (r) out[k] = r;
+    } else if (lChanged && rChanged) {
+      if (l && r) {
+        const lTime = Date.parse(l.updatedAt || '') || 0;
+        const rTime = Date.parse(r.updatedAt || '') || 0;
+        const lNewer = lTime === rTime ? preferLocal : lTime > rTime;
+        const studentIds = new Set([
+          ...Object.keys(b?.scores || {}),
+          ...Object.keys(l.scores || {}),
+          ...Object.keys(r.scores || {}),
+        ]);
+        const mergedScores: PortalDatabase['scoreSheets'][string]['scores'] = {};
+        for (const sid of studentIds) {
+          const bs = b?.scores?.[sid];
+          const ls = l.scores?.[sid];
+          const rs = r.scores?.[sid];
+          const lsChanged = !deepEqual(ls, bs);
+          const rsChanged = !deepEqual(rs, bs);
+          if (lsChanged && !rsChanged) {
+            if (ls) mergedScores[sid] = ls;
+          } else if (!lsChanged && rsChanged) {
+            if (rs) mergedScores[sid] = rs;
+          } else {
+            const pick = lNewer ? ls : rs;
+            if (pick) mergedScores[sid] = pick;
+          }
+        }
+        const winner = lNewer ? l : r;
+        const nextStatus =
+          l.status === 'Submitted' || r.status === 'Submitted'
+            ? winner.status === 'Not Submitted'
+              ? 'Submitted'
+              : winner.status
+            : winner.status;
+        out[k] = {
+          ...winner,
+          status: nextStatus,
+          scores: mergedScores,
+        };
+      } else {
+        const pick = preferLocal ? l : r;
+        if (pick) out[k] = pick;
+      }
+    } else {
+      const pick = r || l;
+      if (pick) out[k] = pick;
+    }
+  }
+  return out;
+}
+
+function mergeExtraSheetsMap(
+  baseMap: PortalDatabase['extraSheets'],
+  localMap: PortalDatabase['extraSheets'],
+  remoteMap: PortalDatabase['extraSheets'],
+  preferLocal: boolean
+): PortalDatabase['extraSheets'] {
+  const keys = new Set([
+    ...Object.keys(baseMap || {}),
+    ...Object.keys(localMap || {}),
+    ...Object.keys(remoteMap || {}),
+  ]);
+  const out: PortalDatabase['extraSheets'] = {};
+  for (const k of keys) {
+    const b = baseMap?.[k];
+    const l = localMap?.[k];
+    const r = remoteMap?.[k];
+    const lChanged = !deepEqual(l, b);
+    const rChanged = !deepEqual(r, b);
+
+    if (lChanged && !rChanged) {
+      if (l) out[k] = l;
+    } else if (!lChanged && rChanged) {
+      if (r) out[k] = r;
+    } else if (lChanged && rChanged) {
+      if (l && r) {
+        const lTime = Date.parse(l.updatedAt || '') || 0;
+        const rTime = Date.parse(r.updatedAt || '') || 0;
+        const lNewer = lTime === rTime ? preferLocal : lTime > rTime;
+        const studentIds = new Set([
+          ...Object.keys(b?.scores || {}),
+          ...Object.keys(l.scores || {}),
+          ...Object.keys(r.scores || {}),
+        ]);
+        const mergedScores: Record<string, number> = {};
+        for (const sid of studentIds) {
+          const bs = b?.scores?.[sid];
+          const ls = l.scores?.[sid];
+          const rs = r.scores?.[sid];
+          const lsChanged = ls !== bs;
+          const rsChanged = rs !== bs;
+          if (lsChanged && !rsChanged) {
+            if (ls !== undefined) mergedScores[sid] = ls;
+          } else if (!lsChanged && rsChanged) {
+            if (rs !== undefined) mergedScores[sid] = rs;
+          } else {
+            const pick = lNewer ? ls : rs;
+            if (pick !== undefined) mergedScores[sid] = pick;
+          }
+        }
+        const winner = lNewer ? l : r;
+        out[k] = { ...winner, scores: mergedScores };
+      } else {
+        const pick = preferLocal ? l : r;
+        if (pick) out[k] = pick;
+      }
+    } else {
+      const pick = r || l;
+      if (pick) out[k] = pick;
+    }
+  }
+  return out;
+}
+
+function mergeRecordMap<T>(
+  baseMap: Record<string, T>,
+  localMap: Record<string, T>,
+  remoteMap: Record<string, T>,
+  preferLocal: boolean
+): Record<string, T> {
+  const keys = new Set([
+    ...Object.keys(baseMap || {}),
+    ...Object.keys(localMap || {}),
+    ...Object.keys(remoteMap || {}),
+  ]);
+  const out: Record<string, T> = {};
+  for (const k of keys) {
+    const b = baseMap?.[k];
+    const l = localMap?.[k];
+    const r = remoteMap?.[k];
+    const lChanged = !deepEqual(l, b);
+    const rChanged = !deepEqual(r, b);
+
+    if (lChanged && !rChanged) {
+      if (l !== undefined) out[k] = l;
+    } else if (!lChanged && rChanged) {
+      if (r !== undefined) out[k] = r;
+    } else if (lChanged && rChanged) {
+      const pick = preferLocal ? l : r;
+      if (pick !== undefined) out[k] = pick;
+    } else {
+      const pick = r !== undefined ? r : l;
+      if (pick !== undefined) out[k] = pick;
+    }
+  }
+  return out;
+}
+
+function mergeEntityArray<T extends { id: string }>(
+  baseArr: T[],
+  localArr: T[],
+  remoteArr: T[],
+  preferLocal: boolean
+): T[] {
+  const baseMap = new Map(baseArr.map((item) => [item.id, item]));
+  const localMap = new Map(localArr.map((item) => [item.id, item]));
+  const remoteMap = new Map(remoteArr.map((item) => [item.id, item]));
+
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const item of localArr) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      orderedIds.push(item.id);
+    }
+  }
+  for (const item of remoteArr) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      orderedIds.push(item.id);
+    }
+  }
+
+  const out: T[] = [];
+  for (const id of orderedIds) {
+    const b = baseMap.get(id);
+    const l = localMap.get(id);
+    const r = remoteMap.get(id);
+
+    if (l && r) {
+      const lChanged = !deepEqual(l, b);
+      const rChanged = !deepEqual(r, b);
+      if (lChanged && !rChanged) {
+        out.push(l);
+      } else if (!lChanged && rChanged) {
+        out.push(r);
+      } else {
+        out.push(preferLocal ? l : r);
+      }
+    } else if (l && !r) {
+      if (!b || !deepEqual(l, b)) {
+        out.push(l);
+      }
+    } else if (!l && r) {
+      if (!b || !deepEqual(r, b)) {
+        out.push(r);
+      }
+    }
+  }
+  return out;
+}
+
+function pickField<T>(baseVal: T, localVal: T, remoteVal: T, preferLocal: boolean): T {
+  const lChanged = !deepEqual(localVal, baseVal);
+  const rChanged = !deepEqual(remoteVal, baseVal);
+  if (lChanged && !rChanged) return localVal;
+  if (!lChanged && rChanged) return remoteVal;
+  if (lChanged && rChanged) return preferLocal ? localVal : remoteVal;
+  return remoteVal;
+}
+
+export function mergePortalDatabases(
+  base: PortalDatabase | null,
+  local: PortalDatabase,
+  remote: PortalDatabase
+): PortalDatabase {
+  const localTime = local.metaUpdatedAt || 0;
+  const remoteTime = remote.metaUpdatedAt || 0;
+  const preferLocal = localTime >= remoteTime;
+  const ancestor = base || (preferLocal ? remote : local);
+
+  const merged: PortalDatabase = {
+    metaUpdatedAt: Math.max(localTime, remoteTime, Date.now()),
+    adminUsername: pickField(
+      ancestor.adminUsername,
+      local.adminUsername,
+      remote.adminUsername,
+      preferLocal
+    ),
+    adminPassword: pickField(
+      ancestor.adminPassword,
+      local.adminPassword,
+      remote.adminPassword,
+      preferLocal
+    ),
+    schoolInfo: pickField(ancestor.schoolInfo, local.schoolInfo, remote.schoolInfo, preferLocal),
+    smsUnits: pickField(ancestor.smsUnits, local.smsUnits, remote.smsUnits, preferLocal),
+    classes: mergeEntityArray(ancestor.classes, local.classes, remote.classes, preferLocal),
+    subjects: mergeEntityArray(ancestor.subjects, local.subjects, remote.subjects, preferLocal),
+    students: mergeEntityArray(ancestor.students, local.students, remote.students, preferLocal),
+    parents: mergeEntityArray(ancestor.parents, local.parents, remote.parents, preferLocal),
+    staff: mergeEntityArray(ancestor.staff, local.staff, remote.staff, preferLocal),
+    subjectAllocations: mergeEntityArray(
+      ancestor.subjectAllocations,
+      local.subjectAllocations,
+      remote.subjectAllocations,
+      preferLocal
+    ),
+    classTeacherAllocations: mergeEntityArray(
+      ancestor.classTeacherAllocations,
+      local.classTeacherAllocations,
+      remote.classTeacherAllocations,
+      preferLocal
+    ),
+    scoreSettings: pickField(
+      ancestor.scoreSettings,
+      local.scoreSettings,
+      remote.scoreSettings,
+      preferLocal
+    ),
+    gradeSettings: pickField(
+      ancestor.gradeSettings,
+      local.gradeSettings,
+      remote.gradeSettings,
+      preferLocal
+    ),
+    scoreSheets: mergeScoreSheetsMap(
+      ancestor.scoreSheets,
+      local.scoreSheets,
+      remote.scoreSheets,
+      preferLocal
+    ),
+    extraSheets: mergeExtraSheetsMap(
+      ancestor.extraSheets,
+      local.extraSheets,
+      remote.extraSheets,
+      preferLocal
+    ),
+    behaviours: mergeRecordMap(
+      ancestor.behaviours,
+      local.behaviours,
+      remote.behaviours,
+      preferLocal
+    ),
+    remarks: mergeRecordMap(ancestor.remarks, local.remarks, remote.remarks, preferLocal),
+    generatedResults: mergeRecordMap(
+      ancestor.generatedResults,
+      local.generatedResults,
+      remote.generatedResults,
+      preferLocal
+    ),
+    staffSettings: pickField(
+      ancestor.staffSettings,
+      local.staffSettings,
+      remote.staffSettings,
+      preferLocal
+    ),
+    headSettings: pickField(
+      ancestor.headSettings,
+      local.headSettings,
+      remote.headSettings,
+      preferLocal
+    ),
+    posts: mergeEntityArray(ancestor.posts, local.posts, remote.posts, preferLocal),
+    smsLogs: mergeEntityArray(ancestor.smsLogs, local.smsLogs, remote.smsLogs, preferLocal),
+    admissionInquiries: mergeEntityArray(
+      ancestor.admissionInquiries,
+      local.admissionInquiries,
+      remote.admissionInquiries,
+      preferLocal
+    ),
+    cbtAssessments: mergeEntityArray(
+      ancestor.cbtAssessments,
+      local.cbtAssessments,
+      remote.cbtAssessments,
+      preferLocal
+    ),
+    notifications: mergeEntityArray(
+      ancestor.notifications,
+      local.notifications,
+      remote.notifications,
+      preferLocal
+    ),
+  };
+
+  return merged;
 }

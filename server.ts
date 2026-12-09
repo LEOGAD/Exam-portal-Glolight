@@ -51,7 +51,20 @@ const supabaseServer: SupabaseClient | null =
 
 interface StoredPayload {
   updatedAt: string;
+  updatedAtNum?: number;
   db: Record<string, unknown>;
+}
+
+function getNumericVersion(payload: StoredPayload): number {
+  if (typeof payload.updatedAtNum === 'number' && Number.isFinite(payload.updatedAtNum)) {
+    return payload.updatedAtNum;
+  }
+  const meta = payload.db?.metaUpdatedAt;
+  if (typeof meta === 'number' && Number.isFinite(meta)) {
+    return meta;
+  }
+  const parsed = Date.parse(payload.updatedAt || '');
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function readStoredDb(): StoredPayload | null {
@@ -61,7 +74,10 @@ function readStoredDb(): StoredPayload | null {
     if (!raw.trim()) return null;
     const parsed = JSON.parse(raw) as StoredPayload;
     if (parsed && parsed.db && typeof parsed.db === 'object') {
-      return parsed;
+      return {
+        ...parsed,
+        updatedAtNum: getNumericVersion(parsed),
+      };
     }
   } catch {
     // Ignore corrupted read and treat as uninitialized
@@ -73,8 +89,13 @@ function writeStoredDb(db: Record<string, unknown>): StoredPayload {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+  const updatedAtNum =
+    typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
+      ? db.metaUpdatedAt
+      : Date.now();
   const payload: StoredPayload = {
     updatedAt: new Date().toISOString(),
+    updatedAtNum,
     db,
   };
   const tmpFile = `${DB_FILE}.tmp`;
@@ -87,7 +108,7 @@ async function readSupabaseDb(): Promise<StoredPayload | null> {
   if (!supabaseServer) return null;
   const { data, error } = await supabaseServer
     .from(PORTAL_TABLE)
-    .select('data, updated_at_iso')
+    .select('data, updated_at, updated_at_iso')
     .eq('id', PORTAL_ROW_ID)
     .maybeSingle();
   if (error) {
@@ -96,10 +117,42 @@ async function readSupabaseDb(): Promise<StoredPayload | null> {
   if (!data || !data.data || typeof data.data !== 'object') {
     return null;
   }
+  const dbObj = data.data as Record<string, unknown>;
+  const updatedAtNum =
+    typeof data.updated_at === 'number'
+      ? data.updated_at
+      : typeof data.updated_at === 'string'
+        ? Number(data.updated_at) || 0
+        : typeof dbObj.metaUpdatedAt === 'number'
+          ? dbObj.metaUpdatedAt
+          : 0;
   return {
-    db: data.data as Record<string, unknown>,
+    db: dbObj,
     updatedAt: (data.updated_at_iso as string) || new Date().toISOString(),
+    updatedAtNum,
   };
+}
+
+async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: number } | null> {
+  if (!supabaseServer) return null;
+  const { data, error } = await supabaseServer
+    .from(PORTAL_TABLE)
+    .select('updated_at')
+    .eq('id', PORTAL_ROW_ID)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (!data) {
+    return { exists: false, updatedAtNum: 0 };
+  }
+  const updatedAtNum =
+    typeof data.updated_at === 'number'
+      ? data.updated_at
+      : typeof data.updated_at === 'string'
+        ? Number(data.updated_at) || 0
+        : 0;
+  return { exists: true, updatedAtNum };
 }
 
 async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPayload> {
@@ -108,7 +161,9 @@ async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPaylo
   }
   const updatedAtIso = new Date().toISOString();
   const updatedAtNum =
-    typeof db.metaUpdatedAt === 'number' ? db.metaUpdatedAt : Date.now();
+    typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
+      ? db.metaUpdatedAt
+      : Date.now();
   const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
     {
       id: PORTAL_ROW_ID,
@@ -121,7 +176,7 @@ async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPaylo
   if (error) {
     throw new Error(error.message);
   }
-  return { updatedAt: updatedAtIso, db };
+  return { updatedAt: updatedAtIso, updatedAtNum, db };
 }
 
 async function startServer() {
@@ -175,28 +230,53 @@ async function startServer() {
     }
   });
 
+  app.get('/api/portal-db/version', async (_req, res) => {
+    try {
+      if (supabaseServer) {
+        const ver = await readSupabaseVersion();
+        res.json(ver || { exists: false, updatedAtNum: 0 });
+        return;
+      }
+      const stored = readStoredDb();
+      res.json(
+        stored
+          ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 }
+          : { exists: false, updatedAtNum: 0 }
+      );
+    } catch {
+      const fallback = readStoredDb();
+      res.json(
+        fallback
+          ? { exists: true, updatedAtNum: fallback.updatedAtNum || 0 }
+          : { exists: false, updatedAtNum: 0 }
+      );
+    }
+  });
+
   app.get('/api/portal-db', async (_req, res) => {
     try {
       const stored = supabaseServer ? await readSupabaseDb() : readStoredDb();
       if (!stored) {
-        res.json({ exists: false, db: null, updatedAt: null });
+        res.json({ exists: false, db: null, updatedAt: null, updatedAtNum: 0 });
         return;
       }
       res.json({
         exists: true,
         db: stored.db,
         updatedAt: stored.updatedAt,
+        updatedAtNum: stored.updatedAtNum || 0,
       });
     } catch {
       const fallback = readStoredDb();
       if (!fallback) {
-        res.json({ exists: false, db: null, updatedAt: null });
+        res.json({ exists: false, db: null, updatedAt: null, updatedAtNum: 0 });
         return;
       }
       res.json({
         exists: true,
         db: fallback.db,
         updatedAt: fallback.updatedAt,
+        updatedAtNum: fallback.updatedAtNum || 0,
       });
     }
   });
@@ -217,7 +297,11 @@ async function startServer() {
           // Local backup mirror is best-effort only
         }
       }
-      res.json({ ok: true, updatedAt: saved.updatedAt });
+      res.json({
+        ok: true,
+        updatedAt: saved.updatedAt,
+        updatedAtNum: saved.updatedAtNum || 0,
+      });
     } catch (err) {
       res.status(500).json({
         ok: false,

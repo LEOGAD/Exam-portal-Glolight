@@ -144,7 +144,7 @@ async function startServer() {
       }
       let dbState = await loadPortalDatabase('admin');
 
-      // If database in Cloud SQL is freshly created without classes/students/staff and user sent a local snapshot, migrate it
+      // If database is freshly created without classes/students/staff and user sent a local snapshot, migrate it
       if (
         body?.localDbSnapshot &&
         (dbState.classes.length === 0 || dbState.students.length === 0) &&

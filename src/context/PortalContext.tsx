@@ -572,7 +572,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [fetchPublicStatus, refreshFromServer]);
 
-  // Debounced transactional persistence to Cloud SQL PostgreSQL on local edits
+  // Debounced transactional persistence to backend store on local edits
   useEffect(() => {
     if (mutationSeq === 0) return;
 

@@ -7,29 +7,22 @@ CREATE TABLE IF NOT EXISTS public.portal_state (
   updated_at_iso TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.portal_state TO anon, authenticated, service_role;
+
 ALTER TABLE public.portal_state ENABLE ROW LEVEL SECURITY;
 
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.portal_state TO anon, authenticated;
-
 DROP POLICY IF EXISTS "Allow portal read" ON public.portal_state;
-CREATE POLICY "Allow portal read"
-  ON public.portal_state FOR SELECT
-  TO anon, authenticated
-  USING (id = 'main');
-
 DROP POLICY IF EXISTS "Allow portal insert" ON public.portal_state;
-CREATE POLICY "Allow portal insert"
-  ON public.portal_state FOR INSERT
-  TO anon, authenticated
-  WITH CHECK (id = 'main');
-
 DROP POLICY IF EXISTS "Allow portal update" ON public.portal_state;
-CREATE POLICY "Allow portal update"
-  ON public.portal_state FOR UPDATE
-  TO anon, authenticated
-  USING (id = 'main')
-  WITH CHECK (id = 'main');
+DROP POLICY IF EXISTS "Allow all portal access" ON public.portal_state;
+
+CREATE POLICY "Allow all portal access"
+  ON public.portal_state
+  FOR ALL
+  TO anon, authenticated, service_role
+  USING (true)
+  WITH CHECK (true);
 
 DO $$
 BEGIN
@@ -44,3 +37,5 @@ BEGIN
   END IF;
 END
 $$;
+
+NOTIFY pgrst, 'reload schema';

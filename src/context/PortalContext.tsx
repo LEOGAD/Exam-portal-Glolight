@@ -117,6 +117,8 @@ interface PortalContextValue {
   }>;
   pendingInviteStaff: { username: string; fullName: string } | null;
   clearPendingInviteStaff: () => void;
+  supabaseSetupGuide: { error: string; sqlSchema: string } | null;
+  dismissSupabaseSetupGuide: () => void;
   switchToStaffView: (staffId: string) => void;
   switchBackToAdmin: () => void;
   logout: () => void;
@@ -382,6 +384,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pendingInviteStaff, setPendingInviteStaff] = useState<{
     username: string;
     fullName: string;
+  } | null>(null);
+  const [supabaseSetupGuide, setSupabaseSetupGuide] = useState<{
+    error: string;
+    sqlSchema: string;
   } | null>(null);
 
   const dbRef = useRef(db);
@@ -984,6 +990,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         const errMsg = !supabaseSaved ? data.supabase?.error || directError : undefined;
+        if (supabaseSaved) {
+          setSupabaseSetupGuide(null);
+        } else if (errMsg) {
+          try {
+            const statusRes = await fetch('/api/database-status');
+            const statusData = (await statusRes.json()) as {
+              supabase?: { sqlSchema?: string };
+            };
+            setSupabaseSetupGuide({
+              error: errMsg,
+              sqlSchema: statusData.supabase?.sqlSchema || '',
+            });
+          } catch {
+            // ignore optional status guide fetch error
+          }
+        }
         return {
           ok: true,
           source: data.source || (directSupabaseSaved ? 'supabase' : 'local'),
@@ -1004,6 +1026,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           persistDbToLocalStorage(currentCandidate, false);
           setDbRaw(currentCandidate);
         }
+        setSupabaseSetupGuide(null);
         return {
           ok: true,
           source: 'supabase',
@@ -2842,6 +2865,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncWithServer,
         pendingInviteStaff,
         clearPendingInviteStaff: () => setPendingInviteStaff(null),
+        supabaseSetupGuide,
+        dismissSupabaseSetupGuide: () => setSupabaseSetupGuide(null),
         switchToStaffView,
         switchBackToAdmin,
         logout,

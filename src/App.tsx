@@ -8,6 +8,7 @@ import { PortalProvider, usePortal } from './context/PortalContext';
 import { TopBar } from './components/Layout/TopBar';
 import { Sidebar } from './components/Layout/Sidebar';
 import { CommandPalette } from './components/Modals/CommandPalette';
+import { SupabaseSetupModal } from './components/Modals/SupabaseSetupModal';
 import { LoginPage } from './components/Pages/LoginPage';
 import { DashboardPage } from './components/Pages/DashboardPage';
 import { StudentsPage } from './components/Pages/Admin/StudentsPage';
@@ -132,6 +133,7 @@ const PortalShell: React.FC = () => {
         </main>
       </div>
       <CommandPalette />
+      <SupabaseSetupModal />
       <ToastOverlay toasts={toasts} />
     </div>
   );

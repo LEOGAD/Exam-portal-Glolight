@@ -48,6 +48,7 @@ import {
 } from '../utils/supabaseClient';
 
 const DB_STORAGE_KEY = 'glolight_exam_portal_db_v2';
+const DIRTY_STORAGE_KEY = 'glolight_exam_portal_dirty_v1';
 const LEGACY_DB_STORAGE_KEY = 'glolight_exam_portal_db_v1';
 const SESSION_STORAGE_KEY = 'glolight_exam_portal_session_v1';
 const ACTIVE_PAGE_STORAGE_KEY = 'glolight_exam_portal_active_page_v1';
@@ -317,9 +318,20 @@ function loadInitialActivePage(): PortalPageId {
   return 'dashboard';
 }
 
-function persistDbToLocalStorage(data: PortalDatabase): void {
+function loadInitialDirtyFlag(): boolean {
+  try {
+    return localStorage.getItem(DIRTY_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistDbToLocalStorage(data: PortalDatabase, dirty?: boolean): void {
   try {
     localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(data));
+    if (dirty !== undefined) {
+      localStorage.setItem(DIRTY_STORAGE_KEY, dirty ? '1' : '0');
+    }
   } catch {
     // Handle storage quota gracefully
   }
@@ -340,19 +352,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   } | null>(null);
 
   const dbRef = useRef(db);
-  dbRef.current = db;
   const serverReadyRef = useRef(false);
   const lastSyncedDbRef = useRef<PortalDatabase | null>(null);
   const lastSyncedVersionRef = useRef<number>(0);
   const recentPushedVersionsRef = useRef<Set<number>>(new Set());
-  const isDirtyRef = useRef<boolean>(false);
+  const isDirtyRef = useRef<boolean>(loadInitialDirtyFlag());
   const inFlightPushRef = useRef<Promise<boolean> | null>(null);
   const pendingRepushRef = useRef<boolean>(false);
   const lastVersionCheckAtRef = useRef<number>(0);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef<number>(0);
-  const storageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaCleanupDoneRef = useRef<boolean>(false);
   const showToastRef = useRef<
     (message: string, type?: 'success' | 'error' | 'info') => void
@@ -374,15 +384,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-    setDbRaw((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      const stamped: PortalDatabase = {
-        ...next,
-        metaUpdatedAt: Date.now(),
-      };
-      dbRef.current = stamped;
-      return stamped;
-    });
+    const next = typeof updater === 'function' ? updater(dbRef.current) : updater;
+    const stamped: PortalDatabase = {
+      ...next,
+      metaUpdatedAt: Math.max(Date.now(), (dbRef.current.metaUpdatedAt || 0) + 1),
+    };
+    dbRef.current = stamped;
+    persistDbToLocalStorage(stamped, true);
+    setDbRaw(stamped);
   }, []);
 
   const flushPushToServer = useCallback(async (forceOverwrite = false): Promise<boolean> => {
@@ -431,9 +440,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (dbRef.current === candidate) {
                   isDirtyRef.current = false;
                   dbRef.current = syncedSnapshot;
-                  setDbRaw((prev) => (prev === candidate ? syncedSnapshot : prev));
+                  persistDbToLocalStorage(syncedSnapshot, false);
+                  setDbRaw(syncedSnapshot);
                 }
-                persistDbToLocalStorage(syncedSnapshot);
                 retryCountRef.current = 0;
                 pushedThisRound = true;
                 break;
@@ -451,12 +460,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
 
                 const latestLocal = dbRef.current;
-                const merged = mergePortalDatabases(previousBase, latestLocal, serverDb);
+                const merged = mergePortalDatabases(previousBase, latestLocal, serverDb, true);
                 candidate = merged;
                 isDirtyRef.current = true;
                 dbRef.current = merged;
+                persistDbToLocalStorage(merged, true);
                 setDbRaw(merged);
-                persistDbToLocalStorage(merged);
                 continue;
               }
 
@@ -482,8 +491,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   lastSyncedDbRef.current = candidate;
                   if (dbRef.current === candidate) {
                     isDirtyRef.current = false;
+                    persistDbToLocalStorage(candidate, false);
                   }
-                  persistDbToLocalStorage(candidate);
                   retryCountRef.current = 0;
                   pushedThisRound = true;
                 } else {
@@ -635,14 +644,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             lastSyncedDbRef.current = serverDb;
             lastSyncedVersionRef.current = remoteVer;
             dbRef.current = serverDb;
+            persistDbToLocalStorage(serverDb, false);
             setDbRaw(serverDb);
-            persistDbToLocalStorage(serverDb);
             return serverDb;
           }
 
-          // Safe 3-way merge so concurrent local and remote changes both survive
-          const merged = mergePortalDatabases(lastSyncedDbRef.current, localDb, serverDb);
+          // Safe merge: if local has pending un-confirmed edits (isDirtyRef), preserve local additions!
           const shouldPushMerged = isDirtyRef.current || localTime > remoteVer;
+          const merged = mergePortalDatabases(
+            lastSyncedDbRef.current,
+            localDb,
+            serverDb,
+            shouldPushMerged ? true : undefined
+          );
 
           lastSyncedDbRef.current = serverDb;
           lastSyncedVersionRef.current = remoteVer;
@@ -650,8 +664,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (shouldPushMerged) {
             isDirtyRef.current = true;
             dbRef.current = merged;
+            persistDbToLocalStorage(merged, true);
             setDbRaw(merged);
-            persistDbToLocalStorage(merged);
             await flushPushToServer();
             return dbRef.current;
           }
@@ -659,8 +673,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // Server was ahead and local had no dirty pending edits
           isDirtyRef.current = false;
           dbRef.current = serverDb;
+          persistDbToLocalStorage(serverDb, false);
           setDbRaw(serverDb);
-          persistDbToLocalStorage(serverDb);
           return serverDb;
         }
 
@@ -758,60 +772,59 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (invite) {
         isDirtyRef.current = true;
-        setDbRaw((prev) => {
-          const existingIdx = prev.staff.findIndex(
-            (s) =>
-              s.id === invite.staff.id ||
-              (s.username &&
-                s.username.toLowerCase() === invite.staff.username.toLowerCase())
-          );
-          const mergedStaff =
-            existingIdx >= 0
-              ? prev.staff.map((s, idx) =>
-                  idx === existingIdx
-                    ? {
-                        ...s,
-                        ...invite.staff,
-                        password: s.password || invite.staff.password,
-                        passwordHash: invite.staff.passwordHash || s.passwordHash,
-                      }
-                    : s
-                )
-              : [invite.staff, ...prev.staff];
+        const prev = dbRef.current;
+        const existingIdx = prev.staff.findIndex(
+          (s) =>
+            s.id === invite.staff.id ||
+            (s.username &&
+              s.username.toLowerCase() === invite.staff.username.toLowerCase())
+        );
+        const mergedStaff =
+          existingIdx >= 0
+            ? prev.staff.map((s, idx) =>
+                idx === existingIdx
+                  ? {
+                      ...s,
+                      ...invite.staff,
+                      password: s.password || invite.staff.password,
+                      passwordHash: invite.staff.passwordHash || s.passwordHash,
+                    }
+                  : s
+              )
+            : [invite.staff, ...prev.staff];
 
-          const next: PortalDatabase = {
-            ...prev,
-            metaUpdatedAt: Date.now(),
-            schoolInfo: {
-              ...invite.schoolInfo,
-              logoUrl: prev.schoolInfo.logoUrl || invite.schoolInfo.logoUrl,
-              stampUrl: prev.schoolInfo.stampUrl || invite.schoolInfo.stampUrl,
-            },
-            classes: invite.classes.length > 0 ? invite.classes : prev.classes,
-            subjects: invite.subjects.length > 0 ? invite.subjects : prev.subjects,
-            students: invite.students.length > 0 ? invite.students : prev.students,
-            subjectAllocations:
-              invite.subjectAllocations.length > 0
-                ? invite.subjectAllocations
-                : prev.subjectAllocations,
-            classTeacherAllocations:
-              invite.classTeacherAllocations.length > 0
-                ? invite.classTeacherAllocations
-                : prev.classTeacherAllocations,
-            scoreSettings: invite.scoreSettings || prev.scoreSettings,
-            gradeSettings: invite.gradeSettings || prev.gradeSettings,
-            staffSettings: invite.staffSettings || prev.staffSettings,
-            headSettings: invite.headSettings || prev.headSettings,
-            scoreSheets:
-              invite.scoreSheets && Object.keys(invite.scoreSheets).length > 0
-                ? { ...prev.scoreSheets, ...invite.scoreSheets }
-                : prev.scoreSheets,
-            staff: mergedStaff,
-          };
-          dbRef.current = next;
-          persistDbToLocalStorage(next);
-          return next;
-        });
+        const next: PortalDatabase = {
+          ...prev,
+          metaUpdatedAt: Date.now(),
+          schoolInfo: {
+            ...invite.schoolInfo,
+            logoUrl: prev.schoolInfo.logoUrl || invite.schoolInfo.logoUrl,
+            stampUrl: prev.schoolInfo.stampUrl || invite.schoolInfo.stampUrl,
+          },
+          classes: invite.classes.length > 0 ? invite.classes : prev.classes,
+          subjects: invite.subjects.length > 0 ? invite.subjects : prev.subjects,
+          students: invite.students.length > 0 ? invite.students : prev.students,
+          subjectAllocations:
+            invite.subjectAllocations.length > 0
+              ? invite.subjectAllocations
+              : prev.subjectAllocations,
+          classTeacherAllocations:
+            invite.classTeacherAllocations.length > 0
+              ? invite.classTeacherAllocations
+              : prev.classTeacherAllocations,
+          scoreSettings: invite.scoreSettings || prev.scoreSettings,
+          gradeSettings: invite.gradeSettings || prev.gradeSettings,
+          staffSettings: invite.staffSettings || prev.staffSettings,
+          headSettings: invite.headSettings || prev.headSettings,
+          scoreSheets:
+            invite.scoreSheets && Object.keys(invite.scoreSheets).length > 0
+              ? { ...prev.scoreSheets, ...invite.scoreSheets }
+              : prev.scoreSheets,
+          staff: mergedStaff,
+        };
+        dbRef.current = next;
+        persistDbToLocalStorage(next, true);
+        setDbRaw(next);
 
         setSession(null);
         setPendingInviteStaff({
@@ -899,12 +912,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (isDirtyRef.current) {
         const previousBase = lastSyncedDbRef.current;
-        const merged = mergePortalDatabases(previousBase, localDb, serverDb);
+        const merged = mergePortalDatabases(previousBase, localDb, serverDb, true);
         lastSyncedDbRef.current = serverDb;
         lastSyncedVersionRef.current = remoteVer;
         dbRef.current = merged;
+        persistDbToLocalStorage(merged, true);
         setDbRaw(merged);
-        persistDbToLocalStorage(merged);
         void flushPushToServer();
         return;
       }
@@ -912,8 +925,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       lastSyncedDbRef.current = serverDb;
       lastSyncedVersionRef.current = remoteVer;
       dbRef.current = serverDb;
+      persistDbToLocalStorage(serverDb, false);
       setDbRaw(serverDb);
-      persistDbToLocalStorage(serverDb);
 
       setSession((prevSession) => {
         if (
@@ -931,23 +944,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return unsubscribe;
   }, [flushPushToServer]);
 
-  // Debounced localStorage write + serialized server sync when local edits occur
+  // Serialized server sync right after local edits occur (localStorage is already written synchronously in setDb)
   useEffect(() => {
-    if (storageTimerRef.current) {
-      clearTimeout(storageTimerRef.current);
-    }
-    storageTimerRef.current = setTimeout(() => {
-      persistDbToLocalStorage(db);
-      storageTimerRef.current = null;
-    }, 350);
-
     if (!serverReadyRef.current || !isDirtyRef.current) {
-      return () => {
-        if (storageTimerRef.current) {
-          clearTimeout(storageTimerRef.current);
-          storageTimerRef.current = null;
-        }
-      };
+      return;
     }
 
     if (pushTimerRef.current) {
@@ -956,13 +956,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushTimerRef.current = setTimeout(() => {
       pushTimerRef.current = null;
       void flushPushToServer();
-    }, 400);
+    }, 60);
 
     return () => {
-      if (storageTimerRef.current) {
-        clearTimeout(storageTimerRef.current);
-        storageTimerRef.current = null;
-      }
       if (pushTimerRef.current) {
         clearTimeout(pushTimerRef.current);
         pushTimerRef.current = null;
@@ -1062,8 +1058,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const initialized = { ...latestDb, metaUpdatedAt: Date.now() };
       isDirtyRef.current = true;
       dbRef.current = initialized;
+      persistDbToLocalStorage(initialized, true);
       setDbRaw(initialized);
-      persistDbToLocalStorage(initialized);
       void flushPushToServer();
     }
     showToast('Signed in as Administrator');
@@ -1251,7 +1247,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (blockIfClassGenerated(studentData.classId)) {
       return null;
     }
-    const num = String(db.students.length + 10).padStart(4, '0');
+    const num = String(dbRef.current.students.length + 10).padStart(4, '0');
     const newStudent: Student = {
       ...studentData,
       id: `stu-${Date.now()}`,
@@ -2283,8 +2279,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     isDirtyRef.current = true;
     dbRef.current = hydrated;
+    persistDbToLocalStorage(hydrated, true);
     setDbRaw(hydrated);
-    persistDbToLocalStorage(hydrated);
     showToast('Portal database restored; syncing online...');
     void flushPushToServer(true).then((ok) => {
       if (ok) {
@@ -2300,8 +2296,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     isDirtyRef.current = true;
     dbRef.current = fresh;
+    persistDbToLocalStorage(fresh, true);
     setDbRaw(fresh);
-    persistDbToLocalStorage(fresh);
     void flushPushToServer(true);
     showToast('All portal data cleared', 'info');
   };

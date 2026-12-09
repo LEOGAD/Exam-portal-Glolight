@@ -340,7 +340,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
 }
 
 function mergeScoreSheetsMap(
-  baseMap: PortalDatabase['scoreSheets'],
+  baseMap: PortalDatabase['scoreSheets'] | null,
   localMap: PortalDatabase['scoreSheets'],
   remoteMap: PortalDatabase['scoreSheets'],
   preferLocal: boolean
@@ -352,11 +352,23 @@ function mergeScoreSheetsMap(
   ]);
   const out: PortalDatabase['scoreSheets'] = {};
   for (const k of keys) {
-    const b = baseMap?.[k];
+    const b = baseMap ? baseMap[k] : undefined;
     const l = localMap?.[k];
     const r = remoteMap?.[k];
-    const lChanged = !deepEqual(l, b);
-    const rChanged = !deepEqual(r, b);
+
+    if (!baseMap) {
+      if (l && !r) {
+        out[k] = l;
+        continue;
+      }
+      if (!l && r) {
+        out[k] = r;
+        continue;
+      }
+    }
+
+    const lChanged = baseMap ? !deepEqual(l, b) : Boolean(l);
+    const rChanged = baseMap ? !deepEqual(r, b) : Boolean(r);
 
     if (lChanged && !rChanged) {
       if (l) out[k] = l;
@@ -377,8 +389,18 @@ function mergeScoreSheetsMap(
           const bs = b?.scores?.[sid];
           const ls = l.scores?.[sid];
           const rs = r.scores?.[sid];
-          const lsChanged = !deepEqual(ls, bs);
-          const rsChanged = !deepEqual(rs, bs);
+          if (!baseMap) {
+            if (ls && !rs) {
+              mergedScores[sid] = ls;
+              continue;
+            }
+            if (!ls && rs) {
+              mergedScores[sid] = rs;
+              continue;
+            }
+          }
+          const lsChanged = baseMap ? !deepEqual(ls, bs) : Boolean(ls);
+          const rsChanged = baseMap ? !deepEqual(rs, bs) : Boolean(rs);
           if (lsChanged && !rsChanged) {
             if (ls) mergedScores[sid] = ls;
           } else if (!lsChanged && rsChanged) {
@@ -413,7 +435,7 @@ function mergeScoreSheetsMap(
 }
 
 function mergeExtraSheetsMap(
-  baseMap: PortalDatabase['extraSheets'],
+  baseMap: PortalDatabase['extraSheets'] | null,
   localMap: PortalDatabase['extraSheets'],
   remoteMap: PortalDatabase['extraSheets'],
   preferLocal: boolean
@@ -425,11 +447,23 @@ function mergeExtraSheetsMap(
   ]);
   const out: PortalDatabase['extraSheets'] = {};
   for (const k of keys) {
-    const b = baseMap?.[k];
+    const b = baseMap ? baseMap[k] : undefined;
     const l = localMap?.[k];
     const r = remoteMap?.[k];
-    const lChanged = !deepEqual(l, b);
-    const rChanged = !deepEqual(r, b);
+
+    if (!baseMap) {
+      if (l && !r) {
+        out[k] = l;
+        continue;
+      }
+      if (!l && r) {
+        out[k] = r;
+        continue;
+      }
+    }
+
+    const lChanged = baseMap ? !deepEqual(l, b) : Boolean(l);
+    const rChanged = baseMap ? !deepEqual(r, b) : Boolean(r);
 
     if (lChanged && !rChanged) {
       if (l) out[k] = l;
@@ -450,8 +484,18 @@ function mergeExtraSheetsMap(
           const bs = b?.scores?.[sid];
           const ls = l.scores?.[sid];
           const rs = r.scores?.[sid];
-          const lsChanged = ls !== bs;
-          const rsChanged = rs !== bs;
+          if (!baseMap) {
+            if (ls !== undefined && rs === undefined) {
+              mergedScores[sid] = ls;
+              continue;
+            }
+            if (ls === undefined && rs !== undefined) {
+              mergedScores[sid] = rs;
+              continue;
+            }
+          }
+          const lsChanged = baseMap ? ls !== bs : ls !== undefined;
+          const rsChanged = baseMap ? rs !== bs : rs !== undefined;
           if (lsChanged && !rsChanged) {
             if (ls !== undefined) mergedScores[sid] = ls;
           } else if (!lsChanged && rsChanged) {
@@ -476,7 +520,7 @@ function mergeExtraSheetsMap(
 }
 
 function mergeRecordMap<T>(
-  baseMap: Record<string, T>,
+  baseMap: Record<string, T> | null,
   localMap: Record<string, T>,
   remoteMap: Record<string, T>,
   preferLocal: boolean
@@ -488,9 +532,24 @@ function mergeRecordMap<T>(
   ]);
   const out: Record<string, T> = {};
   for (const k of keys) {
-    const b = baseMap?.[k];
+    const b = baseMap ? baseMap[k] : undefined;
     const l = localMap?.[k];
     const r = remoteMap?.[k];
+
+    if (!baseMap) {
+      if (l !== undefined && r === undefined) {
+        out[k] = l;
+        continue;
+      }
+      if (l === undefined && r !== undefined) {
+        out[k] = r;
+        continue;
+      }
+      const pick = preferLocal ? l : r;
+      if (pick !== undefined) out[k] = pick;
+      continue;
+    }
+
     const lChanged = !deepEqual(l, b);
     const rChanged = !deepEqual(r, b);
 
@@ -510,12 +569,12 @@ function mergeRecordMap<T>(
 }
 
 function mergeEntityArray<T extends { id: string }>(
-  baseArr: T[],
+  baseArr: T[] | null,
   localArr: T[],
   remoteArr: T[],
   preferLocal: boolean
 ): T[] {
-  const baseMap = new Map(baseArr.map((item) => [item.id, item]));
+  const baseMap = baseArr ? new Map(baseArr.map((item) => [item.id, item])) : null;
   const localMap = new Map(localArr.map((item) => [item.id, item]));
   const remoteMap = new Map(remoteArr.map((item) => [item.id, item]));
 
@@ -536,11 +595,15 @@ function mergeEntityArray<T extends { id: string }>(
 
   const out: T[] = [];
   for (const id of orderedIds) {
-    const b = baseMap.get(id);
+    const b = baseMap?.get(id);
     const l = localMap.get(id);
     const r = remoteMap.get(id);
 
     if (l && r) {
+      if (!baseMap) {
+        out.push(preferLocal ? l : r);
+        continue;
+      }
       const lChanged = !deepEqual(l, b);
       const rChanged = !deepEqual(r, b);
       if (lChanged && !rChanged) {
@@ -551,11 +614,12 @@ function mergeEntityArray<T extends { id: string }>(
         out.push(preferLocal ? l : r);
       }
     } else if (l && !r) {
-      if (!b || !deepEqual(l, b)) {
+      // Without a common ancestor snapshot, never delete local items missing from remote
+      if (!baseMap || !b || !deepEqual(l, b)) {
         out.push(l);
       }
     } else if (!l && r) {
-      if (!b || !deepEqual(r, b)) {
+      if (!baseMap || !b || !deepEqual(r, b)) {
         out.push(r);
       }
     }
@@ -563,7 +627,16 @@ function mergeEntityArray<T extends { id: string }>(
   return out;
 }
 
-function pickField<T>(baseVal: T, localVal: T, remoteVal: T, preferLocal: boolean): T {
+function pickField<T>(
+  hasBase: boolean,
+  baseVal: T | undefined,
+  localVal: T,
+  remoteVal: T,
+  preferLocal: boolean
+): T {
+  if (!hasBase) {
+    return preferLocal ? localVal : remoteVal;
+  }
   const lChanged = !deepEqual(localVal, baseVal);
   const rChanged = !deepEqual(remoteVal, baseVal);
   if (lChanged && !rChanged) return localVal;
@@ -575,111 +648,154 @@ function pickField<T>(baseVal: T, localVal: T, remoteVal: T, preferLocal: boolea
 export function mergePortalDatabases(
   base: PortalDatabase | null,
   local: PortalDatabase,
-  remote: PortalDatabase
+  remote: PortalDatabase,
+  preferLocalOverride?: boolean
 ): PortalDatabase {
   const localTime = local.metaUpdatedAt || 0;
   const remoteTime = remote.metaUpdatedAt || 0;
-  const preferLocal = localTime >= remoteTime;
-  const ancestor = base || (preferLocal ? remote : local);
+  const preferLocal = preferLocalOverride ?? localTime >= remoteTime;
+  const hasBase = Boolean(base);
 
   const merged: PortalDatabase = {
     metaUpdatedAt: Math.max(localTime, remoteTime, Date.now()),
     adminUsername: pickField(
-      ancestor.adminUsername,
+      hasBase,
+      base?.adminUsername,
       local.adminUsername,
       remote.adminUsername,
       preferLocal
     ),
     adminPassword: pickField(
-      ancestor.adminPassword,
+      hasBase,
+      base?.adminPassword,
       local.adminPassword,
       remote.adminPassword,
       preferLocal
     ),
-    schoolInfo: pickField(ancestor.schoolInfo, local.schoolInfo, remote.schoolInfo, preferLocal),
-    smsUnits: pickField(ancestor.smsUnits, local.smsUnits, remote.smsUnits, preferLocal),
-    classes: mergeEntityArray(ancestor.classes, local.classes, remote.classes, preferLocal),
-    subjects: mergeEntityArray(ancestor.subjects, local.subjects, remote.subjects, preferLocal),
-    students: mergeEntityArray(ancestor.students, local.students, remote.students, preferLocal),
-    parents: mergeEntityArray(ancestor.parents, local.parents, remote.parents, preferLocal),
-    staff: mergeEntityArray(ancestor.staff, local.staff, remote.staff, preferLocal),
+    schoolInfo: pickField(
+      hasBase,
+      base?.schoolInfo,
+      local.schoolInfo,
+      remote.schoolInfo,
+      preferLocal
+    ),
+    smsUnits: pickField(hasBase, base?.smsUnits, local.smsUnits, remote.smsUnits, preferLocal),
+    classes: mergeEntityArray(
+      base ? base.classes : null,
+      local.classes,
+      remote.classes,
+      preferLocal
+    ),
+    subjects: mergeEntityArray(
+      base ? base.subjects : null,
+      local.subjects,
+      remote.subjects,
+      preferLocal
+    ),
+    students: mergeEntityArray(
+      base ? base.students : null,
+      local.students,
+      remote.students,
+      preferLocal
+    ),
+    parents: mergeEntityArray(
+      base ? base.parents : null,
+      local.parents,
+      remote.parents,
+      preferLocal
+    ),
+    staff: mergeEntityArray(base ? base.staff : null, local.staff, remote.staff, preferLocal),
     subjectAllocations: mergeEntityArray(
-      ancestor.subjectAllocations,
+      base ? base.subjectAllocations : null,
       local.subjectAllocations,
       remote.subjectAllocations,
       preferLocal
     ),
     classTeacherAllocations: mergeEntityArray(
-      ancestor.classTeacherAllocations,
+      base ? base.classTeacherAllocations : null,
       local.classTeacherAllocations,
       remote.classTeacherAllocations,
       preferLocal
     ),
     scoreSettings: pickField(
-      ancestor.scoreSettings,
+      hasBase,
+      base?.scoreSettings,
       local.scoreSettings,
       remote.scoreSettings,
       preferLocal
     ),
     gradeSettings: pickField(
-      ancestor.gradeSettings,
+      hasBase,
+      base?.gradeSettings,
       local.gradeSettings,
       remote.gradeSettings,
       preferLocal
     ),
     scoreSheets: mergeScoreSheetsMap(
-      ancestor.scoreSheets,
+      base ? base.scoreSheets : null,
       local.scoreSheets,
       remote.scoreSheets,
       preferLocal
     ),
     extraSheets: mergeExtraSheetsMap(
-      ancestor.extraSheets,
+      base ? base.extraSheets : null,
       local.extraSheets,
       remote.extraSheets,
       preferLocal
     ),
     behaviours: mergeRecordMap(
-      ancestor.behaviours,
+      base ? base.behaviours : null,
       local.behaviours,
       remote.behaviours,
       preferLocal
     ),
-    remarks: mergeRecordMap(ancestor.remarks, local.remarks, remote.remarks, preferLocal),
+    remarks: mergeRecordMap(
+      base ? base.remarks : null,
+      local.remarks,
+      remote.remarks,
+      preferLocal
+    ),
     generatedResults: mergeRecordMap(
-      ancestor.generatedResults,
+      base ? base.generatedResults : null,
       local.generatedResults,
       remote.generatedResults,
       preferLocal
     ),
     staffSettings: pickField(
-      ancestor.staffSettings,
+      hasBase,
+      base?.staffSettings,
       local.staffSettings,
       remote.staffSettings,
       preferLocal
     ),
     headSettings: pickField(
-      ancestor.headSettings,
+      hasBase,
+      base?.headSettings,
       local.headSettings,
       remote.headSettings,
       preferLocal
     ),
-    posts: mergeEntityArray(ancestor.posts, local.posts, remote.posts, preferLocal),
-    smsLogs: mergeEntityArray(ancestor.smsLogs, local.smsLogs, remote.smsLogs, preferLocal),
+    posts: mergeEntityArray(base ? base.posts : null, local.posts, remote.posts, preferLocal),
+    smsLogs: mergeEntityArray(
+      base ? base.smsLogs : null,
+      local.smsLogs,
+      remote.smsLogs,
+      preferLocal
+    ),
     admissionInquiries: mergeEntityArray(
-      ancestor.admissionInquiries,
+      base ? base.admissionInquiries : null,
       local.admissionInquiries,
       remote.admissionInquiries,
       preferLocal
     ),
     cbtAssessments: mergeEntityArray(
-      ancestor.cbtAssessments,
+      base ? base.cbtAssessments : null,
       local.cbtAssessments,
       remote.cbtAssessments,
       preferLocal
     ),
     notifications: mergeEntityArray(
-      ancestor.notifications,
+      base ? base.notifications : null,
       local.notifications,
       remote.notifications,
       preferLocal

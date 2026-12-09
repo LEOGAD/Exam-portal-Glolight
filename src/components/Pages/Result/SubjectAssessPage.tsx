@@ -108,6 +108,9 @@ export const SubjectAssessPage: React.FC = () => {
   );
   const [studentSavedTime, setStudentSavedTime] = useState('');
   const loadedStudentKeyRef = useRef('');
+  const editedStudentIdsRef = useRef<Set<string>>(new Set());
+  const resetModalRequestedRef = useRef(false);
+  const editedSubjectIdsRef = useRef<Set<string>>(new Set());
 
   // Ensure valid class selected for By-Student mode
   useEffect(() => {
@@ -144,34 +147,68 @@ export const SubjectAssessPage: React.FC = () => {
     ? isClassResultGenerated(db, activeSession, activeTerm, selectedStudentClass.id)
     : false;
 
-  // Load saved scores only when active student/class/session/term changes (never clobbering active typing)
+  // Load saved scores when student changes and sync untouched subjects when remote updates arrive
   useEffect(() => {
     const nextKey =
       selectedStudent && selectedStudentClass
         ? `${activeSession}|${activeTerm}|${selectedStudentClass.id}|${selectedStudent.id}`
         : '';
-    if (loadedStudentKeyRef.current === nextKey) return;
-    loadedStudentKeyRef.current = nextKey;
-
-    setStudentDirty(false);
-    setStudentAutoSaveStatus('idle');
-    setStudentSavedTime('');
+    const isNewStudent = loadedStudentKeyRef.current !== nextKey;
+    if (isNewStudent) {
+      loadedStudentKeyRef.current = nextKey;
+      editedSubjectIdsRef.current.clear();
+      setStudentDirty(false);
+      setStudentAutoSaveStatus('idle');
+      setStudentSavedTime('');
+    }
 
     if (!selectedStudent || !selectedStudentClass) {
       setStudentDraftScores({});
       return;
     }
     const comps = db.scoreSettings[selectedStudentClass.group] || db.scoreSettings.PRIMARY;
-    const next: Record<string, StudentScoreEntry> = {};
-    for (const subId of selectedStudentClass.subjectIds) {
-      const sheet =
-        db.scoreSheets[makeSheetKey(activeSession, activeTerm, selectedStudentClass.id, subId)];
-      const existing = sheet?.scores?.[selectedStudent.id];
-      if (hasScoreEntryValue(existing, comps)) {
-        next[subId] = { ...existing! };
+    if (isNewStudent) {
+      const next: Record<string, StudentScoreEntry> = {};
+      for (const subId of selectedStudentClass.subjectIds) {
+        const sheet =
+          db.scoreSheets[makeSheetKey(activeSession, activeTerm, selectedStudentClass.id, subId)];
+        const existing = sheet?.scores?.[selectedStudent.id];
+        if (hasScoreEntryValue(existing, comps)) {
+          next[subId] = { ...existing! };
+        }
       }
+      setStudentDraftScores(next);
+    } else {
+      setStudentDraftScores((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const subId of selectedStudentClass.subjectIds) {
+          if (editedSubjectIdsRef.current.has(subId)) continue;
+          const sheet =
+            db.scoreSheets[
+              makeSheetKey(activeSession, activeTerm, selectedStudentClass.id, subId)
+            ];
+          const existing = sheet?.scores?.[selectedStudent.id];
+          if (hasScoreEntryValue(existing, comps)) {
+            const cur = next[subId];
+            if (
+              !cur ||
+              cur.ca1 !== existing!.ca1 ||
+              cur.ca2 !== existing!.ca2 ||
+              cur.ca3 !== existing!.ca3 ||
+              cur.exam !== existing!.exam
+            ) {
+              next[subId] = { ...existing! };
+              changed = true;
+            }
+          } else if (next[subId] !== undefined) {
+            delete next[subId];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
     }
-    setStudentDraftScores(next);
   }, [
     selectedStudent,
     selectedStudentClass,
@@ -292,12 +329,54 @@ export const SubjectAssessPage: React.FC = () => {
       }
     }
     setDraftScores(init);
+    editedStudentIdsRef.current.clear();
+    resetModalRequestedRef.current = false;
     setModalDirty(false);
     setModalAutoSaveStatus('idle');
     setModalSavedTime('');
     setModalStudentSearch('');
     setInputTarget(row);
   };
+
+  // Sync untouched students live if remote updates arrive while score modal is open
+  useEffect(() => {
+    if (!inputTarget || resetModalRequestedRef.current) return;
+    const key = makeSheetKey(activeSession, activeTerm, inputTarget.classId, inputTarget.subjectId);
+    const existing = db.scoreSheets[key]?.scores || {};
+    const comps = db.scoreSettings[inputTarget.classGroup] || db.scoreSettings.PRIMARY;
+    setDraftScores((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      const cls = db.classes.find((c) => c.id === inputTarget.classId);
+      const classStudents = db.students.filter(
+        (s) =>
+          s.classId === inputTarget.classId &&
+          s.mode === 'Active' &&
+          doesStudentOfferSubject(s, cls, inputTarget.subjectId)
+      );
+      for (const stu of classStudents) {
+        if (editedStudentIdsRef.current.has(stu.id)) continue;
+        const remoteEntry = existing[stu.id];
+        if (hasScoreEntryValue(remoteEntry, comps)) {
+          const cur = next[stu.id];
+          if (
+            !cur ||
+            cur.ca1 !== remoteEntry.ca1 ||
+            cur.ca2 !== remoteEntry.ca2 ||
+            cur.ca3 !== remoteEntry.ca3 ||
+            cur.exam !== remoteEntry.exam
+          ) {
+            next[stu.id] = { ...remoteEntry };
+            changed = true;
+          }
+        } else if (next[stu.id] !== undefined) {
+          delete next[stu.id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [inputTarget, db.scoreSheets, db.scoreSettings, db.classes, db.students, activeSession, activeTerm]);
 
   const targetStudents = useMemo(() => {
     const target = inputTarget || viewTarget;
@@ -403,6 +482,13 @@ export const SubjectAssessPage: React.FC = () => {
   const flushModalAutoSave = useCallback(() => {
     if (!inputTarget || !modalDirty || inputTarget.isGenerated) return;
     const sanitized = buildSanitizedModalScores(draftScores);
+    const editedIds = resetModalRequestedRef.current
+      ? undefined
+      : Array.from(editedStudentIdsRef.current);
+    if (editedIds && editedIds.length === 0) {
+      setModalDirty(false);
+      return;
+    }
     saveSubjectScoresRef.current(
       activeSession,
       activeTerm,
@@ -410,8 +496,14 @@ export const SubjectAssessPage: React.FC = () => {
       inputTarget.subjectId,
       sanitized,
       'Draft',
-      { silent: true, preserveSubmittedStatus: true }
+      {
+        silent: true,
+        preserveSubmittedStatus: true,
+        editedStudentIds: editedIds,
+      }
     );
+    editedStudentIdsRef.current.clear();
+    resetModalRequestedRef.current = false;
     setModalDirty(false);
     setModalAutoSaveStatus('saved');
     setModalSavedTime(
@@ -424,7 +516,7 @@ export const SubjectAssessPage: React.FC = () => {
     if (!inputTarget || !modalDirty || inputTarget.isGenerated) return;
     const timer = window.setTimeout(() => {
       flushModalAutoSave();
-    }, 650);
+    }, 400);
     return () => window.clearTimeout(timer);
   }, [inputTarget, modalDirty, draftScores, flushModalAutoSave]);
 
@@ -432,11 +524,15 @@ export const SubjectAssessPage: React.FC = () => {
     if (modalDirty) {
       flushModalAutoSave();
     }
+    editedStudentIdsRef.current.clear();
+    resetModalRequestedRef.current = false;
     setInputTarget(null);
   };
 
   const handleResetScores = () => {
     setDraftScores({});
+    editedStudentIdsRef.current.clear();
+    resetModalRequestedRef.current = true;
     setModalDirty(true);
     setModalAutoSaveStatus('saving');
   };
@@ -451,6 +547,11 @@ export const SubjectAssessPage: React.FC = () => {
         'info'
       );
     }
+    const editedIds = resetModalRequestedRef.current
+      ? undefined
+      : Array.from(editedStudentIdsRef.current);
+    editedStudentIdsRef.current.clear();
+    resetModalRequestedRef.current = false;
     setModalDirty(false);
     setModalAutoSaveStatus('idle');
     saveSubjectScores(
@@ -459,7 +560,8 @@ export const SubjectAssessPage: React.FC = () => {
       inputTarget.classId,
       inputTarget.subjectId,
       sanitized,
-      status
+      status,
+      editedIds ? { editedStudentIds: editedIds } : undefined
     );
     setInputTarget(null);
   };
@@ -609,10 +711,14 @@ export const SubjectAssessPage: React.FC = () => {
     }
     const payload: Record<string, StudentScoreEntry> = {};
     for (const sub of studentSubjectSplit.offered) {
+      if (!editedSubjectIdsRef.current.has(sub.id)) continue;
       if (!canStaffEditSingleSubject(selectedStudentClass.id, sub.id)) continue;
       payload[sub.id] = studentDraftScores[sub.id] || EMPTY_ENTRY;
     }
-    if (Object.keys(payload).length === 0) return;
+    if (Object.keys(payload).length === 0) {
+      setStudentDirty(false);
+      return;
+    }
     saveSingleStudentScoresRef.current(
       activeSession,
       activeTerm,
@@ -622,6 +728,7 @@ export const SubjectAssessPage: React.FC = () => {
       'Draft',
       { silent: true }
     );
+    editedSubjectIdsRef.current.clear();
     setStudentDirty(false);
     setStudentAutoSaveStatus('saved');
     setStudentSavedTime(
@@ -651,7 +758,7 @@ export const SubjectAssessPage: React.FC = () => {
     }
     const timer = window.setTimeout(() => {
       flushStudentAutoSave();
-    }, 500);
+    }, 350);
     return () => window.clearTimeout(timer);
   }, [
     entryMode,
@@ -708,14 +815,28 @@ export const SubjectAssessPage: React.FC = () => {
     const payload: Record<string, StudentScoreEntry> = {};
     for (const sub of studentSubjectSplit.offered) {
       if (!canStaffEditSingleSubject(selectedStudentClass.id, sub.id)) continue;
+      if (status === 'Draft' && !editedSubjectIdsRef.current.has(sub.id)) continue;
+      if (
+        status === 'Submitted' &&
+        !editedSubjectIdsRef.current.has(sub.id) &&
+        !studentDraftScores[sub.id]
+      ) {
+        continue;
+      }
       payload[sub.id] = studentDraftScores[sub.id] || EMPTY_ENTRY;
     }
-    if (Object.keys(payload).length === 0) return;
+    editedSubjectIdsRef.current.clear();
     setStudentDirty(false);
     setStudentAutoSaveStatus('saved');
     setStudentSavedTime(
       new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     );
+    if (Object.keys(payload).length === 0) {
+      if (status === 'Submitted') {
+        showToast('No entered scores to submit yet.', 'info');
+      }
+      return;
+    }
     saveSingleStudentScores(
       activeSession,
       activeTerm,
@@ -738,6 +859,7 @@ export const SubjectAssessPage: React.FC = () => {
     rawVal: string,
     max: number
   ) => {
+    editedStudentIdsRef.current.add(studentId);
     setDraftScores((prev) => {
       const existing = prev[studentId] || { ...EMPTY_ENTRY };
       if (rawVal === '') {
@@ -1276,6 +1398,7 @@ export const SubjectAssessPage: React.FC = () => {
                                                 comp.max,
                                                 Math.max(0, Number(e.target.value) || 0)
                                               );
+                                        editedSubjectIdsRef.current.add(sub.id);
                                         setStudentDraftScores((prev) => ({
                                           ...prev,
                                           [sub.id]: {
@@ -1413,6 +1536,7 @@ export const SubjectAssessPage: React.FC = () => {
                                               comp.max,
                                               Math.max(0, Number(e.target.value) || 0)
                                             );
+                                      editedSubjectIdsRef.current.add(sub.id);
                                       setStudentDraftScores((prev) => ({
                                         ...prev,
                                         [sub.id]: { ...entry, [comp.key]: val },

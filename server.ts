@@ -155,20 +155,77 @@ async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: n
   return { exists: true, updatedAtNum };
 }
 
-async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPayload> {
+type ServerWriteResult =
+  | { ok: true; payload: StoredPayload }
+  | { ok: false; conflict: true; remoteDb: Record<string, unknown>; remoteUpdatedAtNum: number };
+
+async function writeSupabaseDb(
+  db: Record<string, unknown>,
+  expectedUpdatedAt?: number
+): Promise<ServerWriteResult> {
   if (!supabaseServer) {
-    return writeStoredDb(db);
+    return { ok: true, payload: writeStoredDb(db) };
   }
   const updatedAtIso = new Date().toISOString();
   const clientMeta =
     typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
       ? db.metaUpdatedAt
       : 0;
-  const updatedAtNum = Math.max(Date.now(), clientMeta);
+  const updatedAtNum = Math.max(Date.now(), clientMeta, (expectedUpdatedAt || 0) + 1);
   const stampedDb: Record<string, unknown> = {
     ...db,
     metaUpdatedAt: updatedAtNum,
   };
+
+  if (typeof expectedUpdatedAt === 'number') {
+    if (expectedUpdatedAt > 0) {
+      const { data: updatedRows, error: updateErr } = await supabaseServer
+        .from(PORTAL_TABLE)
+        .update({
+          data: stampedDb,
+          updated_at: updatedAtNum,
+          updated_at_iso: updatedAtIso,
+        })
+        .eq('id', PORTAL_ROW_ID)
+        .eq('updated_at', expectedUpdatedAt)
+        .select('updated_at');
+
+      if (updateErr) {
+        throw new Error(updateErr.message);
+      }
+
+      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+        return {
+          ok: true,
+          payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb },
+        };
+      }
+
+      const latest = await readSupabaseDb();
+      if (latest) {
+        return {
+          ok: false,
+          conflict: true,
+          remoteDb: latest.db,
+          remoteUpdatedAtNum: latest.updatedAtNum || 0,
+        };
+      }
+    } else {
+      const ver = await readSupabaseVersion();
+      if (ver?.exists && ver.updatedAtNum > 0) {
+        const latest = await readSupabaseDb();
+        if (latest) {
+          return {
+            ok: false,
+            conflict: true,
+            remoteDb: latest.db,
+            remoteUpdatedAtNum: latest.updatedAtNum || 0,
+          };
+        }
+      }
+    }
+  }
+
   const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
     {
       id: PORTAL_ROW_ID,
@@ -181,7 +238,7 @@ async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPaylo
   if (error) {
     throw new Error(error.message);
   }
-  return { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb };
+  return { ok: true, payload: { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb } };
 }
 
 async function startServer() {
@@ -287,17 +344,35 @@ async function startServer() {
   });
 
   app.put('/api/portal-db', async (req, res) => {
-    const body = req.body as { db?: Record<string, unknown> } | null;
+    const body = req.body as { db?: Record<string, unknown>; expectedUpdatedAt?: number } | null;
     const db = body?.db;
+    const expectedUpdatedAt =
+      typeof body?.expectedUpdatedAt === 'number' && Number.isFinite(body.expectedUpdatedAt)
+        ? body.expectedUpdatedAt
+        : undefined;
     if (!db || typeof db !== 'object' || !db.schoolInfo || !Array.isArray(db.classes)) {
       res.status(400).json({ ok: false, error: 'Invalid portal database payload.' });
       return;
     }
     try {
-      const saved = supabaseServer ? await writeSupabaseDb(db) : writeStoredDb(db);
+      const writeResult = supabaseServer
+        ? await writeSupabaseDb(db, expectedUpdatedAt)
+        : ({ ok: true, payload: writeStoredDb(db) } as const);
+
+      if (!writeResult.ok) {
+        res.status(409).json({
+          ok: false,
+          conflict: true,
+          remoteDb: writeResult.remoteDb,
+          remoteUpdatedAtNum: writeResult.remoteUpdatedAtNum,
+        });
+        return;
+      }
+
+      const saved = writeResult.payload;
       if (supabaseServer) {
         try {
-          writeStoredDb(db);
+          writeStoredDb(saved.db);
         } catch {
           // Local backup mirror is best-effort only
         }

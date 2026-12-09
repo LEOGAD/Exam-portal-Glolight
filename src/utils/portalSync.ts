@@ -376,9 +376,6 @@ function mergeScoreSheetsMap(
       if (r) out[k] = r;
     } else if (lChanged && rChanged) {
       if (l && r) {
-        const lTime = Date.parse(l.updatedAt || '') || 0;
-        const rTime = Date.parse(r.updatedAt || '') || 0;
-        const lNewer = lTime === rTime ? preferLocal : lTime > rTime;
         const studentIds = new Set([
           ...Object.keys(b?.scores || {}),
           ...Object.keys(l.scores || {}),
@@ -406,11 +403,11 @@ function mergeScoreSheetsMap(
           } else if (!lsChanged && rsChanged) {
             if (rs) mergedScores[sid] = rs;
           } else {
-            const pick = lNewer ? ls : rs;
+            const pick = preferLocal ? ls : rs;
             if (pick) mergedScores[sid] = pick;
           }
         }
-        const winner = lNewer ? l : r;
+        const winner = preferLocal ? l : r;
         const nextStatus =
           l.status === 'Submitted' || r.status === 'Submitted'
             ? winner.status === 'Not Submitted'
@@ -471,9 +468,6 @@ function mergeExtraSheetsMap(
       if (r) out[k] = r;
     } else if (lChanged && rChanged) {
       if (l && r) {
-        const lTime = Date.parse(l.updatedAt || '') || 0;
-        const rTime = Date.parse(r.updatedAt || '') || 0;
-        const lNewer = lTime === rTime ? preferLocal : lTime > rTime;
         const studentIds = new Set([
           ...Object.keys(b?.scores || {}),
           ...Object.keys(l.scores || {}),
@@ -501,11 +495,11 @@ function mergeExtraSheetsMap(
           } else if (!lsChanged && rsChanged) {
             if (rs !== undefined) mergedScores[sid] = rs;
           } else {
-            const pick = lNewer ? ls : rs;
+            const pick = preferLocal ? ls : rs;
             if (pick !== undefined) mergedScores[sid] = pick;
           }
         }
-        const winner = lNewer ? l : r;
+        const winner = preferLocal ? l : r;
         out[k] = { ...winner, scores: mergedScores };
       } else {
         const pick = preferLocal ? l : r;

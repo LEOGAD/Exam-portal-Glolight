@@ -296,14 +296,53 @@ export async function upsertPortalDbToSupabase(
   return savePortalDbToSupabase(portalDb, 0);
 }
 
+let syncChannel: RealtimeChannel | null = null;
+let syncChannelSubscribed = false;
+
+export async function broadcastPortalSync(updatedAtNum: number): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb || !updatedAtNum) return;
+  try {
+    if (syncChannel && syncChannelSubscribed) {
+      await syncChannel.send({
+        type: 'broadcast',
+        event: 'db_sync',
+        payload: { ver: updatedAtNum },
+      });
+      return;
+    }
+    const tempChannel = sb.channel('portal_state_global_sync');
+    tempChannel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        void tempChannel
+          .send({
+            type: 'broadcast',
+            event: 'db_sync',
+            payload: { ver: updatedAtNum },
+          })
+          .finally(() => {
+            setTimeout(() => {
+              void sb.removeChannel(tempChannel);
+            }, 300);
+          });
+      }
+    });
+  } catch {
+    // Broadcast is best-effort; version polling remains active as guarantee
+  }
+}
+
 export function subscribePortalDbChanges(
-  onRemoteUpdate: (remoteDb: Partial<PortalDatabase>, remoteUpdatedAtNum: number) => void
+  onRemoteUpdate: (remoteDb: Partial<PortalDatabase>, remoteUpdatedAtNum: number) => void,
+  onRemoteSignal?: (remoteUpdatedAtNum: number) => void
 ): () => void {
   const sb = getSupabaseClient();
   if (!sb) return () => {};
 
   const channel: RealtimeChannel = sb
-    .channel('portal_state_global_sync')
+    .channel('portal_state_global_sync', {
+      config: { broadcast: { self: false } },
+    })
     .on(
       'postgres_changes',
       {
@@ -320,12 +359,29 @@ export function subscribePortalDbChanges(
         if (nextRow?.data && typeof nextRow.data === 'object') {
           const ver = parseNumericVersion(nextRow);
           onRemoteUpdate(nextRow.data, ver);
+        } else if (nextRow) {
+          const ver = parseNumericVersion(nextRow);
+          if (ver > 0) onRemoteSignal?.(ver);
         }
       }
     )
-    .subscribe();
+    .on('broadcast', { event: 'db_sync' }, (msg) => {
+      const ver = Number((msg.payload as { ver?: number } | undefined)?.ver || 0);
+      if (ver > 0) {
+        onRemoteSignal?.(ver);
+      }
+    })
+    .subscribe((status) => {
+      syncChannelSubscribed = status === 'SUBSCRIBED';
+    });
+
+  syncChannel = channel;
 
   return () => {
+    if (syncChannel === channel) {
+      syncChannel = null;
+      syncChannelSubscribed = false;
+    }
     void sb.removeChannel(channel);
   };
 }

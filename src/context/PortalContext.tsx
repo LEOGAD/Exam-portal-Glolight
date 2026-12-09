@@ -40,6 +40,7 @@ import {
   shrinkOversizedDataUrl,
 } from '../utils/portalSync';
 import {
+  broadcastPortalSync,
   fetchPortalDbFromSupabase,
   fetchPortalVersionFromSupabase,
   isSupabaseClientConfigured,
@@ -163,7 +164,11 @@ interface PortalContextValue {
     subjectId: string,
     scores: Record<string, StudentScoreEntry>,
     status: 'Draft' | 'Submitted',
-    options?: { silent?: boolean; preserveSubmittedStatus?: boolean }
+    options?: {
+      silent?: boolean;
+      preserveSubmittedStatus?: boolean;
+      editedStudentIds?: string[];
+    }
   ) => void;
   saveSingleStudentScores: (
     sessionName: string,
@@ -329,11 +334,20 @@ function loadInitialDirtyFlag(): boolean {
 function persistDbToLocalStorage(data: PortalDatabase, dirty?: boolean): void {
   try {
     localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(data));
-    if (dirty !== undefined) {
-      localStorage.setItem(DIRTY_STORAGE_KEY, dirty ? '1' : '0');
-    }
   } catch {
-    // Handle storage quota gracefully
+    try {
+      localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
+      localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // Handle storage quota gracefully without dropping dirty flag
+    }
+  }
+  if (dirty !== undefined) {
+    try {
+      localStorage.setItem(DIRTY_STORAGE_KEY, dirty ? '1' : '0');
+    } catch {
+      // Ignore storage error
+    }
   }
 }
 
@@ -421,17 +435,46 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           let attempts = 0;
           let pushedThisRound = false;
 
-          const pushViaApiFallback = async (payloadToPush: PortalDatabase): Promise<boolean> => {
+          const pushViaApiFallback = async (
+            payloadToPush: PortalDatabase,
+            expectedVerForApi: number
+          ): Promise<{ ok: boolean; conflict?: boolean; nextCandidate?: PortalDatabase }> => {
             try {
               const controller = new AbortController();
               const timeout = setTimeout(() => controller.abort(), 40_000);
               const res = await fetch('/api/portal-db', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ db: payloadToPush }),
+                body: JSON.stringify({
+                  db: payloadToPush,
+                  expectedUpdatedAt: forceOverwrite ? undefined : expectedVerForApi,
+                }),
                 signal: controller.signal,
               });
               clearTimeout(timeout);
+
+              if (res.status === 409) {
+                const conflictJson = (await res.json()) as {
+                  conflict?: boolean;
+                  remoteDb?: Partial<PortalDatabase> | null;
+                  remoteUpdatedAtNum?: number;
+                };
+                if (conflictJson.remoteDb) {
+                  const previousBase = lastSyncedDbRef.current;
+                  const serverDb = hydrateDatabase(conflictJson.remoteDb);
+                  const remoteVer = conflictJson.remoteUpdatedAtNum || serverDb.metaUpdatedAt || 0;
+                  lastSyncedVersionRef.current = remoteVer;
+                  lastSyncedDbRef.current = serverDb;
+                  lastServerReachableRef.current = true;
+                  const latestLocal = dbRef.current;
+                  const merged = mergePortalDatabases(previousBase, latestLocal, serverDb, true);
+                  isDirtyRef.current = true;
+                  dbRef.current = merged;
+                  persistDbToLocalStorage(merged, true);
+                  setDbRaw(merged);
+                  return { ok: false, conflict: true, nextCandidate: merged };
+                }
+              }
 
               if (res.ok) {
                 const json = (await res.json()) as { updatedAtNum?: number };
@@ -451,16 +494,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
                 lastServerReachableRef.current = true;
                 retryCountRef.current = 0;
-                return true;
+                if (isSupabaseClientConfigured()) {
+                  void broadcastPortalSync(ver);
+                }
+                return { ok: true };
               }
               lastErrorMessage = `Server returned ${res.status}`;
-              return false;
+              return { ok: false };
             } catch (err) {
               lastErrorMessage =
                 err instanceof Error && err.name === 'AbortError'
                   ? 'Saving portal database timed out.'
                   : 'Network error while saving.';
-              return false;
+              return { ok: false };
             }
           };
 
@@ -491,6 +537,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 lastServerReachableRef.current = true;
                 retryCountRef.current = 0;
                 pushedThisRound = true;
+                void broadcastPortalSync(res.updatedAtNum);
                 break;
               }
 
@@ -518,28 +565,38 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
               // Direct Supabase failed — try server API fallback before giving up
               lastErrorMessage = res.error || 'Failed to sync with database.';
-              const apiOk = await pushViaApiFallback(candidate);
-              if (apiOk) {
+              const apiRes = await pushViaApiFallback(candidate, expectedVer);
+              if (apiRes.ok) {
                 pushedThisRound = true;
-              } else {
-                lastSuccess = false;
+                break;
               }
+              if (apiRes.conflict && apiRes.nextCandidate) {
+                candidate = apiRes.nextCandidate;
+                continue;
+              }
+              lastSuccess = false;
               break;
             } else {
-              const apiOk = await pushViaApiFallback(candidate);
-              if (apiOk) {
+              const apiRes = await pushViaApiFallback(
+                candidate,
+                forceOverwrite ? 0 : lastSyncedVersionRef.current
+              );
+              if (apiRes.ok) {
                 pushedThisRound = true;
-              } else {
-                lastSuccess = false;
+                break;
               }
+              if (apiRes.conflict && apiRes.nextCandidate) {
+                candidate = apiRes.nextCandidate;
+                continue;
+              }
+              lastSuccess = false;
               break;
             }
           }
 
           if (!pushedThisRound && lastSuccess) {
-            // Exhausted conflict retries — try API fallback once
-            const apiOk = await pushViaApiFallback(candidate);
-            if (apiOk) {
+            const apiRes = await pushViaApiFallback(candidate, lastSyncedVersionRef.current);
+            if (apiRes.ok) {
               pushedThisRound = true;
             } else {
               lastSuccess = false;
@@ -591,7 +648,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (forceFull = false): Promise<PortalDatabase> => {
       try {
         const now = Date.now();
-        if (!forceFull && now - lastVersionCheckAtRef.current < 2500 && lastSyncedVersionRef.current > 0) {
+        if (!forceFull && now - lastVersionCheckAtRef.current < 800 && lastSyncedVersionRef.current > 0) {
           return dbRef.current;
         }
         lastVersionCheckAtRef.current = now;
@@ -647,7 +704,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           if (ver?.ok) {
             lastServerReachableRef.current = true;
-            if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
+            if (ver.exists && ver.updatedAtNum <= lastSyncedVersionRef.current) {
               if (isDirtyRef.current && !inFlightPushRef.current) {
                 void flushPushToServer();
               }
@@ -686,6 +743,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const serverDb = hydrateDatabase(data.db);
           const serverHasData = hasCustomPortalData(serverDb);
           const remoteVer = data.updatedAtNum || serverDb.metaUpdatedAt || 0;
+
+          // Ignore older snapshot arriving out-of-order when already synced past it
+          if (
+            !forceFull &&
+            !isDirtyRef.current &&
+            lastSyncedVersionRef.current > 0 &&
+            remoteVer > 0 &&
+            remoteVer <= lastSyncedVersionRef.current
+          ) {
+            return dbRef.current;
+          }
 
           if (!serverHasData && localHasData) {
             lastSyncedVersionRef.current = remoteVer;
@@ -982,7 +1050,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (document.visibilityState === 'visible') {
         void refreshFromServer(false);
       }
-    }, 15_000);
+    }, 4000);
 
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
@@ -999,54 +1067,76 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [refreshFromServer, flushPushToServer]);
 
-  // Live cross-device sync via Supabase Realtime when configured
+  // Live cross-device sync via Supabase Realtime (postgres_changes + broadcast)
   useEffect(() => {
     if (!isSupabaseClientConfigured()) return;
-    const unsubscribe = subscribePortalDbChanges((remoteRaw, remoteUpdatedAtNum) => {
-      if (!remoteRaw || !remoteRaw.schoolInfo || !Array.isArray(remoteRaw.classes)) return;
-      const remoteVer = remoteUpdatedAtNum || remoteRaw.metaUpdatedAt || 0;
+    const unsubscribe = subscribePortalDbChanges(
+      (remoteRaw, remoteUpdatedAtNum) => {
+        if (!remoteRaw || !remoteRaw.schoolInfo || !Array.isArray(remoteRaw.classes)) return;
+        const remoteVer = remoteUpdatedAtNum || remoteRaw.metaUpdatedAt || 0;
 
-      // Ignore echo of our own push
-      if (remoteVer > 0 && recentPushedVersionsRef.current.has(remoteVer)) {
-        return;
-      }
+        // Ignore echo of our own push or stale out-of-order snapshots
+        if (remoteVer > 0 && recentPushedVersionsRef.current.has(remoteVer)) {
+          return;
+        }
+        if (
+          remoteVer > 0 &&
+          lastSyncedVersionRef.current > 0 &&
+          remoteVer <= lastSyncedVersionRef.current
+        ) {
+          return;
+        }
 
-      const serverDb = hydrateDatabase(remoteRaw);
-      const localDb = dbRef.current;
+        const serverDb = hydrateDatabase(remoteRaw);
+        const localDb = dbRef.current;
 
-      if (isDirtyRef.current) {
-        const previousBase = lastSyncedDbRef.current;
-        const merged = mergePortalDatabases(previousBase, localDb, serverDb, true);
+        if (isDirtyRef.current) {
+          const previousBase = lastSyncedDbRef.current;
+          const merged = mergePortalDatabases(previousBase, localDb, serverDb, true);
+          lastSyncedDbRef.current = serverDb;
+          lastSyncedVersionRef.current = remoteVer;
+          dbRef.current = merged;
+          persistDbToLocalStorage(merged, true);
+          setDbRaw(merged);
+          void flushPushToServer();
+          return;
+        }
+
         lastSyncedDbRef.current = serverDb;
         lastSyncedVersionRef.current = remoteVer;
-        dbRef.current = merged;
-        persistDbToLocalStorage(merged, true);
-        setDbRaw(merged);
-        void flushPushToServer();
-        return;
-      }
+        dbRef.current = serverDb;
+        persistDbToLocalStorage(serverDb, false);
+        setDbRaw(serverDb);
 
-      lastSyncedDbRef.current = serverDb;
-      lastSyncedVersionRef.current = remoteVer;
-      dbRef.current = serverDb;
-      persistDbToLocalStorage(serverDb, false);
-      setDbRaw(serverDb);
-
-      setSession((prevSession) => {
-        if (
-          prevSession?.role === 'staff' &&
-          prevSession.staffId &&
-          !serverDb.staff.some((s) => s.id === prevSession.staffId)
-        ) {
-          return prevSession.impersonatedByAdmin
-            ? { role: 'admin', displayName: 'ADMINISTRATOR' }
-            : null;
+        setSession((prevSession) => {
+          if (
+            prevSession?.role === 'staff' &&
+            prevSession.staffId &&
+            !serverDb.staff.some((s) => s.id === prevSession.staffId)
+          ) {
+            return prevSession.impersonatedByAdmin
+              ? { role: 'admin', displayName: 'ADMINISTRATOR' }
+              : null;
+          }
+          return prevSession;
+        });
+      },
+      (remoteVer) => {
+        if (remoteVer > 0 && recentPushedVersionsRef.current.has(remoteVer)) {
+          return;
         }
-        return prevSession;
-      });
-    });
+        if (
+          remoteVer > 0 &&
+          lastSyncedVersionRef.current > 0 &&
+          remoteVer <= lastSyncedVersionRef.current
+        ) {
+          return;
+        }
+        void refreshFromServer(true);
+      }
+    );
     return unsubscribe;
-  }, [flushPushToServer]);
+  }, [flushPushToServer, refreshFromServer]);
 
   // Serialized server sync right after local edits occur (localStorage is already written synchronously in setDb)
   useEffect(() => {
@@ -1060,7 +1150,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushTimerRef.current = setTimeout(() => {
       pushTimerRef.current = null;
       void flushPushToServer();
-    }, 60);
+    }, 30);
 
     return () => {
       if (pushTimerRef.current) {
@@ -1948,7 +2038,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     subjectId: string,
     scores: Record<string, StudentScoreEntry>,
     status: 'Draft' | 'Submitted',
-    options?: { silent?: boolean; preserveSubmittedStatus?: boolean }
+    options?: {
+      silent?: boolean;
+      preserveSubmittedStatus?: boolean;
+      editedStudentIds?: string[];
+    }
   ) => {
     const key = makeSheetKey(sessionName, term, classId, subjectId);
     const genKey = makeClassTermKey(sessionName, term, classId);
@@ -1970,6 +2064,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         options?.preserveSubmittedStatus && existing?.status === 'Submitted' && status === 'Draft'
           ? 'Submitted'
           : status;
+      let mergedScores = scores;
+      if (options?.editedStudentIds) {
+        const nextMap = { ...(existing?.scores || {}) };
+        for (const sid of options.editedStudentIds) {
+          if (scores[sid]) {
+            nextMap[sid] = scores[sid];
+          } else {
+            delete nextMap[sid];
+          }
+        }
+        mergedScores = nextMap;
+      }
       return {
         ...prev,
         scoreSheets: {
@@ -1983,7 +2089,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             status: nextStatus,
             updatedBy: session?.displayName || 'ADMINISTRATOR',
             updatedAt: new Date().toISOString(),
-            scores,
+            scores: mergedScores,
           },
         },
       };

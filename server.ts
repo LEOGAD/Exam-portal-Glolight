@@ -160,14 +160,19 @@ async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPaylo
     return writeStoredDb(db);
   }
   const updatedAtIso = new Date().toISOString();
-  const updatedAtNum =
+  const clientMeta =
     typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
       ? db.metaUpdatedAt
-      : Date.now();
+      : 0;
+  const updatedAtNum = Math.max(Date.now(), clientMeta);
+  const stampedDb: Record<string, unknown> = {
+    ...db,
+    metaUpdatedAt: updatedAtNum,
+  };
   const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
     {
       id: PORTAL_ROW_ID,
-      data: db,
+      data: stampedDb,
       updated_at: updatedAtNum,
       updated_at_iso: updatedAtIso,
     },
@@ -176,7 +181,7 @@ async function writeSupabaseDb(db: Record<string, unknown>): Promise<StoredPaylo
   if (error) {
     throw new Error(error.message);
   }
-  return { updatedAt: updatedAtIso, updatedAtNum, db };
+  return { updatedAt: updatedAtIso, updatedAtNum, db: stampedDb };
 }
 
 async function startServer() {

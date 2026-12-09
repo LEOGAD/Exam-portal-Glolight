@@ -413,12 +413,56 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const run = (async (): Promise<boolean> => {
       let lastSuccess = true;
       let lastErrorMessage = '';
+      const hadPriorRetry = retryCountRef.current > 0;
       try {
         do {
           pendingRepushRef.current = false;
           let candidate = dbRef.current;
           let attempts = 0;
           let pushedThisRound = false;
+
+          const pushViaApiFallback = async (payloadToPush: PortalDatabase): Promise<boolean> => {
+            try {
+              const controller = new AbortController();
+              const timeout = setTimeout(() => controller.abort(), 40_000);
+              const res = await fetch('/api/portal-db', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ db: payloadToPush }),
+                signal: controller.signal,
+              });
+              clearTimeout(timeout);
+
+              if (res.ok) {
+                const json = (await res.json()) as { updatedAtNum?: number };
+                const ver = json.updatedAtNum || payloadToPush.metaUpdatedAt || Date.now();
+                registerPushedVersion(ver);
+                lastSyncedVersionRef.current = ver;
+                const syncedSnapshot: PortalDatabase = {
+                  ...payloadToPush,
+                  metaUpdatedAt: ver,
+                };
+                lastSyncedDbRef.current = syncedSnapshot;
+                if (dbRef.current === payloadToPush) {
+                  isDirtyRef.current = false;
+                  dbRef.current = syncedSnapshot;
+                  persistDbToLocalStorage(syncedSnapshot, false);
+                  setDbRaw(syncedSnapshot);
+                }
+                lastServerReachableRef.current = true;
+                retryCountRef.current = 0;
+                return true;
+              }
+              lastErrorMessage = `Server returned ${res.status}`;
+              return false;
+            } catch (err) {
+              lastErrorMessage =
+                err instanceof Error && err.name === 'AbortError'
+                  ? 'Saving portal database timed out.'
+                  : 'Network error while saving.';
+              return false;
+            }
+          };
 
           while (attempts < 4) {
             attempts += 1;
@@ -444,6 +488,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   persistDbToLocalStorage(syncedSnapshot, false);
                   setDbRaw(syncedSnapshot);
                 }
+                lastServerReachableRef.current = true;
                 retryCountRef.current = 0;
                 pushedThisRound = true;
                 break;
@@ -455,6 +500,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const remoteVer = res.remoteUpdatedAtNum || serverDb.metaUpdatedAt || 0;
                 lastSyncedVersionRef.current = remoteVer;
                 lastSyncedDbRef.current = serverDb;
+                lastServerReachableRef.current = true;
 
                 if (forceOverwrite) {
                   continue;
@@ -470,44 +516,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 continue;
               }
 
-              lastSuccess = false;
+              // Direct Supabase failed — try server API fallback before giving up
               lastErrorMessage = res.error || 'Failed to sync with database.';
-              break;
-            } else {
-              try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 40_000);
-                const res = await fetch('/api/portal-db', {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ db: candidate }),
-                  signal: controller.signal,
-                });
-                clearTimeout(timeout);
-
-                if (res.ok) {
-                  const json = (await res.json()) as { updatedAtNum?: number };
-                  const ver = json.updatedAtNum || candidate.metaUpdatedAt || Date.now();
-                  lastSyncedVersionRef.current = ver;
-                  lastSyncedDbRef.current = candidate;
-                  if (dbRef.current === candidate) {
-                    isDirtyRef.current = false;
-                    persistDbToLocalStorage(candidate, false);
-                  }
-                  retryCountRef.current = 0;
-                  pushedThisRound = true;
-                } else {
-                  lastSuccess = false;
-                  lastErrorMessage = `Server returned ${res.status}`;
-                }
-              } catch (err) {
+              const apiOk = await pushViaApiFallback(candidate);
+              if (apiOk) {
+                pushedThisRound = true;
+              } else {
                 lastSuccess = false;
-                lastErrorMessage =
-                  err instanceof Error && err.name === 'AbortError'
-                    ? 'Saving portal database timed out.'
-                    : 'Network error while saving.';
               }
               break;
+            } else {
+              const apiOk = await pushViaApiFallback(candidate);
+              if (apiOk) {
+                pushedThisRound = true;
+              } else {
+                lastSuccess = false;
+              }
+              break;
+            }
+          }
+
+          if (!pushedThisRound && lastSuccess) {
+            // Exhausted conflict retries — try API fallback once
+            const apiOk = await pushViaApiFallback(candidate);
+            if (apiOk) {
+              pushedThisRound = true;
+            } else {
+              lastSuccess = false;
+              if (!lastErrorMessage) {
+                lastErrorMessage = 'Sync conflict — retrying automatically.';
+              }
             }
           }
 
@@ -520,23 +558,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inFlightPushRef.current = null;
       }
 
+      if (lastSuccess && !isDirtyRef.current && hadPriorRetry) {
+        showToastRef.current('Database synced online — changes are now live for staff.', 'success');
+      }
+
       if (!lastSuccess && isDirtyRef.current) {
-        if (retryCountRef.current < 3) {
-          const delays = [5000, 12000, 25000];
-          const delay = delays[retryCountRef.current] ?? 25000;
-          retryCountRef.current += 1;
-          retryTimerRef.current = setTimeout(() => {
-            retryTimerRef.current = null;
-            if (isDirtyRef.current && serverReadyRef.current) {
-              void flushPushToServer();
-            }
-          }, delay);
-        } else if (lastErrorMessage) {
+        const delays = [4000, 8000, 15000, 25000];
+        const delay = delays[Math.min(retryCountRef.current, delays.length - 1)] ?? 25000;
+        if (retryCountRef.current === 3 && lastErrorMessage) {
           showToastRef.current(
-            `Database sync delayed (${lastErrorMessage}). Changes are safely saved locally and will retry.`,
+            `Database sync delayed (${lastErrorMessage}). Changes are saved locally and will keep retrying automatically.`,
             'error'
           );
         }
+        retryCountRef.current += 1;
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          if (isDirtyRef.current && serverReadyRef.current) {
+            void flushPushToServer();
+          }
+        }, delay);
       }
 
       return lastSuccess;
@@ -555,40 +596,66 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         lastVersionCheckAtRef.current = now;
 
-        // Fast lightweight version check before pulling full JSONB payload
-        if (!forceFull && lastSyncedVersionRef.current > 0) {
-          if (isSupabaseClientConfigured()) {
-            const ver = await fetchPortalVersionFromSupabase();
-            if (ver?.ok) {
-              lastServerReachableRef.current = true;
-              if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
-                if (isDirtyRef.current && !inFlightPushRef.current) {
-                  void flushPushToServer();
-                }
-                return dbRef.current;
-              }
-            } else {
-              lastServerReachableRef.current = false;
-              return dbRef.current;
-            }
-          } else {
+        const fetchVersionViaApi = async () => {
+          try {
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 8000);
             const verRes = await fetch('/api/portal-db/version', { signal: controller.signal });
             clearTimeout(timeout);
-            if (verRes.ok) {
-              lastServerReachableRef.current = true;
-              const ver = (await verRes.json()) as { exists?: boolean; updatedAtNum?: number };
-              if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
-                if (isDirtyRef.current && !inFlightPushRef.current) {
-                  void flushPushToServer();
-                }
-                return dbRef.current;
+            if (!verRes.ok) return null;
+            const ver = (await verRes.json()) as { exists?: boolean; updatedAtNum?: number };
+            return { ok: true, exists: Boolean(ver.exists), updatedAtNum: ver.updatedAtNum || 0 };
+          } catch {
+            return null;
+          }
+        };
+
+        const fetchDbViaApi = async (): Promise<{
+          exists?: boolean;
+          db?: Partial<PortalDatabase> | null;
+          updatedAtNum?: number;
+          error?: string;
+        } | null> => {
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 25_000);
+            const res = await fetch('/api/portal-db', { signal: controller.signal });
+            clearTimeout(timeout);
+            if (!res.ok) return null;
+            return (await res.json()) as {
+              exists?: boolean;
+              db?: Partial<PortalDatabase> | null;
+              updatedAtNum?: number;
+            };
+          } catch {
+            return null;
+          }
+        };
+
+        // Fast lightweight version check before pulling full JSONB payload
+        if (!forceFull && lastSyncedVersionRef.current > 0) {
+          let ver: { ok: boolean; exists: boolean; updatedAtNum: number } | null = null;
+          if (isSupabaseClientConfigured()) {
+            const sbVer = await fetchPortalVersionFromSupabase();
+            if (sbVer?.ok) {
+              ver = sbVer;
+            }
+          }
+          if (!ver) {
+            ver = await fetchVersionViaApi();
+          }
+
+          if (ver?.ok) {
+            lastServerReachableRef.current = true;
+            if (ver.exists && ver.updatedAtNum === lastSyncedVersionRef.current) {
+              if (isDirtyRef.current && !inFlightPushRef.current) {
+                void flushPushToServer();
               }
-            } else {
-              lastServerReachableRef.current = false;
               return dbRef.current;
             }
+          } else {
+            lastServerReachableRef.current = false;
+            return dbRef.current;
           }
         }
 
@@ -601,28 +668,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isSupabaseClientConfigured()) {
           data = await fetchPortalDbFromSupabase();
-          if (!data || data.error) {
-            lastServerReachableRef.current = false;
-            return dbRef.current;
-          }
-          lastServerReachableRef.current = true;
-        } else {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 25_000);
-          const res = await fetch('/api/portal-db', { signal: controller.signal });
-          clearTimeout(timeout);
-          if (!res.ok) {
-            lastServerReachableRef.current = false;
-            return dbRef.current;
-          }
-
-          data = (await res.json()) as {
-            exists?: boolean;
-            db?: Partial<PortalDatabase> | null;
-            updatedAtNum?: number;
-          };
-          lastServerReachableRef.current = true;
         }
+        if (!data || data.error) {
+          data = await fetchDbViaApi();
+        }
+        if (!data || data.error) {
+          lastServerReachableRef.current = false;
+          return dbRef.current;
+        }
+        lastServerReachableRef.current = true;
 
         const localDb = dbRef.current;
         const localHasData = hasCustomPortalData(localDb);
@@ -663,18 +717,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           // Safe merge: if local has pending un-confirmed edits (isDirtyRef), preserve local additions!
-          const shouldPushMerged = isDirtyRef.current || localTime > remoteVer;
-          const merged = mergePortalDatabases(
-            lastSyncedDbRef.current,
-            localDb,
-            serverDb,
-            shouldPushMerged ? true : undefined
-          );
+          if (isDirtyRef.current) {
+            const merged = mergePortalDatabases(
+              lastSyncedDbRef.current,
+              localDb,
+              serverDb,
+              true
+            );
 
-          lastSyncedDbRef.current = serverDb;
-          lastSyncedVersionRef.current = remoteVer;
-
-          if (shouldPushMerged) {
+            lastSyncedDbRef.current = serverDb;
+            lastSyncedVersionRef.current = remoteVer;
             isDirtyRef.current = true;
             dbRef.current = merged;
             persistDbToLocalStorage(merged, true);
@@ -683,8 +735,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return dbRef.current;
           }
 
-          // Server was ahead and local had no dirty pending edits
+          // Server is authoritative when local has no pending dirty edits
           isDirtyRef.current = false;
+          lastSyncedDbRef.current = serverDb;
+          lastSyncedVersionRef.current = remoteVer;
           dbRef.current = serverDb;
           persistDbToLocalStorage(serverDb, false);
           setDbRaw(serverDb);
@@ -859,6 +913,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await refreshFromServer(true);
       if (active) {
         serverReadyRef.current = true;
+        if (isDirtyRef.current && !inFlightPushRef.current) {
+          void flushPushToServer();
+        }
         if (lastServerReachableRef.current) {
           runOneTimeMediaOptimization();
         } else {
@@ -869,6 +926,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (!active || lastServerReachableRef.current) break;
             await refreshFromServer(true);
             if (active && lastServerReachableRef.current) {
+              if (isDirtyRef.current && !inFlightPushRef.current) {
+                void flushPushToServer();
+              }
               runOneTimeMediaOptimization();
               break;
             }
@@ -881,17 +941,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [refreshFromServer, flushPushToServer, runOneTimeMediaOptimization]);
 
-  // Refresh latest staff/school DB when returning to browser tab & flush pending edits on hide/close
+  // Refresh latest staff/school DB when returning to browser tab, poll periodically, & flush pending edits on hide/close
   useEffect(() => {
     const onFocus = () => {
-      void refreshFromServer();
+      if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+        void flushPushToServer();
+      } else {
+        void refreshFromServer();
+      }
     };
     const onOnline = () => {
       retryCountRef.current = 0;
       if (isDirtyRef.current && serverReadyRef.current) {
         void flushPushToServer();
       } else {
-        void refreshFromServer();
+        void refreshFromServer(true);
       }
     };
     const flushNow = () => {
@@ -904,9 +968,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (document.visibilityState === 'hidden') {
         flushNow();
       } else if (document.visibilityState === 'visible') {
-        void refreshFromServer();
+        if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+          void flushPushToServer();
+        } else {
+          void refreshFromServer();
+        }
       }
     };
+
+    const syncInterval = setInterval(() => {
+      if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+        void flushPushToServer();
+      } else if (document.visibilityState === 'visible') {
+        void refreshFromServer(false);
+      }
+    }, 15_000);
 
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
@@ -914,6 +990,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     window.addEventListener('beforeunload', flushNow);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      clearInterval(syncInterval);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('pagehide', flushNow);

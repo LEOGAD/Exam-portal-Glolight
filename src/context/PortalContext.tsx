@@ -110,6 +110,10 @@ interface PortalContextValue {
     username: string,
     password: string
   ) => Promise<{ ok: boolean; needsSetup?: boolean; error?: string }>;
+  resetAdminPassword: (
+    newPassword: string,
+    username?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   loginAsStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   refreshFromServer: () => Promise<PortalDatabase>;
   switchToStaffView: (staffId: string) => void;
@@ -774,6 +778,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     username: string,
     password: string
   ): Promise<{ ok: boolean; needsSetup?: boolean; error?: string }> => {
+    const localSnapshot = readLegacyLocalDbIfCustom();
     const res = await apiRequestJson<{
       ok?: boolean;
       needsSetup?: boolean;
@@ -783,7 +788,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }>('/api/auth/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({
+        username,
+        password,
+        localDbSnapshot: localSnapshot,
+      }),
     });
     if (!res.ok || !res.data?.ok || !res.data.token || !res.data.db) {
       if (res.data?.needsSetup) {
@@ -799,6 +808,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
     }
 
+    if (localSnapshot) {
+      clearLegacyLocalStorage();
+    }
     const hydrated = hydrateDatabase(res.data.db);
     authTokenRef.current = res.data.token;
     pendingMutationRef.current = false;
@@ -808,6 +820,49 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
     setActivePage('dashboard');
     showToast('Signed in as Administrator');
+    return { ok: true };
+  };
+
+  const resetAdminPassword = async (
+    newPassword: string,
+    username?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const localSnapshot = readLegacyLocalDbIfCustom();
+    const res = await apiRequestJson<{
+      ok?: boolean;
+      token?: string;
+      db?: Partial<PortalDatabase>;
+      error?: string;
+    }>('/api/auth/admin/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        newPassword,
+        username: (username || '').trim() || 'admin',
+        localDbSnapshot: localSnapshot,
+      }),
+    });
+    if (!res.ok || !res.data?.ok || !res.data.token || !res.data.db) {
+      return {
+        ok: false,
+        error:
+          res.data?.error ||
+          res.errorMessage ||
+          'Could not reset Administrator credentials.',
+      };
+    }
+
+    clearLegacyLocalStorage();
+    const hydrated = hydrateDatabase(res.data.db);
+    authTokenRef.current = res.data.token;
+    pendingMutationRef.current = false;
+    setDbRaw(hydrated);
+    dbRef.current = hydrated;
+    lastSyncedStudentsRef.current = hydrated.students;
+    setPublicStatus((prev) => ({ ...prev, loaded: true, adminInitialized: true }));
+    setSession({ role: 'admin', displayName: 'ADMINISTRATOR' });
+    setActivePage('dashboard');
+    showToast('Administrator credentials set & signed in');
     return { ok: true };
   };
 
@@ -1958,6 +2013,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast,
         setupAdminAccount,
         loginAsAdmin,
+        resetAdminPassword,
         loginAsStaff,
         refreshFromServer,
         switchToStaffView,

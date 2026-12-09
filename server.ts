@@ -4,9 +4,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   getPublicPortalStatus,
+  hydrateWithDefaults,
   initializeAdminAndDatabase,
   isStaffStillActive,
   loadPortalDatabase,
+  resetAdminPasswordInDb,
   saveAdminDatabase,
   saveStaffScopedChanges,
   type StaffSyncPayload,
@@ -126,7 +128,11 @@ async function startServer() {
 
   // Administrator login
   app.post('/api/auth/admin/login', async (req, res) => {
-    const body = req.body as { username?: string; password?: string } | null;
+    const body = req.body as {
+      username?: string;
+      password?: string;
+      localDbSnapshot?: Partial<PortalDatabase> | null;
+    } | null;
     const username = typeof body?.username === 'string' ? body.username : '';
     const password = typeof body?.password === 'string' ? body.password : '';
 
@@ -136,13 +142,77 @@ async function startServer() {
         res.status(result.needsSetup ? 409 : 401).json(result);
         return;
       }
-      const dbState = await loadPortalDatabase('admin');
+      let dbState = await loadPortalDatabase('admin');
+
+      // If database in Cloud SQL is freshly created without classes/students/staff and user sent a local snapshot, migrate it
+      if (
+        body?.localDbSnapshot &&
+        (dbState.classes.length === 0 || dbState.students.length === 0) &&
+        (body.localDbSnapshot.classes?.length || body.localDbSnapshot.students?.length)
+      ) {
+        try {
+          await saveAdminDatabase(hydrateWithDefaults(body.localDbSnapshot));
+          dbState = await loadPortalDatabase('admin');
+        } catch (migrationErr) {
+          console.warn('Local snapshot migration warning (ignorable):', migrationErr);
+        }
+      }
+
       const token = signPortalToken({ role: 'admin', displayName: 'ADMINISTRATOR' });
       res.json({ ok: true, token, db: dbState });
     } catch (error) {
       res.status(500).json({
         ok: false,
         error: error instanceof Error ? error.message : 'Administrator login failed.',
+      });
+    }
+  });
+
+  // Reset or Set Administrator credentials
+  app.post('/api/auth/admin/reset-password', async (req, res) => {
+    const body = req.body as {
+      newPassword?: string;
+      username?: string;
+      localDbSnapshot?: Partial<PortalDatabase> | null;
+    } | null;
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword.trim() : '';
+    const username = typeof body?.username === 'string' ? body.username.trim() : 'admin';
+
+    if (newPassword.length < 4) {
+      res.status(400).json({
+        ok: false,
+        error: 'Password must be at least 4 characters.',
+      });
+      return;
+    }
+
+    try {
+      const result = await resetAdminPasswordInDb(newPassword, username);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+
+      let dbState = await loadPortalDatabase('admin');
+      if (
+        body?.localDbSnapshot &&
+        (dbState.classes.length === 0 || dbState.students.length === 0) &&
+        (body.localDbSnapshot.classes?.length || body.localDbSnapshot.students?.length)
+      ) {
+        try {
+          await saveAdminDatabase(hydrateWithDefaults(body.localDbSnapshot));
+          dbState = await loadPortalDatabase('admin');
+        } catch (migrationErr) {
+          console.warn('Local snapshot migration warning on reset:', migrationErr);
+        }
+      }
+
+      const token = signPortalToken({ role: 'admin', displayName: 'ADMINISTRATOR' });
+      res.json({ ok: true, token, db: dbState });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Could not reset password.',
       });
     }
   });

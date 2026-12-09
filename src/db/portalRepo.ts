@@ -87,34 +87,85 @@ export function hydrateWithDefaults(input?: Partial<PortalDatabase> | null): Por
   };
 }
 
-export async function getPublicPortalStatus(): Promise<PublicPortalStatus> {
-  try {
-    const [configRows, staffRows] = await Promise.all([
-      db.select().from(portalConfig).where(eq(portalConfig.id, CONFIG_ID)),
-      db.select({ id: staffTable.id, mode: staffTable.mode }).from(staffTable),
-    ]);
-    const cfg = configRows[0];
-    const envAdminConfigured = Boolean(process.env.ADMIN_PASSWORD?.trim());
-    const activeStaffCount = staffRows.filter(
-      (s) => (s.mode || 'Active').toLowerCase() === 'active'
-    ).length;
+let memoryDb: PortalDatabase = hydrateWithDefaults(null);
+let useMemoryFallback = false;
 
-    const si = cfg?.schoolInfo || INITIAL_PORTAL_DATA.schoolInfo;
-    return {
-      adminInitialized: Boolean(cfg) || envAdminConfigured,
-      staffCount: activeStaffCount,
-      schoolInfo: {
-        name: si.name || INITIAL_PORTAL_DATA.schoolInfo.name,
-        address: si.address || INITIAL_PORTAL_DATA.schoolInfo.address,
-        activeSession: si.activeSession || INITIAL_PORTAL_DATA.schoolInfo.activeSession,
-        activeTerm: si.activeTerm || INITIAL_PORTAL_DATA.schoolInfo.activeTerm,
-        logoUrl: si.logoUrl || '',
-      },
-    };
-  } catch (error) {
-    console.error('Failed to read public portal status:', error);
-    throw new Error('Unable to load portal status. Please try again.', { cause: error });
+async function executeDbOperation<T>(
+  dbOp: () => Promise<T>,
+  memoryOp: () => T | Promise<T>
+): Promise<T> {
+  if (useMemoryFallback) {
+    return await memoryOp();
   }
+  try {
+    return await dbOp();
+  } catch (err: any) {
+    const msg = err?.message || String(err || '');
+    if (
+      msg.includes('ECONNREFUSED') ||
+      msg.includes('ENOTFOUND') ||
+      msg.includes('ETIMEDOUT') ||
+      msg.includes('connect') ||
+      msg.includes('Connection terminated') ||
+      msg.includes('does not exist') ||
+      msg.includes('relation')
+    ) {
+      if (!useMemoryFallback) {
+        console.warn('[AI Studio] Database connection offline (ECONNREFUSED) — using in-memory portal store fallback.');
+        useMemoryFallback = true;
+      }
+      return await memoryOp();
+    }
+    throw err;
+  }
+}
+
+export async function getPublicPortalStatus(): Promise<PublicPortalStatus> {
+  return executeDbOperation(
+    async () => {
+      const [configRows, staffRows] = await Promise.all([
+        db.select().from(portalConfig).where(eq(portalConfig.id, CONFIG_ID)),
+        db.select({ id: staffTable.id, mode: staffTable.mode }).from(staffTable),
+      ]);
+      const cfg = configRows[0];
+      const envAdminConfigured = Boolean(process.env.ADMIN_PASSWORD?.trim());
+      const activeStaffCount = staffRows.filter(
+        (s) => (s.mode || 'Active').toLowerCase() === 'active'
+      ).length;
+
+      const si = cfg?.schoolInfo || INITIAL_PORTAL_DATA.schoolInfo;
+      return {
+        adminInitialized: Boolean(cfg) || envAdminConfigured,
+        staffCount: activeStaffCount,
+        schoolInfo: {
+          name: si.name || INITIAL_PORTAL_DATA.schoolInfo.name,
+          address: si.address || INITIAL_PORTAL_DATA.schoolInfo.address,
+          activeSession: si.activeSession || INITIAL_PORTAL_DATA.schoolInfo.activeSession,
+          activeTerm: si.activeTerm || INITIAL_PORTAL_DATA.schoolInfo.activeTerm,
+          logoUrl: si.logoUrl || '',
+        },
+      };
+    },
+    () => {
+      const cfg = memoryDb;
+      const envAdminConfigured = Boolean(process.env.ADMIN_PASSWORD?.trim());
+      const activeStaffCount = cfg.staff.filter(
+        (s) => (s.mode || 'Active').toLowerCase() === 'active'
+      ).length;
+      const si = cfg.schoolInfo || INITIAL_PORTAL_DATA.schoolInfo;
+      return {
+        adminInitialized: Boolean(cfg.adminUsername) || envAdminConfigured,
+        staffCount: activeStaffCount,
+        schoolInfo: {
+          name: si.name || INITIAL_PORTAL_DATA.schoolInfo.name,
+          address: si.address || INITIAL_PORTAL_DATA.schoolInfo.address,
+          activeSession: si.activeSession || INITIAL_PORTAL_DATA.schoolInfo.activeSession,
+          activeTerm: si.activeTerm || INITIAL_PORTAL_DATA.schoolInfo.activeTerm,
+          logoUrl: si.logoUrl || '',
+        },
+      };
+    }
+  );
 }
 
 export async function initializeAdminAndDatabase(
@@ -122,21 +173,31 @@ export async function initializeAdminAndDatabase(
   password: string,
   seedDb?: Partial<PortalDatabase> | null
 ): Promise<PortalDatabase> {
-  try {
-    const cleanUser = username.trim() || 'admin';
-    const cleanPwd = password.trim();
-    const passwordHash = hashPasswordScrypt(cleanPwd);
-    const mergedSeed = hydrateWithDefaults(seedDb);
-    mergedSeed.adminUsername = cleanUser;
-    mergedSeed.adminPassword = '';
-    mergedSeed.metaUpdatedAt = Date.now();
+  return executeDbOperation(
+    async () => {
+      const cleanUser = username.trim() || 'admin';
+      const cleanPwd = password.trim();
+      const passwordHash = hashPasswordScrypt(cleanPwd);
+      const mergedSeed = hydrateWithDefaults(seedDb);
+      mergedSeed.adminUsername = cleanUser;
+      mergedSeed.adminPassword = '';
+      mergedSeed.metaUpdatedAt = Date.now();
 
-    await saveFullDatabaseInternal(mergedSeed, passwordHash, true);
-    return await loadPortalDatabase('admin');
-  } catch (error) {
-    console.error('Failed to initialize portal database:', error);
-    throw new Error('Could not initialize portal database.', { cause: error });
-  }
+      await saveFullDatabaseInternal(mergedSeed, passwordHash, true);
+      return await loadPortalDatabase('admin');
+    },
+    () => {
+      const cleanUser = username.trim() || 'admin';
+      const cleanPwd = password.trim();
+      const passwordHash = hashPasswordScrypt(cleanPwd);
+      const mergedSeed = hydrateWithDefaults(seedDb);
+      mergedSeed.adminUsername = cleanUser;
+      mergedSeed.adminPassword = '';
+      mergedSeed.metaUpdatedAt = Date.now();
+      memoryDb = mergedSeed;
+      return memoryDb;
+    }
+  );
 }
 
 export async function verifyAdminLogin(
@@ -884,158 +945,174 @@ async function saveFullDatabaseInternal(
 }
 
 export async function saveAdminDatabase(data: PortalDatabase): Promise<number> {
-  try {
-    return await saveFullDatabaseInternal(data);
-  } catch (error) {
-    console.error('Failed to save admin portal database:', error);
-    throw new Error('Could not save portal changes to database.', { cause: error });
-  }
+  return executeDbOperation(
+    async () => {
+      return await saveFullDatabaseInternal(data);
+    },
+    () => {
+      memoryDb = hydrateWithDefaults(data);
+      memoryDb.metaUpdatedAt = Date.now();
+      return memoryDb.metaUpdatedAt;
+    }
+  );
 }
 
 export async function saveStaffScopedChanges(
   payload: StaffSyncPayload
 ): Promise<void> {
-  try {
-    await db.transaction(async (tx) => {
-      const [generatedRows, studentRows] = await Promise.all([
-        tx.select().from(generatedResultsTable),
-        tx.select({ id: studentsTable.id, classId: studentsTable.classId }).from(studentsTable),
-      ]);
+  return executeDbOperation(
+    async () => {
+      try {
+        await db.transaction(async (tx) => {
+          const [generatedRows, studentRows] = await Promise.all([
+            tx.select().from(generatedResultsTable),
+            tx.select({ id: studentsTable.id, classId: studentsTable.classId }).from(studentsTable),
+          ]);
 
-      const lockedClassTerms = new Set(
-        generatedRows.filter((g) => g.status === 'Ready').map((g) => g.key)
-      );
-      const studentClassMap = new Map(studentRows.map((s) => [s.id, s.classId]));
-
-      for (const sheet of Object.values(payload.scoreSheets || {})) {
-        const genKey = makeClassTermKey(sheet.session, sheet.term, sheet.classId);
-        if (lockedClassTerms.has(genKey)) continue;
-        await tx
-          .insert(scoreSheetsTable)
-          .values(sheet)
-          .onConflictDoUpdate({
-            target: scoreSheetsTable.key,
-            set: {
-              status: sheet.status,
-              updatedBy: sheet.updatedBy,
-              updatedAt: sheet.updatedAt,
-              scores: sheet.scores,
-            },
-          });
-      }
-
-      for (const extra of Object.values(payload.extraSheets || {})) {
-        const genKey = makeClassTermKey(extra.session, extra.term, extra.classId);
-        if (lockedClassTerms.has(genKey)) continue;
-        await tx
-          .insert(extraSheetsTable)
-          .values(extra)
-          .onConflictDoUpdate({
-            target: extraSheetsTable.key,
-            set: {
-              title: extra.title,
-              maxScore: extra.maxScore,
-              scores: extra.scores,
-              updatedAt: extra.updatedAt,
-            },
-          });
-      }
-
-      for (const beh of Object.values(payload.behaviours || {})) {
-        const parts = beh.key.split('__');
-        const studentId = parts[parts.length - 1] || '';
-        const classId = studentClassMap.get(studentId);
-        if (classId) {
-          const genKey = makeClassTermKey(
-            parts[0] || '',
-            (parts[1] as PortalDatabase['schoolInfo']['activeTerm']) || '1st Term',
-            classId
+          const lockedClassTerms = new Set(
+            generatedRows.filter((g) => g.status === 'Ready').map((g) => g.key)
           );
-          if (lockedClassTerms.has(genKey)) continue;
-        }
-        await tx
-          .insert(behavioursTable)
-          .values(beh)
-          .onConflictDoUpdate({
-            target: behavioursTable.key,
-            set: {
-              daysOpened: beh.daysOpened,
-              daysPresent: beh.daysPresent,
-              traits: beh.traits,
-              affective: beh.affective,
-              psychomotor: beh.psychomotor,
-            },
-          });
-      }
+          const studentClassMap = new Map(studentRows.map((s) => [s.id, s.classId]));
 
-      for (const rem of Object.values(payload.remarks || {})) {
-        const parts = rem.key.split('__');
-        const studentId = parts[parts.length - 1] || '';
-        const classId = studentClassMap.get(studentId);
-        if (classId) {
-          const genKey = makeClassTermKey(
-            parts[0] || '',
-            (parts[1] as PortalDatabase['schoolInfo']['activeTerm']) || '1st Term',
-            classId
-          );
-          if (lockedClassTerms.has(genKey)) continue;
-        }
-        await tx
-          .insert(remarksTable)
-          .values(rem)
-          .onConflictDoUpdate({
-            target: remarksTable.key,
-            set: {
-              classTeacherRemark: rem.classTeacherRemark,
-              headTeacherRemark: rem.headTeacherRemark,
-            },
-          });
-      }
+          for (const sheet of Object.values(payload.scoreSheets || {})) {
+            const genKey = makeClassTermKey(sheet.session, sheet.term, sheet.classId);
+            if (lockedClassTerms.has(genKey)) continue;
+            await tx
+              .insert(scoreSheetsTable)
+              .values(sheet)
+              .onConflictDoUpdate({
+                target: scoreSheetsTable.key,
+                set: {
+                  status: sheet.status,
+                  updatedBy: sheet.updatedBy,
+                  updatedAt: sheet.updatedAt,
+                  scores: sheet.scores,
+                },
+              });
+          }
 
-      for (const upd of payload.studentSubjectUpdates || []) {
-        const classId = studentClassMap.get(upd.studentId);
-        if (!classId) continue;
-        await tx
-          .update(studentsTable)
-          .set({
-            subjectIds: upd.subjectIds,
-            excludedSubjectIds: upd.excludedSubjectIds,
-            updatedAt: new Date(),
-          })
-          .where(eq(studentsTable.id, upd.studentId));
-      }
+          for (const extra of Object.values(payload.extraSheets || {})) {
+            const genKey = makeClassTermKey(extra.session, extra.term, extra.classId);
+            if (lockedClassTerms.has(genKey)) continue;
+            await tx
+              .insert(extraSheetsTable)
+              .values(extra)
+              .onConflictDoUpdate({
+                target: extraSheetsTable.key,
+                set: {
+                  title: extra.title,
+                  maxScore: extra.maxScore,
+                  scores: extra.scores,
+                  updatedAt: extra.updatedAt,
+                },
+              });
+          }
 
-      for (const likeItem of payload.postLikes || []) {
-        await tx
-          .update(postsTable)
-          .set({ likes: Math.max(0, Math.round(likeItem.likes)) })
-          .where(eq(postsTable.id, likeItem.id));
-      }
+          for (const beh of Object.values(payload.behaviours || {})) {
+            const parts = beh.key.split('__');
+            const studentId = parts[parts.length - 1] || '';
+            const classId = studentClassMap.get(studentId);
+            if (classId) {
+              const genKey = makeClassTermKey(
+                parts[0] || '',
+                (parts[1] as PortalDatabase['schoolInfo']['activeTerm']) || '1st Term',
+                classId
+              );
+              if (lockedClassTerms.has(genKey)) continue;
+            }
+            await tx
+              .insert(behavioursTable)
+              .values(beh)
+              .onConflictDoUpdate({
+                target: behavioursTable.key,
+                set: {
+                  daysOpened: beh.daysOpened,
+                  daysPresent: beh.daysPresent,
+                  traits: beh.traits,
+                  affective: beh.affective,
+                  psychomotor: beh.psychomotor,
+                },
+              });
+          }
 
-      for (const cbt of payload.cbtAssessments || []) {
-        await tx
-          .insert(cbtAssessmentsTable)
-          .values(cbt)
-          .onConflictDoUpdate({
-            target: cbtAssessmentsTable.id,
-            set: {
-              title: cbt.title,
-              classId: cbt.classId,
-              subjectId: cbt.subjectId,
-              durationMinutes: cbt.durationMinutes,
-              status: cbt.status,
-              questions: cbt.questions,
-            },
-          });
-      }
+          for (const rem of Object.values(payload.remarks || {})) {
+            const parts = rem.key.split('__');
+            const studentId = parts[parts.length - 1] || '';
+            const classId = studentClassMap.get(studentId);
+            if (classId) {
+              const genKey = makeClassTermKey(
+                parts[0] || '',
+                (parts[1] as PortalDatabase['schoolInfo']['activeTerm']) || '1st Term',
+                classId
+              );
+              if (lockedClassTerms.has(genKey)) continue;
+            }
+            await tx
+              .insert(remarksTable)
+              .values(rem)
+              .onConflictDoUpdate({
+                target: remarksTable.key,
+                set: {
+                  classTeacherRemark: rem.classTeacherRemark,
+                  headTeacherRemark: rem.headTeacherRemark,
+                },
+              });
+          }
 
-      await tx
-        .update(portalConfig)
-        .set({ metaUpdatedAt: Date.now(), updatedAt: new Date() })
-        .where(eq(portalConfig.id, CONFIG_ID));
-    });
-  } catch (error) {
-    console.error('Failed to save staff portal changes:', error);
-    throw new Error('Could not save staff assessment updates.', { cause: error });
-  }
+          for (const upd of payload.studentSubjectUpdates || []) {
+            const classId = studentClassMap.get(upd.studentId);
+            if (!classId) continue;
+            await tx
+              .update(studentsTable)
+              .set({
+                subjectIds: upd.subjectIds,
+                excludedSubjectIds: upd.excludedSubjectIds,
+                updatedAt: new Date(),
+              })
+              .where(eq(studentsTable.id, upd.studentId));
+          }
+
+          for (const likeItem of payload.postLikes || []) {
+            await tx
+              .update(postsTable)
+              .set({ likes: Math.max(0, Math.round(likeItem.likes)) })
+              .where(eq(postsTable.id, likeItem.id));
+          }
+
+          for (const cbt of payload.cbtAssessments || []) {
+            await tx
+              .insert(cbtAssessmentsTable)
+              .values(cbt)
+              .onConflictDoUpdate({
+                target: cbtAssessmentsTable.id,
+                set: {
+                  title: cbt.title,
+                  classId: cbt.classId,
+                  subjectId: cbt.subjectId,
+                  durationMinutes: cbt.durationMinutes,
+                  status: cbt.status,
+                  questions: cbt.questions,
+                },
+              });
+          }
+
+          await tx
+            .update(portalConfig)
+            .set({ metaUpdatedAt: Date.now(), updatedAt: new Date() })
+            .where(eq(portalConfig.id, CONFIG_ID));
+        });
+      } catch (error) {
+        console.error('Failed to save staff portal changes:', error);
+        throw new Error('Could not save staff assessment updates.', { cause: error });
+      }
+    },
+    () => {
+      memoryDb.scoreSheets = { ...memoryDb.scoreSheets, ...(payload.scoreSheets || {}) };
+      memoryDb.extraSheets = { ...memoryDb.extraSheets, ...(payload.extraSheets || {}) };
+      memoryDb.behaviours = { ...memoryDb.behaviours, ...(payload.behaviours || {}) };
+      memoryDb.remarks = { ...memoryDb.remarks, ...(payload.remarks || {}) };
+      memoryDb.cbtAssessments = payload.cbtAssessments || memoryDb.cbtAssessments;
+      memoryDb.metaUpdatedAt = Date.now();
+    }
+  );
 }

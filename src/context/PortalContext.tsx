@@ -344,20 +344,36 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const serverReadyRef = useRef(false);
   const lastSyncedDbRef = useRef<PortalDatabase | null>(null);
   const lastSyncedVersionRef = useRef<number>(0);
-  const lastPushedVersionRef = useRef<number>(0);
+  const recentPushedVersionsRef = useRef<Set<number>>(new Set());
   const isDirtyRef = useRef<boolean>(false);
   const inFlightPushRef = useRef<Promise<boolean> | null>(null);
   const pendingRepushRef = useRef<boolean>(false);
   const lastVersionCheckAtRef = useRef<number>(0);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryCountRef = useRef<number>(0);
   const storageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaCleanupDoneRef = useRef<boolean>(false);
   const showToastRef = useRef<
     (message: string, type?: 'success' | 'error' | 'info') => void
   >(() => {});
 
+  const registerPushedVersion = (ver: number) => {
+    if (!ver) return;
+    recentPushedVersionsRef.current.add(ver);
+    if (recentPushedVersionsRef.current.size > 20) {
+      const oldest = recentPushedVersionsRef.current.values().next().value;
+      if (oldest !== undefined) recentPushedVersionsRef.current.delete(oldest);
+    }
+  };
+
   const setDb: React.Dispatch<React.SetStateAction<PortalDatabase>> = useCallback((updater) => {
     isDirtyRef.current = true;
+    retryCountRef.current = 0;
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     setDbRaw((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       const stamped: PortalDatabase = {
@@ -374,6 +390,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       clearTimeout(pushTimerRef.current);
       pushTimerRef.current = null;
     }
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
 
     if (inFlightPushRef.current) {
       pendingRepushRef.current = true;
@@ -382,6 +402,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const run = (async (): Promise<boolean> => {
       let lastSuccess = true;
+      let lastErrorMessage = '';
       try {
         do {
           pendingRepushRef.current = false;
@@ -394,11 +415,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
             if (isSupabaseClientConfigured()) {
               const expectedVer = forceOverwrite ? 0 : lastSyncedVersionRef.current;
-              const res = await savePortalDbToSupabase(candidate, expectedVer);
+              const plannedVer = Math.max(Date.now(), (expectedVer || 0) + 1);
+              registerPushedVersion(plannedVer);
+
+              const res = await savePortalDbToSupabase(candidate, expectedVer, plannedVer);
 
               if (res.ok && res.updatedAtNum) {
+                registerPushedVersion(res.updatedAtNum);
                 lastSyncedVersionRef.current = res.updatedAtNum;
-                lastPushedVersionRef.current = res.updatedAtNum;
                 const syncedSnapshot: PortalDatabase = {
                   ...candidate,
                   metaUpdatedAt: res.updatedAtNum,
@@ -410,6 +434,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   setDbRaw((prev) => (prev === candidate ? syncedSnapshot : prev));
                 }
                 persistDbToLocalStorage(syncedSnapshot);
+                retryCountRef.current = 0;
                 pushedThisRound = true;
                 break;
               }
@@ -422,7 +447,6 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 lastSyncedDbRef.current = serverDb;
 
                 if (forceOverwrite) {
-                  // Explicit import/reset wins cleanly against current server version
                   continue;
                 }
 
@@ -437,14 +461,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               }
 
               lastSuccess = false;
-              if (res.error) {
-                showToastRef.current(`Database sync failed: ${res.error}`, 'error');
-              }
+              lastErrorMessage = res.error || 'Failed to sync with database.';
               break;
             } else {
               try {
                 const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 12_000);
+                const timeout = setTimeout(() => controller.abort(), 40_000);
                 const res = await fetch('/api/portal-db', {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
@@ -462,12 +484,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     isDirtyRef.current = false;
                   }
                   persistDbToLocalStorage(candidate);
+                  retryCountRef.current = 0;
                   pushedThisRound = true;
                 } else {
                   lastSuccess = false;
+                  lastErrorMessage = `Server returned ${res.status}`;
                 }
-              } catch {
+              } catch (err) {
                 lastSuccess = false;
+                lastErrorMessage =
+                  err instanceof Error && err.name === 'AbortError'
+                    ? 'Saving portal database timed out.'
+                    : 'Network error while saving.';
               }
               break;
             }
@@ -481,6 +509,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } finally {
         inFlightPushRef.current = null;
       }
+
+      if (!lastSuccess && isDirtyRef.current) {
+        if (retryCountRef.current < 3) {
+          const delays = [5000, 12000, 25000];
+          const delay = delays[retryCountRef.current] ?? 25000;
+          retryCountRef.current += 1;
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            if (isDirtyRef.current && serverReadyRef.current) {
+              void flushPushToServer();
+            }
+          }, delay);
+        } else if (lastErrorMessage) {
+          showToastRef.current(
+            `Database sync delayed (${lastErrorMessage}). Changes are safely saved locally and will retry.`,
+            'error'
+          );
+        }
+      }
+
       return lastSuccess;
     })();
 
@@ -513,7 +561,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           } else {
             const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 3000);
+            const timeout = setTimeout(() => controller.abort(), 8000);
             const verRes = await fetch('/api/portal-db/version', { signal: controller.signal });
             clearTimeout(timeout);
             if (verRes.ok) {
@@ -542,7 +590,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } else {
           const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 6000);
+          const timeout = setTimeout(() => controller.abort(), 25_000);
           const res = await fetch('/api/portal-db', { signal: controller.signal });
           clearTimeout(timeout);
           if (!res.ok) return dbRef.current;
@@ -628,6 +676,79 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [flushPushToServer]
   );
 
+  const runOneTimeMediaOptimization = useCallback(() => {
+    if (mediaCleanupDoneRef.current) return;
+    mediaCleanupDoneRef.current = true;
+
+    const current = dbRef.current;
+    const hasBloatedPassports = current.students.some(
+      (s) => s.passportUrl && s.passportUrl.length > 25_000
+    );
+    const hasBloatedLogo = Boolean(
+      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 75_000
+    );
+    const hasBloatedStamp = Boolean(
+      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 75_000
+    );
+
+    if (!hasBloatedPassports && !hasBloatedLogo && !hasBloatedStamp) return;
+
+    void (async () => {
+      const nextStudents = hasBloatedPassports
+        ? await Promise.all(
+            current.students.map(async (s) =>
+              s.passportUrl && s.passportUrl.length > 25_000
+                ? {
+                    ...s,
+                    passportUrl: await shrinkOversizedDataUrl(
+                      s.passportUrl,
+                      180,
+                      25_000,
+                      'image/jpeg'
+                    ),
+                  }
+                : s
+            )
+          )
+        : current.students;
+
+      const nextLogo =
+        hasBloatedLogo && current.schoolInfo.logoUrl
+          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 280, 75_000, 'image/png')
+          : current.schoolInfo.logoUrl || '';
+      const nextStamp =
+        hasBloatedStamp && current.schoolInfo.stampUrl
+          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 320, 75_000, 'image/png')
+          : current.schoolInfo.stampUrl || '';
+
+      setDb((prev) => {
+        const passportMap = new Map(nextStudents.map((s) => [s.id, s.passportUrl]));
+        return {
+          ...prev,
+          students: prev.students.map((s) => {
+            const shrunk = passportMap.get(s.id);
+            return shrunk && s.passportUrl.length > 25_000 && shrunk.length < s.passportUrl.length
+              ? { ...s, passportUrl: shrunk }
+              : s;
+          }),
+          schoolInfo: {
+            ...prev.schoolInfo,
+            logoUrl:
+              (prev.schoolInfo.logoUrl?.length || 0) > 75_000 &&
+              nextLogo.length < (prev.schoolInfo.logoUrl?.length || 0)
+                ? nextLogo
+                : prev.schoolInfo.logoUrl,
+            stampUrl:
+              (prev.schoolInfo.stampUrl?.length || 0) > 75_000 &&
+              nextStamp.length < (prev.schoolInfo.stampUrl?.length || 0)
+                ? nextStamp
+                : prev.schoolInfo.stampUrl,
+          },
+        };
+      });
+    })();
+  }, [setDb]);
+
   // Process portable #staff-invite=... URL links & hydrate from shared server DB on startup
   useEffect(() => {
     let active = true;
@@ -712,85 +833,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await refreshFromServer(true);
       if (active) {
         serverReadyRef.current = true;
+        runOneTimeMediaOptimization();
       }
     })();
     return () => {
       active = false;
     };
-  }, [refreshFromServer, flushPushToServer]);
-
-  // One-time background shrink for oversized legacy passport/school images to keep DB payloads small & fast
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (mediaCleanupDoneRef.current || !serverReadyRef.current) return;
-      mediaCleanupDoneRef.current = true;
-      const current = dbRef.current;
-      const hasBloatedPassports = current.students.some(
-        (s) => s.passportUrl && s.passportUrl.length > 110_000
-      );
-      const hasBloatedLogo =
-        Boolean(current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 260_000);
-      const hasBloatedStamp =
-        Boolean(current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 260_000);
-
-      if (!hasBloatedPassports && !hasBloatedLogo && !hasBloatedStamp) return;
-
-      void (async () => {
-        const nextStudents = hasBloatedPassports
-          ? await Promise.all(
-              current.students.map(async (s) =>
-                s.passportUrl && s.passportUrl.length > 110_000
-                  ? {
-                      ...s,
-                      passportUrl: await shrinkOversizedDataUrl(
-                        s.passportUrl,
-                        240,
-                        110_000,
-                        'image/jpeg'
-                      ),
-                    }
-                  : s
-              )
-            )
-          : current.students;
-
-        const nextLogo =
-          hasBloatedLogo && current.schoolInfo.logoUrl
-            ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 420, 260_000, 'image/png')
-            : current.schoolInfo.logoUrl || '';
-        const nextStamp =
-          hasBloatedStamp && current.schoolInfo.stampUrl
-            ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 480, 260_000, 'image/png')
-            : current.schoolInfo.stampUrl || '';
-
-        setDb((prev) => {
-          const passportMap = new Map(nextStudents.map((s) => [s.id, s.passportUrl]));
-          return {
-            ...prev,
-            students: prev.students.map((s) => {
-              const shrunk = passportMap.get(s.id);
-              return shrunk && s.passportUrl.length > 110_000
-                ? { ...s, passportUrl: shrunk }
-                : s;
-            }),
-            schoolInfo: {
-              ...prev.schoolInfo,
-              logoUrl:
-                (prev.schoolInfo.logoUrl?.length || 0) > 260_000
-                  ? nextLogo
-                  : prev.schoolInfo.logoUrl,
-              stampUrl:
-                (prev.schoolInfo.stampUrl?.length || 0) > 260_000
-                  ? nextStamp
-                  : prev.schoolInfo.stampUrl,
-            },
-          };
-        });
-      })();
-    }, 1500);
-
-    return () => clearTimeout(timer);
-  }, [setDb]);
+  }, [refreshFromServer, flushPushToServer, runOneTimeMediaOptimization]);
 
   // Refresh latest staff/school DB when returning to browser tab & flush pending edits on hide/close
   useEffect(() => {
@@ -798,6 +847,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       void refreshFromServer();
     };
     const onOnline = () => {
+      retryCountRef.current = 0;
       if (isDirtyRef.current && serverReadyRef.current) {
         void flushPushToServer();
       } else {
@@ -840,7 +890,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const remoteVer = remoteUpdatedAtNum || remoteRaw.metaUpdatedAt || 0;
 
       // Ignore echo of our own push
-      if (remoteVer > 0 && remoteVer === lastPushedVersionRef.current) {
+      if (remoteVer > 0 && recentPushedVersionsRef.current.has(remoteVer)) {
         return;
       }
 
@@ -848,7 +898,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const localDb = dbRef.current;
 
       if (isDirtyRef.current) {
-        const merged = mergePortalDatabases(lastSyncedDbRef.current, localDb, serverDb);
+        const previousBase = lastSyncedDbRef.current;
+        const merged = mergePortalDatabases(previousBase, localDb, serverDb);
         lastSyncedDbRef.current = serverDb;
         lastSyncedVersionRef.current = remoteVer;
         dbRef.current = merged;

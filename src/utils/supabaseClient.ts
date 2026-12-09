@@ -3,8 +3,9 @@ import { PortalDatabase } from '../types/portal';
 
 const PORTAL_TABLE = 'portal_state';
 const PORTAL_ROW_ID = 'main';
-const READ_TIMEOUT_MS = 10_000;
-const WRITE_TIMEOUT_MS = 15_000;
+const VERSION_TIMEOUT_MS = 15_000;
+const READ_TIMEOUT_MS = 30_000;
+const WRITE_TIMEOUT_MS = 45_000;
 
 function normalizeSupabaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -98,7 +99,7 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
         .select('updated_at')
         .eq('id', PORTAL_ROW_ID)
         .maybeSingle(),
-      READ_TIMEOUT_MS,
+      VERSION_TIMEOUT_MS,
       'Checking database version'
     );
 
@@ -188,12 +189,15 @@ export interface SupabaseWriteResult {
 
 export async function savePortalDbToSupabase(
   portalDb: PortalDatabase,
-  expectedUpdatedAt: number
+  expectedUpdatedAt: number,
+  forcedNextVersion?: number
 ): Promise<SupabaseWriteResult> {
   const sb = getSupabaseClient();
   if (!sb) return { ok: false, error: 'Supabase client is not configured.' };
 
-  const nextUpdatedAt = Math.max(Date.now(), (expectedUpdatedAt || 0) + 1);
+  const nextUpdatedAt = forcedNextVersion
+    ? Math.max(forcedNextVersion, (expectedUpdatedAt || 0) + 1)
+    : Math.max(Date.now(), (expectedUpdatedAt || 0) + 1);
   const payloadDb: PortalDatabase = {
     ...portalDb,
     metaUpdatedAt: nextUpdatedAt,

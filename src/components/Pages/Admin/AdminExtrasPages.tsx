@@ -576,7 +576,7 @@ export const SettingsPage: React.FC = () => {
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readResizedImageDataUrl(file, field === 'logoUrl' ? 420 : 480);
+    const dataUrl = await readResizedImageDataUrl(file, field === 'logoUrl' ? 280 : 320);
     if (!dataUrl) return;
     setter(dataUrl);
     updateSchoolInfo({ [field]: dataUrl });

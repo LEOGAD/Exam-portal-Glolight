@@ -259,11 +259,10 @@ function compressImageToTarget(
   cropMode: ImageCropMode = 'contain'
 ): string {
   const steps: { dimScale: number; quality: number }[] = [
-    { dimScale: 1, quality: 0.80 },
-    { dimScale: 1, quality: 0.70 },
-    { dimScale: 1, quality: 0.60 },
-    { dimScale: 0.85, quality: 0.52 },
-    { dimScale: 0.72, quality: 0.44 },
+    { dimScale: 1, quality: 0.92 },
+    { dimScale: 1, quality: 0.85 },
+    { dimScale: 1, quality: 0.75 },
+    { dimScale: 0.9, quality: 0.65 },
   ];
 
   const rawW = img.width || 1;
@@ -281,8 +280,8 @@ function compressImageToTarget(
 
   let smallest = '';
   for (const step of steps) {
-    const targetDim = Math.max(160, Math.round(maxDim * step.dimScale));
-    const scale = Math.min(1, targetDim / Math.max(sw, sh));
+    const targetDim = Math.max(260, Math.round(maxDim * step.dimScale));
+    const scale = Math.min(1.5, targetDim / Math.max(sw, sh));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(sw * scale));
     canvas.height = Math.max(1, Math.round(sh * scale));
@@ -295,7 +294,7 @@ function compressImageToTarget(
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
     if (usePassportCrop && 'filter' in ctx) {
-      ctx.filter = 'contrast(1.06) saturate(1.04) brightness(1.02)';
+      ctx.filter = 'contrast(1.08) saturate(1.05) brightness(1.02)';
     }
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     if (usePassportCrop && 'filter' in ctx) {
@@ -314,9 +313,9 @@ function compressImageToTarget(
 
 export function readResizedImageDataUrl(
   file: File,
-  maxDim = 260,
+  maxDim = 360,
   mimeType: 'image/png' | 'image/jpeg' = 'image/png',
-  maxChars = 16_000,
+  maxChars = 28_000,
   cropMode: ImageCropMode = 'contain'
 ): Promise<string> {
   return new Promise((resolve) => {
@@ -331,7 +330,7 @@ export function readResizedImageDataUrl(
       img.onload = () => {
         const w = img.width || 1;
         const h = img.height || 1;
-        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const scale = Math.min(1.5, maxDim / Math.max(w, h));
         const nearlySquare = Math.abs(w - h) <= Math.max(w, h) * 0.12;
         if (
           scale >= 1 &&
@@ -342,7 +341,7 @@ export function readResizedImageDataUrl(
           return;
         }
         const out = compressImageToTarget(img, maxDim, maxChars, mimeType, cropMode);
-        if (cropMode === 'passport' && out && out.length <= maxChars * 1.25) {
+        if (cropMode === 'passport' && out && out.length <= maxChars * 1.35) {
           resolve(out);
           return;
         }

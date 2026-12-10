@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import {
@@ -937,9 +937,12 @@ export const BehaviourPage: React.FC = () => {
   const [daysOpened, setDaysOpened] = useState(existing?.daysOpened ?? 64);
   const [daysPresent, setDaysPresent] = useState(existing?.daysPresent ?? 62);
   const [traits, setTraits] = useState<OfficialBehaviourTraits>(() => extractTraits(existing));
+  const [behaviourDirty, setBehaviourDirty] = useState(false);
+  const loadedBehaviourKeyRef = useRef('');
 
   const loadForStudent = (sid: string) => {
     setStudentId(sid);
+    setBehaviourDirty(false);
     const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)];
     setDaysOpened(rec?.daysOpened ?? 64);
     setDaysPresent(rec?.daysPresent ?? 62);
@@ -947,16 +950,25 @@ export const BehaviourPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (currentStudentId) {
-      const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, currentStudentId)];
+    const nextKey = currentStudentId
+      ? makeStudentTermKey(activeSession, activeTerm, currentStudentId)
+      : '';
+    const isNewContext = loadedBehaviourKeyRef.current !== nextKey;
+    if (isNewContext) {
+      loadedBehaviourKeyRef.current = nextKey;
+      setBehaviourDirty(false);
+    }
+    if (currentStudentId && (isNewContext || !behaviourDirty)) {
+      const rec = db.behaviours[nextKey];
       setDaysOpened(rec?.daysOpened ?? 64);
       setDaysPresent(rec?.daysPresent ?? 62);
       setTraits(extractTraits(rec));
     }
-  }, [currentStudentId, activeSession, activeTerm, db.behaviours]);
+  }, [currentStudentId, activeSession, activeTerm, db.behaviours, behaviourDirty]);
 
   const handleSave = () => {
     if (isClassGenerated) return;
+    setBehaviourDirty(false);
     saveStudentBehaviour(activeSession, activeTerm, currentStudentId, {
       daysOpened,
       daysPresent,
@@ -1079,7 +1091,10 @@ export const BehaviourPage: React.FC = () => {
                 type="number"
                 disabled={isClassGenerated}
                 value={daysOpened}
-                onChange={(e) => setDaysOpened(Number(e.target.value))}
+                onChange={(e) => {
+                  setBehaviourDirty(true);
+                  setDaysOpened(Number(e.target.value));
+                }}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
@@ -1091,7 +1106,10 @@ export const BehaviourPage: React.FC = () => {
                 type="number"
                 disabled={isClassGenerated}
                 value={daysPresent}
-                onChange={(e) => setDaysPresent(Number(e.target.value))}
+                onChange={(e) => {
+                  setBehaviourDirty(true);
+                  setDaysPresent(Number(e.target.value));
+                }}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
@@ -1105,7 +1123,10 @@ export const BehaviourPage: React.FC = () => {
               <button
                 type="button"
                 disabled={isClassGenerated}
-                onClick={() => setTraits({ ...DEFAULT_TRAITS })}
+                onClick={() => {
+                  setBehaviourDirty(true);
+                  setTraits({ ...DEFAULT_TRAITS });
+                }}
                 className="rounded border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
                 Set All to 5 (Excellent)
@@ -1121,9 +1142,10 @@ export const BehaviourPage: React.FC = () => {
                   <select
                     disabled={isClassGenerated}
                     value={traits[key]}
-                    onChange={(e) =>
-                      setTraits({ ...traits, [key]: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      setBehaviourDirty(true);
+                      setTraits({ ...traits, [key]: Number(e.target.value) });
+                    }}
                     className="rounded border border-slate-200 px-2 py-1 font-mono font-bold disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     {[5, 4, 3, 2, 1].map((n) => (

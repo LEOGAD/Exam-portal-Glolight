@@ -219,22 +219,23 @@ async function writeSupabaseDb(
   db: Record<string, unknown>,
   expectedUpdatedAt?: number
 ): Promise<ServerWriteResult> {
+  const clientMeta =
+    typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
+      ? db.metaUpdatedAt
+      : 0;
+  const updatedAtNum = Math.max(clientMeta || Date.now(), (expectedUpdatedAt || 0) + 1);
+  const stampedDb: Record<string, unknown> = {
+    ...db,
+    metaUpdatedAt: updatedAtNum,
+  };
+
   // Always persist locally first so we never lose user data:
-  const localPayload = writeStoredDb(db);
+  const localPayload = writeStoredDb(stampedDb);
   if (!supabaseServer || Date.now() < supabaseBackoffUntil) {
     return { ok: true, payload: localPayload };
   }
 
   const updatedAtIso = localPayload.updatedAt;
-  const clientMeta =
-    typeof db.metaUpdatedAt === 'number' && Number.isFinite(db.metaUpdatedAt)
-      ? db.metaUpdatedAt
-      : 0;
-  const updatedAtNum = Math.max(localPayload.updatedAtNum || 0, clientMeta, (expectedUpdatedAt || 0) + 1);
-  const stampedDb: Record<string, unknown> = {
-    ...db,
-    metaUpdatedAt: updatedAtNum,
-  };
 
   try {
     const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(

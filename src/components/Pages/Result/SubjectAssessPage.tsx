@@ -107,10 +107,18 @@ export const SubjectAssessPage: React.FC = () => {
     'idle'
   );
   const [studentSavedTime, setStudentSavedTime] = useState('');
+  const [modalCellInputs, setModalCellInputs] = useState<Record<string, string>>({});
+  const [studentCellInputs, setStudentCellInputs] = useState<Record<string, string>>({});
   const loadedStudentKeyRef = useRef('');
   const editedStudentIdsRef = useRef<Set<string>>(new Set());
+  const sessionEditedStudentIdsRef = useRef<Set<string>>(new Set());
   const resetModalRequestedRef = useRef(false);
   const editedSubjectIdsRef = useRef<Set<string>>(new Set());
+  const sessionEditedSubjectIdsRef = useRef<Set<string>>(new Set());
+  const modalDirtyRef = useRef(modalDirty);
+  modalDirtyRef.current = modalDirty;
+  const studentDirtyRef = useRef(studentDirty);
+  studentDirtyRef.current = studentDirty;
 
   // Ensure valid class selected for By-Student mode
   useEffect(() => {
@@ -169,6 +177,8 @@ export const SubjectAssessPage: React.FC = () => {
     if (isNewStudent) {
       loadedStudentKeyRef.current = nextKey;
       editedSubjectIdsRef.current.clear();
+      sessionEditedSubjectIdsRef.current.clear();
+      setStudentCellInputs({});
       setStudentDirty(false);
       setStudentAutoSaveStatus('idle');
       setStudentSavedTime('');
@@ -191,11 +201,17 @@ export const SubjectAssessPage: React.FC = () => {
       }
       setStudentDraftScores(next);
     } else {
+      if (studentDirtyRef.current) return;
       setStudentDraftScores((prev) => {
         let changed = false;
         const next = { ...prev };
         for (const subId of selectedStudentClass.subjectIds) {
-          if (editedSubjectIdsRef.current.has(subId)) continue;
+          if (
+            editedSubjectIdsRef.current.has(subId) ||
+            sessionEditedSubjectIdsRef.current.has(subId)
+          ) {
+            continue;
+          }
           const sheet =
             db.scoreSheets[
               makeSheetKey(activeSession, activeTerm, selectedStudentClass.id, subId)
@@ -348,7 +364,9 @@ export const SubjectAssessPage: React.FC = () => {
       }
     }
     setDraftScores(init);
+    setModalCellInputs({});
     editedStudentIdsRef.current.clear();
+    sessionEditedStudentIdsRef.current.clear();
     resetModalRequestedRef.current = false;
     setModalDirty(false);
     setModalAutoSaveStatus('idle');
@@ -359,7 +377,7 @@ export const SubjectAssessPage: React.FC = () => {
 
   // Sync untouched students live if remote updates arrive while score modal is open
   useEffect(() => {
-    if (!inputTarget || resetModalRequestedRef.current) return;
+    if (!inputTarget || resetModalRequestedRef.current || modalDirtyRef.current) return;
     const key = makeSheetKey(activeSession, activeTerm, inputTarget.classId, inputTarget.subjectId);
     const existing = db.scoreSheets[key]?.scores || {};
     const comps = db.scoreSettings[inputTarget.classGroup] || db.scoreSettings.PRIMARY;
@@ -377,7 +395,12 @@ export const SubjectAssessPage: React.FC = () => {
           doesStudentOfferSubject(s, cls, inputTarget.subjectId)
       );
       for (const stu of classStudents) {
-        if (editedStudentIdsRef.current.has(stu.id)) continue;
+        if (
+          editedStudentIdsRef.current.has(stu.id) ||
+          sessionEditedStudentIdsRef.current.has(stu.id)
+        ) {
+          continue;
+        }
         const remoteEntry = existing[stu.id];
         if (hasScoreEntryValue(remoteEntry, comps)) {
           const cur = next[stu.id];
@@ -552,7 +575,7 @@ export const SubjectAssessPage: React.FC = () => {
     if (!inputTarget || !modalDirty || inputTarget.isGenerated) return;
     const timer = window.setTimeout(() => {
       flushModalAutoSave();
-    }, 180);
+    }, 1000);
     return () => window.clearTimeout(timer);
   }, [inputTarget, modalDirty, draftScores, flushModalAutoSave]);
 
@@ -560,14 +583,18 @@ export const SubjectAssessPage: React.FC = () => {
     if (modalDirty) {
       flushModalAutoSave();
     }
+    setModalCellInputs({});
     editedStudentIdsRef.current.clear();
+    sessionEditedStudentIdsRef.current.clear();
     resetModalRequestedRef.current = false;
     setInputTarget(null);
   };
 
   const handleResetScores = () => {
     setDraftScores({});
+    setModalCellInputs({});
     editedStudentIdsRef.current.clear();
+    sessionEditedStudentIdsRef.current.clear();
     resetModalRequestedRef.current = true;
     setModalDirty(true);
     setModalAutoSaveStatus('saving');
@@ -586,7 +613,9 @@ export const SubjectAssessPage: React.FC = () => {
     const editedIds = resetModalRequestedRef.current
       ? undefined
       : Array.from(editedStudentIdsRef.current);
+    setModalCellInputs({});
     editedStudentIdsRef.current.clear();
+    sessionEditedStudentIdsRef.current.clear();
     resetModalRequestedRef.current = false;
     setModalDirty(false);
     setModalAutoSaveStatus('idle');
@@ -818,7 +847,7 @@ export const SubjectAssessPage: React.FC = () => {
     }
     const timer = window.setTimeout(() => {
       flushStudentAutoSave();
-    }, 180);
+    }, 1000);
     return () => window.clearTimeout(timer);
   }, [
     entryMode,
@@ -832,13 +861,9 @@ export const SubjectAssessPage: React.FC = () => {
 
   const latestModalFlushRef = useRef(flushModalAutoSave);
   latestModalFlushRef.current = flushModalAutoSave;
-  const modalDirtyRef = useRef(modalDirty);
-  modalDirtyRef.current = modalDirty;
 
   const latestStudentFlushRef = useRef(flushStudentAutoSave);
   latestStudentFlushRef.current = flushStudentAutoSave;
-  const studentDirtyRef = useRef(studentDirty);
-  studentDirtyRef.current = studentDirty;
 
   useEffect(() => {
     const flushPendingDrafts = () => {
@@ -885,6 +910,7 @@ export const SubjectAssessPage: React.FC = () => {
       }
       payload[sub.id] = studentDraftScores[sub.id] || EMPTY_ENTRY;
     }
+    setStudentCellInputs({});
     editedSubjectIdsRef.current.clear();
     setStudentDirty(false);
     setStudentAutoSaveStatus('saved');
@@ -913,29 +939,97 @@ export const SubjectAssessPage: React.FC = () => {
     ? isClassResultGenerated(db, activeSession, activeTerm, selectedFilterClass.id)
     : false;
 
+  const getCellDisplayValue = (
+    cellKey: string,
+    cellInputs: Record<string, string>,
+    rawEntry: StudentScoreEntry | undefined,
+    hasVal: boolean,
+    compKey: 'ca1' | 'ca2' | 'ca3' | 'exam'
+  ): string | number => {
+    if (Object.prototype.hasOwnProperty.call(cellInputs, cellKey)) {
+      return cellInputs[cellKey];
+    }
+    if (rawEntry && rawEntry[compKey] > 0) return rawEntry[compKey];
+    if (rawEntry && hasVal && rawEntry[compKey] === 0) return 0;
+    return '';
+  };
+
+  const formatCellBuffer = (rawVal: string, max: number): { buffer: string; numeric: number } => {
+    const trimmed = rawVal.trim();
+    if (trimmed === '') {
+      return { buffer: '', numeric: 0 };
+    }
+    const parsed = Number(trimmed);
+    const clamped = Number.isFinite(parsed) ? Math.min(max, Math.max(0, parsed)) : 0;
+    const buffer = Number.isFinite(parsed) && parsed > max ? String(max) : rawVal;
+    return { buffer, numeric: clamped };
+  };
+
+  const updateStudentField = (
+    subjectId: string,
+    key: 'ca1' | 'ca2' | 'ca3' | 'exam',
+    rawVal: string,
+    max: number
+  ) => {
+    const cellKey = `${subjectId}::${key}`;
+    const { buffer, numeric } = formatCellBuffer(rawVal, max);
+    editedSubjectIdsRef.current.add(subjectId);
+    sessionEditedSubjectIdsRef.current.add(subjectId);
+    setStudentCellInputs((prev) => ({ ...prev, [cellKey]: buffer }));
+    setStudentDraftScores((prev) => {
+      const existing = prev[subjectId] || EMPTY_ENTRY;
+      return {
+        ...prev,
+        [subjectId]: {
+          ...existing,
+          [key]: numeric,
+        },
+      };
+    });
+    setStudentDirty(true);
+    setStudentAutoSaveStatus('saving');
+  };
+
+  const clearStudentCellBuffer = (subjectId: string, key: 'ca1' | 'ca2' | 'ca3' | 'exam') => {
+    const cellKey = `${subjectId}::${key}`;
+    setStudentCellInputs((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, cellKey)) return prev;
+      const next = { ...prev };
+      delete next[cellKey];
+      return next;
+    });
+  };
+
   const updateDraftField = (
     studentId: string,
     key: 'ca1' | 'ca2' | 'ca3' | 'exam',
     rawVal: string,
     max: number
   ) => {
+    const cellKey = `${studentId}::${key}`;
+    const { buffer, numeric } = formatCellBuffer(rawVal, max);
     editedStudentIdsRef.current.add(studentId);
+    sessionEditedStudentIdsRef.current.add(studentId);
+    setModalCellInputs((prev) => ({ ...prev, [cellKey]: buffer }));
     setDraftScores((prev) => {
-      const existing = prev[studentId] || { ...EMPTY_ENTRY };
-      if (rawVal === '') {
-        return {
-          ...prev,
-          [studentId]: { ...existing, [key]: 0 },
-        };
-      }
-      const val = Math.min(max, Math.max(0, Number(rawVal) || 0));
+      const existing = prev[studentId] || EMPTY_ENTRY;
       return {
         ...prev,
-        [studentId]: { ...existing, [key]: val },
+        [studentId]: { ...existing, [key]: numeric },
       };
     });
     setModalDirty(true);
     setModalAutoSaveStatus('saving');
+  };
+
+  const clearModalCellBuffer = (studentId: string, key: 'ca1' | 'ca2' | 'ca3' | 'exam') => {
+    const cellKey = `${studentId}::${key}`;
+    setModalCellInputs((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, cellKey)) return prev;
+      const next = { ...prev };
+      delete next[cellKey];
+      return next;
+    });
   };
 
   return (
@@ -1442,33 +1536,23 @@ export const SubjectAssessPage: React.FC = () => {
                                       step="0.5"
                                       disabled={!editable}
                                       placeholder="0"
-                                      value={
-                                        rawEntry && rawEntry[comp.key] > 0
-                                          ? rawEntry[comp.key]
-                                          : rawEntry && hasVal && rawEntry[comp.key] === 0
-                                            ? 0
-                                            : ''
-                                      }
+                                      value={getCellDisplayValue(
+                                        `${sub.id}::${comp.key}`,
+                                        studentCellInputs,
+                                        rawEntry,
+                                        hasVal,
+                                        comp.key
+                                      )}
                                       onFocus={(e) => e.target.select()}
-                                      onChange={(e) => {
-                                        const val =
-                                          e.target.value === ''
-                                            ? 0
-                                            : Math.min(
-                                                comp.max,
-                                                Math.max(0, Number(e.target.value) || 0)
-                                              );
-                                        editedSubjectIdsRef.current.add(sub.id);
-                                        setStudentDraftScores((prev) => ({
-                                          ...prev,
-                                          [sub.id]: {
-                                            ...entry,
-                                            [comp.key]: val,
-                                          },
-                                        }));
-                                        setStudentDirty(true);
-                                        setStudentAutoSaveStatus('saving');
-                                      }}
+                                      onBlur={() => clearStudentCellBuffer(sub.id, comp.key)}
+                                      onChange={(e) =>
+                                        updateStudentField(
+                                          sub.id,
+                                          comp.key,
+                                          e.target.value,
+                                          comp.max
+                                        )
+                                      }
                                       className="w-16 rounded border border-slate-300 px-2 py-1.5 text-center font-mono text-xs font-semibold focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                                     />
                                   </td>
@@ -1580,30 +1664,23 @@ export const SubjectAssessPage: React.FC = () => {
                                     step="0.5"
                                     disabled={!editable}
                                     placeholder="0"
-                                    value={
-                                      rawEntry && rawEntry[comp.key] > 0
-                                        ? rawEntry[comp.key]
-                                        : rawEntry && hasVal && rawEntry[comp.key] === 0
-                                          ? 0
-                                          : ''
-                                    }
+                                    value={getCellDisplayValue(
+                                      `${sub.id}::${comp.key}`,
+                                      studentCellInputs,
+                                      rawEntry,
+                                      hasVal,
+                                      comp.key
+                                    )}
                                     onFocus={(e) => e.target.select()}
-                                    onChange={(e) => {
-                                      const val =
-                                        e.target.value === ''
-                                          ? 0
-                                          : Math.min(
-                                              comp.max,
-                                              Math.max(0, Number(e.target.value) || 0)
-                                            );
-                                      editedSubjectIdsRef.current.add(sub.id);
-                                      setStudentDraftScores((prev) => ({
-                                        ...prev,
-                                        [sub.id]: { ...entry, [comp.key]: val },
-                                      }));
-                                      setStudentDirty(true);
-                                      setStudentAutoSaveStatus('saving');
-                                    }}
+                                    onBlur={() => clearStudentCellBuffer(sub.id, comp.key)}
+                                    onChange={(e) =>
+                                      updateStudentField(
+                                        sub.id,
+                                        comp.key,
+                                        e.target.value,
+                                        comp.max
+                                      )
+                                    }
                                     className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-center font-mono text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
                                   />
                                 </div>
@@ -1848,14 +1925,15 @@ export const SubjectAssessPage: React.FC = () => {
                                       max={comp.max}
                                       step="0.5"
                                       placeholder="0"
-                                      value={
-                                        rawEntry && rawEntry[comp.key] > 0
-                                          ? rawEntry[comp.key]
-                                          : rawEntry && hasVal && rawEntry[comp.key] === 0
-                                            ? 0
-                                            : ''
-                                      }
+                                      value={getCellDisplayValue(
+                                        `${stu.id}::${comp.key}`,
+                                        modalCellInputs,
+                                        rawEntry,
+                                        hasVal,
+                                        comp.key
+                                      )}
                                       onFocus={(e) => e.target.select()}
+                                      onBlur={() => clearModalCellBuffer(stu.id, comp.key)}
                                       onChange={(e) =>
                                         updateDraftField(
                                           stu.id,
@@ -1896,6 +1974,8 @@ export const SubjectAssessPage: React.FC = () => {
                                       inputTarget.subjectId,
                                       false
                                     );
+                                    editedStudentIdsRef.current.add(stu.id);
+                                    sessionEditedStudentIdsRef.current.add(stu.id);
                                     setDraftScores((prev) => {
                                       const next = { ...prev };
                                       delete next[stu.id];
@@ -1985,14 +2065,15 @@ export const SubjectAssessPage: React.FC = () => {
                                     max={comp.max}
                                     step="0.5"
                                     placeholder="0"
-                                    value={
-                                      rawEntry && rawEntry[comp.key] > 0
-                                        ? rawEntry[comp.key]
-                                        : rawEntry && hasVal && rawEntry[comp.key] === 0
-                                          ? 0
-                                          : ''
-                                    }
+                                    value={getCellDisplayValue(
+                                      `${stu.id}::${comp.key}`,
+                                      modalCellInputs,
+                                      rawEntry,
+                                      hasVal,
+                                      comp.key
+                                    )}
                                     onFocus={(e) => e.target.select()}
+                                    onBlur={() => clearModalCellBuffer(stu.id, comp.key)}
                                     onChange={(e) =>
                                       updateDraftField(
                                         stu.id,
@@ -2015,6 +2096,8 @@ export const SubjectAssessPage: React.FC = () => {
                                   inputTarget.subjectId,
                                   false
                                 );
+                                editedStudentIdsRef.current.add(stu.id);
+                                sessionEditedStudentIdsRef.current.add(stu.id);
                                 setDraftScores((prev) => {
                                   const next = { ...prev };
                                   delete next[stu.id];

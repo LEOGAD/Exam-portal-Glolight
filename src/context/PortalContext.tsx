@@ -435,6 +435,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const setDb: React.Dispatch<React.SetStateAction<PortalDatabase>> = useCallback((updater) => {
     isDirtyRef.current = true;
+    if (inFlightPushRef.current) {
+      pendingRepushRef.current = true;
+    }
     retryCountRef.current = 0;
     if (retryTimerRef.current) {
       clearTimeout(retryTimerRef.current);
@@ -478,10 +481,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           let pushedThisRound = false;
 
           const pushViaApiFallback = async (
-            payloadToPush: PortalDatabase,
+            originalCandidate: PortalDatabase,
             expectedVerForApi: number
           ): Promise<{ ok: boolean; conflict?: boolean; nextCandidate?: PortalDatabase }> => {
             try {
+              const plannedVerForApi = Math.max(
+                Date.now(),
+                (expectedVerForApi || 0) + 1,
+                originalCandidate.metaUpdatedAt || 0
+              );
+              registerPushedVersion(plannedVerForApi);
+              const payloadToPush: PortalDatabase = {
+                ...originalCandidate,
+                metaUpdatedAt: plannedVerForApi,
+              };
               const controller = new AbortController();
               const timeout = setTimeout(() => controller.abort(), 12_000);
               const res = await fetch('/api/portal-db', {
@@ -524,11 +537,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 registerPushedVersion(ver);
                 lastSyncedVersionRef.current = ver;
                 const syncedSnapshot: PortalDatabase = {
-                  ...payloadToPush,
+                  ...originalCandidate,
                   metaUpdatedAt: ver,
                 };
                 lastSyncedDbRef.current = syncedSnapshot;
-                if (dbRef.current === payloadToPush) {
+                if (dbRef.current === originalCandidate) {
                   isDirtyRef.current = false;
                   dbRef.current = syncedSnapshot;
                   persistDbToLocalStorage(syncedSnapshot, false);
@@ -705,6 +718,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         do {
           pendingRefreshForceRef.current = false;
           try {
+            if (
+              !currentForce &&
+              (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current)
+            ) {
+              return dbRef.current;
+            }
             const now = Date.now();
             if (!currentForce && now - lastVersionCheckAtRef.current < 250 && lastSyncedVersionRef.current > 0) {
               return dbRef.current;
@@ -796,19 +815,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const localDb = dbRef.current;
             const localHasData = hasCustomPortalData(localDb);
             const localTime = localDb.metaUpdatedAt || 0;
+            const dirtyOrPushing =
+              isDirtyRef.current || Boolean(inFlightPushRef.current) || pendingRepushRef.current;
 
             if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
               const serverDb = hydrateDatabase(data.db);
               const serverHasData = hasCustomPortalData(serverDb);
               const remoteVer = data.updatedAtNum || serverDb.metaUpdatedAt || 0;
 
-              // Ignore older snapshot arriving out-of-order when already synced past it
+              // Ignore older or concurrent background snapshot while an upload is active or local is ahead
+              if (!currentForce && dirtyOrPushing) {
+                continue;
+              }
               if (
                 !currentForce &&
-                !isDirtyRef.current &&
-                lastSyncedVersionRef.current > 0 &&
+                !dirtyOrPushing &&
                 remoteVer > 0 &&
-                remoteVer <= lastSyncedVersionRef.current
+                ((lastSyncedVersionRef.current > 0 && remoteVer <= lastSyncedVersionRef.current) ||
+                  (localTime > 0 && remoteVer < localTime))
               ) {
                 continue;
               }
@@ -831,7 +855,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
               // Local cache is already at exact same version as server and has no unsaved edits
               if (
-                !isDirtyRef.current &&
+                !dirtyOrPushing &&
                 (!localHasData || (remoteVer > 0 && localTime === remoteVer))
               ) {
                 lastSyncedDbRef.current = serverDb;
@@ -842,8 +866,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 continue;
               }
 
-              // Safe merge: if local has pending un-confirmed edits (isDirtyRef), preserve local additions!
-              if (isDirtyRef.current) {
+              // Safe merge: if local has pending un-confirmed edits (isDirtyRef / in-flight push), preserve local edits!
+              if (dirtyOrPushing) {
                 const merged = mergePortalDatabases(
                   lastSyncedDbRef.current,
                   localDb,
@@ -858,6 +882,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 persistDbToLocalStorage(merged, true);
                 setDbRaw(merged);
                 notifySameBrowserTabs(merged.metaUpdatedAt || 0, true);
+                await flushPushToServer();
+                continue;
+              }
+
+              // Do not overwrite newer local data with an older remote snapshot
+              if (localHasData && localTime > remoteVer && remoteVer > 0) {
+                lastSyncedDbRef.current = serverDb;
+                lastSyncedVersionRef.current = remoteVer;
+                isDirtyRef.current = true;
                 await flushPushToServer();
                 continue;
               }
@@ -1236,16 +1269,20 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Refresh latest staff/school DB when returning to browser tab, poll periodically, & flush pending edits on hide/close
   useEffect(() => {
     const onFocus = () => {
-      if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
-        void flushPushToServer();
+      if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
+        if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+          void flushPushToServer();
+        }
       } else {
         void refreshFromServer();
       }
     };
     const onOnline = () => {
       retryCountRef.current = 0;
-      if (isDirtyRef.current && serverReadyRef.current) {
-        void flushPushToServer();
+      if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
+        if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+          void flushPushToServer();
+        }
       } else {
         void refreshFromServer(true);
       }
@@ -1281,8 +1318,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (document.visibilityState === 'hidden') {
         flushNow(false);
       } else if (document.visibilityState === 'visible') {
-        if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
-          void flushPushToServer();
+        if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
+          if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+            void flushPushToServer();
+          }
         } else {
           void refreshFromServer();
         }
@@ -1290,9 +1329,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     const syncInterval = setInterval(() => {
-      if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
-        void flushPushToServer();
-      } else if (document.visibilityState === 'visible' && !inFlightRefreshRef.current) {
+      if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
+        if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+          void flushPushToServer();
+        }
+        return;
+      }
+      if (document.visibilityState === 'visible' && !inFlightRefreshRef.current) {
         void refreshFromServer(false);
       }
     }, 1500);
@@ -1309,7 +1352,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (siblingVer > 0 && siblingVer <= curVer) return;
         const siblingDirty = loadInitialDirtyFlag();
         if (isDirtyRef.current) {
-          const merged = mergePortalDatabases(lastSyncedDbRef.current, dbRef.current, siblingDb, false);
+          const merged = mergePortalDatabases(lastSyncedDbRef.current, dbRef.current, siblingDb, true);
           dbRef.current = merged;
           setDbRaw(merged);
           persistDbToLocalStorage(merged, true);
@@ -1389,6 +1432,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ) {
           return;
         }
+        if (inFlightPushRef.current) {
+          return;
+        }
 
         const serverDb = hydrateDatabase(remoteRaw);
         const localDb = dbRef.current;
@@ -1435,7 +1481,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ) {
           return;
         }
-        void refreshFromServer(true);
+        if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
+          return;
+        }
+        void refreshFromServer(false);
       }
     );
     return unsubscribe;

@@ -3,9 +3,9 @@ import { PortalDatabase } from '../types/portal';
 
 const PORTAL_TABLE = 'portal_state';
 const PORTAL_ROW_ID = 'main';
-const VERSION_TIMEOUT_MS = 3_500;
-const READ_TIMEOUT_MS = 10_000;
-const WRITE_TIMEOUT_MS = 10_000;
+const VERSION_TIMEOUT_MS = 2_500;
+const READ_TIMEOUT_MS = 5_000;
+const WRITE_TIMEOUT_MS = 5_000;
 
 function normalizeSupabaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -92,7 +92,8 @@ function recordClientBackoff(message: string, code?: string) {
     code === '42P01' ||
     code === 'PGRST205' ||
     /permission denied|does not exist|schema cache/i.test(message);
-  clientBackoffUntil = Date.now() + (isPermOrSchema ? 30_000 : 8_000);
+  const isTimeout = /timed out|timeout|upstream|fetch failed/i.test(message);
+  clientBackoffUntil = Date.now() + (isPermOrSchema ? 30_000 : isTimeout ? 15_000 : 8_000);
   clientBackoffMsg = message;
 }
 
@@ -140,11 +141,13 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
           : 0;
     return { ok: true, exists: true, updatedAtNum: num };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Database version check failed.';
+    recordClientBackoff(msg);
     return {
       ok: false,
       exists: false,
       updatedAtNum: 0,
-      error: err instanceof Error ? err.message : 'Database version check failed.',
+      error: msg,
     };
   }
 }
@@ -196,12 +199,14 @@ export async function fetchPortalDbFromSupabase(): Promise<SupabasePortalRecord 
       updatedAtNum,
     };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to load database.';
+    recordClientBackoff(msg);
     return {
       exists: false,
       db: null,
       updatedAt: null,
       updatedAtNum: 0,
-      error: err instanceof Error ? err.message : 'Failed to load database.',
+      error: msg,
     };
   }
 }
@@ -233,6 +238,10 @@ export async function savePortalDbToSupabase(
   };
   const updatedAtIso = new Date().toISOString();
 
+  if (Date.now() < clientBackoffUntil) {
+    return { ok: false, error: clientBackoffMsg || 'Database backoff active.' };
+  }
+
   try {
     if (!forceOverwrite) {
       if (expectedUpdatedAt > 0) {
@@ -252,10 +261,12 @@ export async function savePortalDbToSupabase(
         );
 
         if (updateErr) {
+          recordClientBackoff(updateErr.message, updateErr.code);
           return { ok: false, error: updateErr.message };
         }
 
         if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+          clearClientBackoff();
           return { ok: true, updatedAtNum: nextUpdatedAt };
         }
       }
@@ -289,13 +300,17 @@ export async function savePortalDbToSupabase(
     );
 
     if (upsertErr) {
+      recordClientBackoff(upsertErr.message, upsertErr.code);
       return { ok: false, error: upsertErr.message };
     }
+    clearClientBackoff();
     return { ok: true, updatedAtNum: nextUpdatedAt };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to save to Supabase.';
+    recordClientBackoff(msg);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to save to Supabase.',
+      error: msg,
     };
   }
 }

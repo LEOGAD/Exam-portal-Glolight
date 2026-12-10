@@ -504,7 +504,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 metaUpdatedAt: plannedVerForApi,
               };
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 12_000);
+              const timeout = setTimeout(() => controller.abort(), 15_000);
               const res = await fetch('/api/portal-db', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -1062,9 +1062,14 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         const errMsg = !supabaseSaved ? data.supabase?.error || directError : undefined;
+        const isSetupGuideError =
+          typeof errMsg === 'string' &&
+          /permission denied|does not exist|schema cache|row-level security|42501|42P01|PGRST205/i.test(
+            errMsg
+          );
         if (supabaseSaved) {
           setSupabaseSetupGuide(null);
-        } else if (errMsg) {
+        } else if (isSetupGuideError && errMsg) {
           try {
             const statusRes = await fetch('/api/database-status');
             const statusData = (await statusRes.json()) as {
@@ -1377,7 +1382,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (document.visibilityState === 'visible' && !inFlightRefreshRef.current) {
         void refreshFromServer(false);
       }
-    }, 1500);
+    }, 4500);
 
     const applyLocalSiblingSync = () => {
       try {
@@ -1541,7 +1546,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushTimerRef.current = setTimeout(() => {
       pushTimerRef.current = null;
       void flushPushToServer();
-    }, 0);
+    }, 150);
 
     return () => {
       if (pushTimerRef.current) {

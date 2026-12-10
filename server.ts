@@ -57,6 +57,25 @@ const supabaseServer: SupabaseClient | null =
 
 let supabaseBackoffUntil = 0;
 let lastSupabaseFallbackMsg = '';
+const SUPA_VERSION_TIMEOUT_MS = 2_500;
+const SUPA_READ_TIMEOUT_MS = 4_500;
+const SUPA_WRITE_TIMEOUT_MS = 5_000;
+
+async function withSupaTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function recordSupabaseFallback(message: string, code?: string | null) {
   const isSetupOrPerm =
@@ -64,7 +83,8 @@ function recordSupabaseFallback(message: string, code?: string | null) {
     code === '42P01' ||
     code === 'PGRST205' ||
     /permission denied|does not exist|schema cache/i.test(message);
-  supabaseBackoffUntil = Date.now() + (isSetupOrPerm ? 30_000 : 8_000);
+  const isTimeoutOrUpstream = /timed out|timeout|upstream|fetch failed|econn/i.test(message);
+  supabaseBackoffUntil = Date.now() + (isSetupOrPerm ? 30_000 : isTimeoutOrUpstream ? 15_000 : 8_000);
   if (lastSupabaseFallbackMsg !== message) {
     lastSupabaseFallbackMsg = message;
     console.info(`[server] Using local storage fallback until Supabase ${PORTAL_TABLE} is accessible (${message}).`);
@@ -143,11 +163,15 @@ function writeStoredDb(db: Record<string, unknown>): StoredPayload {
 async function readSupabaseDb(): Promise<StoredPayload | null> {
   if (!supabaseServer || Date.now() < supabaseBackoffUntil) return readStoredDb();
   try {
-    const { data, error } = await supabaseServer
-      .from(PORTAL_TABLE)
-      .select('data, updated_at, updated_at_iso')
-      .eq('id', PORTAL_ROW_ID)
-      .maybeSingle();
+    const { data, error } = await withSupaTimeout(
+      supabaseServer
+        .from(PORTAL_TABLE)
+        .select('data, updated_at, updated_at_iso')
+        .eq('id', PORTAL_ROW_ID)
+        .maybeSingle(),
+      SUPA_READ_TIMEOUT_MS,
+      'Supabase read'
+    );
     if (error) {
       recordSupabaseFallback(error.message, error.code);
       return readStoredDb();
@@ -182,11 +206,15 @@ async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: n
     return stored ? { exists: true, updatedAtNum: stored.updatedAtNum || 0 } : null;
   }
   try {
-    const { data, error } = await supabaseServer
-      .from(PORTAL_TABLE)
-      .select('updated_at')
-      .eq('id', PORTAL_ROW_ID)
-      .maybeSingle();
+    const { data, error } = await withSupaTimeout(
+      supabaseServer
+        .from(PORTAL_TABLE)
+        .select('updated_at')
+        .eq('id', PORTAL_ROW_ID)
+        .maybeSingle(),
+      SUPA_VERSION_TIMEOUT_MS,
+      'Supabase version check'
+    );
     if (error) {
       recordSupabaseFallback(error.message, error.code);
       const stored = readStoredDb();
@@ -203,6 +231,10 @@ async function readSupabaseVersion(): Promise<{ exists: boolean; updatedAtNum: n
         : typeof data.updated_at === 'string'
           ? Number(data.updated_at) || 0
           : 0;
+    const stored = readStoredDb();
+    if (stored && (stored.updatedAtNum || 0) > updatedAtNum) {
+      return { exists: true, updatedAtNum: stored.updatedAtNum || 0 };
+    }
     return { exists: true, updatedAtNum };
   } catch (err) {
     recordSupabaseFallback(err instanceof Error ? err.message : String(err));
@@ -229,24 +261,32 @@ async function writeSupabaseDb(
   forceOverwrite = false
 ): Promise<ServerWriteResult> {
   return enqueueServerWrite(async () => {
-    const current =
+    const stored = readStoredDb();
+    const localVer = stored ? stored.updatedAtNum || 0 : 0;
+    const verInfo =
       supabaseServer && Date.now() >= supabaseBackoffUntil
-        ? await readSupabaseDb()
-        : readStoredDb();
-    const currentVer = current ? current.updatedAtNum || 0 : 0;
+        ? await readSupabaseVersion()
+        : null;
+    const currentVer = Math.max(localVer, verInfo?.updatedAtNum || 0);
 
-    if (!forceOverwrite && current && currentVer > 0) {
+    if (!forceOverwrite && currentVer > 0) {
       if (
         expectedUpdatedAt === undefined ||
         expectedUpdatedAt === 0 ||
         currentVer > expectedUpdatedAt
       ) {
-        return {
-          ok: false,
-          conflict: true,
-          remoteDb: current.db,
-          remoteUpdatedAtNum: currentVer,
-        };
+        const conflictPayload =
+          stored && (stored.updatedAtNum || 0) >= currentVer
+            ? stored
+            : await readSupabaseDb();
+        if (conflictPayload) {
+          return {
+            ok: false,
+            conflict: true,
+            remoteDb: conflictPayload.db,
+            remoteUpdatedAtNum: conflictPayload.updatedAtNum || currentVer,
+          };
+        }
       }
     }
 
@@ -266,6 +306,7 @@ async function writeSupabaseDb(
 
     // Always persist locally first so we never lose user data:
     const localPayload = writeStoredDb(stampedDb);
+    void updatePortalSnapshotCache(localPayload).catch(() => {});
     if (!supabaseServer || Date.now() < supabaseBackoffUntil) {
       return { ok: true, payload: localPayload };
     }
@@ -273,14 +314,18 @@ async function writeSupabaseDb(
     const updatedAtIso = localPayload.updatedAt;
 
     try {
-      const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
-        {
-          id: PORTAL_ROW_ID,
-          data: stampedDb,
-          updated_at: updatedAtNum,
-          updated_at_iso: updatedAtIso,
-        },
-        { onConflict: 'id' }
+      const { error } = await withSupaTimeout(
+        supabaseServer.from(PORTAL_TABLE).upsert(
+          {
+            id: PORTAL_ROW_ID,
+            data: stampedDb,
+            updated_at: updatedAtNum,
+            updated_at_iso: updatedAtIso,
+          },
+          { onConflict: 'id' }
+        ),
+        SUPA_WRITE_TIMEOUT_MS,
+        'Supabase write'
       );
       if (error) {
         recordSupabaseFallback(error.message, error.code);
@@ -520,11 +565,15 @@ async function startServer() {
         ? 'anon'
         : 'none';
     try {
-      const { data, error } = await supabaseServer
-        .from(PORTAL_TABLE)
-        .select('id, data, updated_at, updated_at_iso')
-        .eq('id', PORTAL_ROW_ID)
-        .maybeSingle();
+      const { data, error } = await withSupaTimeout(
+        supabaseServer
+          .from(PORTAL_TABLE)
+          .select('id, updated_at, updated_at_iso')
+          .eq('id', PORTAL_ROW_ID)
+          .maybeSingle(),
+        SUPA_VERSION_TIMEOUT_MS,
+        'Health check'
+      );
       if (error) {
         res.json({
           ok: true,
@@ -586,11 +635,15 @@ NOTIFY pgrst, 'reload schema';`;
 
     if (supabaseServer) {
       try {
-        const { data, error } = await supabaseServer
-          .from(PORTAL_TABLE)
-          .select('id, updated_at_iso')
-          .eq('id', PORTAL_ROW_ID)
-          .maybeSingle();
+        const { data, error } = await withSupaTimeout(
+          supabaseServer
+            .from(PORTAL_TABLE)
+            .select('id, updated_at_iso')
+            .eq('id', PORTAL_ROW_ID)
+            .maybeSingle(),
+          SUPA_VERSION_TIMEOUT_MS,
+          'Database status check'
+        );
 
         if (error) {
           errorMsg = error.message;
@@ -648,32 +701,63 @@ NOTIFY pgrst, 'reload schema';`;
       let supaVer = 0;
       let supabaseError: string | null = null;
 
-      if (supabaseServer) {
+      if (supabaseServer && Date.now() >= supabaseBackoffUntil) {
         try {
-          const { data, error } = await supabaseServer
-            .from(PORTAL_TABLE)
-            .select('data, updated_at, updated_at_iso')
-            .eq('id', PORTAL_ROW_ID)
-            .maybeSingle();
+          const { data: verRow, error: verErr } = await withSupaTimeout(
+            supabaseServer
+              .from(PORTAL_TABLE)
+              .select('updated_at')
+              .eq('id', PORTAL_ROW_ID)
+              .maybeSingle(),
+            SUPA_VERSION_TIMEOUT_MS,
+            'Supabase version check'
+          );
 
-          if (error) {
-            supabaseError = error.message;
+          if (verErr) {
+            supabaseError = verErr.message;
+            recordSupabaseFallback(verErr.message, verErr.code);
           } else {
             clearSupabaseFallback();
-            if (data && data.data && typeof data.data === 'object') {
-              supaDb = data.data as Record<string, unknown>;
-              supaVer =
-                typeof data.updated_at === 'number'
-                  ? data.updated_at
-                  : typeof data.updated_at === 'string'
-                    ? Number(data.updated_at) || 0
-                    : typeof supaDb.metaUpdatedAt === 'number'
-                      ? supaDb.metaUpdatedAt
-                      : 0;
+            const remoteNum = verRow
+              ? typeof verRow.updated_at === 'number'
+                ? verRow.updated_at
+                : typeof verRow.updated_at === 'string'
+                  ? Number(verRow.updated_at) || 0
+                  : 0
+              : 0;
+
+            if (remoteNum > 0 && stored && localVer >= remoteNum) {
+              supaDb = stored.db;
+              supaVer = localVer;
+            } else if (remoteNum > 0) {
+              const { data, error } = await withSupaTimeout(
+                supabaseServer
+                  .from(PORTAL_TABLE)
+                  .select('data, updated_at, updated_at_iso')
+                  .eq('id', PORTAL_ROW_ID)
+                  .maybeSingle(),
+                SUPA_READ_TIMEOUT_MS,
+                'Supabase read'
+              );
+              if (error) {
+                supabaseError = error.message;
+                recordSupabaseFallback(error.message, error.code);
+              } else if (data && data.data && typeof data.data === 'object') {
+                supaDb = data.data as Record<string, unknown>;
+                supaVer =
+                  typeof data.updated_at === 'number'
+                    ? data.updated_at
+                    : typeof data.updated_at === 'string'
+                      ? Number(data.updated_at) || 0
+                      : typeof supaDb.metaUpdatedAt === 'number'
+                        ? supaDb.metaUpdatedAt
+                        : 0;
+              }
             }
           }
         } catch (err) {
           supabaseError = err instanceof Error ? err.message : String(err);
+          recordSupabaseFallback(supabaseError);
         }
       }
 
@@ -738,25 +822,31 @@ NOTIFY pgrst, 'reload schema';`;
       }
 
       let supabaseSaved = false;
-      if (supabaseServer && !supabaseError) {
+      if (supabaseServer && !supabaseError && Date.now() >= supabaseBackoffUntil) {
         try {
-          const { error } = await supabaseServer.from(PORTAL_TABLE).upsert(
-            {
-              id: PORTAL_ROW_ID,
-              data: stampedWinner,
-              updated_at: finalVer,
-              updated_at_iso: savedLocal?.updatedAt || new Date().toISOString(),
-            },
-            { onConflict: 'id' }
+          const { error } = await withSupaTimeout(
+            supabaseServer.from(PORTAL_TABLE).upsert(
+              {
+                id: PORTAL_ROW_ID,
+                data: stampedWinner,
+                updated_at: finalVer,
+                updated_at_iso: savedLocal?.updatedAt || new Date().toISOString(),
+              },
+              { onConflict: 'id' }
+            ),
+            SUPA_WRITE_TIMEOUT_MS,
+            'Supabase sync write'
           );
           if (error) {
             supabaseError = error.message;
+            recordSupabaseFallback(error.message, error.code);
           } else {
             clearSupabaseFallback();
             supabaseSaved = true;
           }
         } catch (err) {
           supabaseError = err instanceof Error ? err.message : String(err);
+          recordSupabaseFallback(supabaseError);
         }
       }
 
@@ -823,6 +913,14 @@ NOTIFY pgrst, 'reload schema';`;
         ) {
           sendPrebuiltJson(req, res, cachedPortalSnapshot);
           return;
+        }
+        if (ver?.exists && ver.updatedAtNum > 0) {
+          const localDisk = readStoredDb();
+          if (localDisk && (localDisk.updatedAtNum || 0) >= ver.updatedAtNum) {
+            const snapshot = await updatePortalSnapshotCache(localDisk);
+            sendPrebuiltJson(req, res, snapshot);
+            return;
+          }
         }
       }
 
@@ -979,32 +1077,56 @@ NOTIFY pgrst, 'reload schema';`;
       try {
         const stored = readStoredDb();
         const localVer = stored ? stored.updatedAtNum || 0 : 0;
-        const { data, error } = await supabaseServer
-          .from(PORTAL_TABLE)
-          .select('data, updated_at')
-          .eq('id', PORTAL_ROW_ID)
-          .maybeSingle();
+        const { data: verRow, error: verErr } = await withSupaTimeout(
+          supabaseServer
+            .from(PORTAL_TABLE)
+            .select('updated_at')
+            .eq('id', PORTAL_ROW_ID)
+            .maybeSingle(),
+          SUPA_VERSION_TIMEOUT_MS,
+          'Reconcile version check'
+        );
 
-        if (error) {
-          recordSupabaseFallback(error.message, error.code);
+        if (verErr) {
+          recordSupabaseFallback(verErr.message, verErr.code);
           return;
         }
         clearSupabaseFallback();
-        if (data && data.data && typeof data.data === 'object') {
-          const supaDb = data.data as Record<string, unknown>;
-          const supaVer =
-            typeof data.updated_at === 'number'
-              ? data.updated_at
-              : typeof data.updated_at === 'string'
-                ? Number(data.updated_at) || 0
-                : typeof supaDb.metaUpdatedAt === 'number'
-                  ? supaDb.metaUpdatedAt
-                  : 0;
-          if (!stored || supaVer > localVer) {
-            const saved = writeStoredDb({ ...supaDb, metaUpdatedAt: supaVer || Date.now() });
-            void updatePortalSnapshotCache(saved).catch(() => {});
-          } else if (stored && localVer > supaVer) {
-            await supabaseServer.from(PORTAL_TABLE).upsert(
+
+        if (!verRow) {
+          if (stored) {
+            const ver = localVer || Date.now();
+            await withSupaTimeout(
+              supabaseServer.from(PORTAL_TABLE).upsert(
+                {
+                  id: PORTAL_ROW_ID,
+                  data: stored.db,
+                  updated_at: ver,
+                  updated_at_iso: new Date().toISOString(),
+                },
+                { onConflict: 'id' }
+              ),
+              SUPA_WRITE_TIMEOUT_MS,
+              'Reconcile seed upsert'
+            );
+          }
+          return;
+        }
+
+        const supaVer =
+          typeof verRow.updated_at === 'number'
+            ? verRow.updated_at
+            : typeof verRow.updated_at === 'string'
+              ? Number(verRow.updated_at) || 0
+              : 0;
+
+        if (stored && localVer === supaVer) {
+          return;
+        }
+
+        if (stored && localVer > supaVer) {
+          const { error: upErr } = await withSupaTimeout(
+            supabaseServer.from(PORTAL_TABLE).upsert(
               {
                 id: PORTAL_ROW_ID,
                 data: stored.db,
@@ -1012,22 +1134,46 @@ NOTIFY pgrst, 'reload schema';`;
                 updated_at_iso: new Date().toISOString(),
               },
               { onConflict: 'id' }
-            );
-          }
-        } else if (!data && stored) {
-          const ver = localVer || Date.now();
-          await supabaseServer.from(PORTAL_TABLE).upsert(
-            {
-              id: PORTAL_ROW_ID,
-              data: stored.db,
-              updated_at: ver,
-              updated_at_iso: new Date().toISOString(),
-            },
-            { onConflict: 'id' }
+            ),
+            SUPA_WRITE_TIMEOUT_MS,
+            'Reconcile push upsert'
           );
+          if (upErr) {
+            recordSupabaseFallback(upErr.message, upErr.code);
+          }
+          return;
         }
-      } catch {
-        // Ignore transient errors during background reconciliation
+
+        if (!stored || supaVer > localVer) {
+          const { data, error } = await withSupaTimeout(
+            supabaseServer
+              .from(PORTAL_TABLE)
+              .select('data, updated_at')
+              .eq('id', PORTAL_ROW_ID)
+              .maybeSingle(),
+            SUPA_READ_TIMEOUT_MS,
+            'Reconcile full read'
+          );
+          if (error) {
+            recordSupabaseFallback(error.message, error.code);
+            return;
+          }
+          if (data && data.data && typeof data.data === 'object') {
+            const supaDb = data.data as Record<string, unknown>;
+            const fetchedVer =
+              typeof data.updated_at === 'number'
+                ? data.updated_at
+                : typeof data.updated_at === 'string'
+                  ? Number(data.updated_at) || 0
+                  : typeof supaDb.metaUpdatedAt === 'number'
+                    ? supaDb.metaUpdatedAt
+                    : 0;
+            const saved = writeStoredDb({ ...supaDb, metaUpdatedAt: fetchedVer || Date.now() });
+            void updatePortalSnapshotCache(saved).catch(() => {});
+          }
+        }
+      } catch (err) {
+        recordSupabaseFallback(err instanceof Error ? err.message : String(err));
       }
     });
   };
@@ -1036,7 +1182,7 @@ NOTIFY pgrst, 'reload schema';`;
     void backgroundReconcileServerAndSupabase();
     setInterval(() => {
       void backgroundReconcileServerAndSupabase();
-    }, 60_000);
+    }, 20_000);
   }
 
   app.listen(PORT, '0.0.0.0', () => {

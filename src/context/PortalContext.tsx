@@ -411,6 +411,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const pendingRefreshForceRef = useRef<boolean>(false);
   const lastVersionCheckAtRef = useRef<number>(0);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fastPushRef = useRef<boolean>(false);
+  const lastBeaconVerRef = useRef<number>(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef<number>(0);
   const mediaCleanupDoneRef = useRef<boolean>(false);
@@ -477,6 +479,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return inFlightPushRef.current;
     }
 
+    fastPushRef.current = false;
     const run = (async (): Promise<boolean> => {
       let lastSuccess = true;
       let lastErrorMessage = '';
@@ -504,7 +507,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 metaUpdatedAt: plannedVerForApi,
               };
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 15_000);
+              const timeout = setTimeout(() => controller.abort(), 20_000);
               const res = await fetch('/api/portal-db', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -697,8 +700,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (!lastSuccess && isDirtyRef.current) {
-        const delays = [1500, 3000, 6000, 12000];
-        const delay = delays[Math.min(retryCountRef.current, delays.length - 1)] ?? 12000;
+        const delays = [4_000, 10_000, 25_000, 45_000];
+        const delay = delays[Math.min(retryCountRef.current, delays.length - 1)] ?? 45_000;
         if (retryCountRef.current === 3 && lastErrorMessage) {
           showToastRef.current(
             `Database sync delayed (${lastErrorMessage}). Changes are saved locally and will keep retrying automatically.`,
@@ -745,7 +748,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               return dbRef.current;
             }
             const now = Date.now();
-            if (!currentForce && now - lastVersionCheckAtRef.current < 250 && lastSyncedVersionRef.current > 0) {
+            if (!currentForce && now - lastVersionCheckAtRef.current < 3_000 && lastSyncedVersionRef.current > 0) {
               return dbRef.current;
             }
             lastVersionCheckAtRef.current = now;
@@ -772,7 +775,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             } | null> => {
               try {
                 const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 10_000);
+                const timeout = setTimeout(() => controller.abort(), 15_000);
                 const res = await fetch('/api/portal-db', { signal: controller.signal });
                 clearTimeout(timeout);
                 if (!res.ok) return null;
@@ -964,57 +967,97 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let directError: string | undefined;
 
       let remoteVerForDirect = 0;
+      let directSavedVer = 0;
       if (directSupabaseConfigured) {
-        const remoteRes = await fetchPortalDbFromSupabase();
-        if (remoteRes?.error) {
-          directError = remoteRes.error;
-        } else if (
-          remoteRes?.exists &&
-          remoteRes.db &&
-          remoteRes.db.schoolInfo &&
-          Array.isArray(remoteRes.db.classes)
-        ) {
-          remoteVerForDirect = remoteRes.updatedAtNum || 0;
-          const serverDb = hydrateDatabase(remoteRes.db);
-          currentCandidate = mergePortalDatabases(
-            lastSyncedDbRef.current,
-            currentCandidate,
-            serverDb,
-            true
-          );
-        }
-        if (!directError) {
-          const saveRes = await savePortalDbToSupabase(
-            currentCandidate,
-            remoteVerForDirect,
-            undefined,
-            remoteVerForDirect === 0
-          );
-          if (saveRes.ok && saveRes.updatedAtNum) {
+        const verRes = await fetchPortalVersionFromSupabase(true);
+        if (verRes && !verRes.ok) {
+          directError = verRes.error || 'Unable to reach online database.';
+        } else if (verRes?.ok) {
+          remoteVerForDirect = verRes.exists ? verRes.updatedAtNum || 0 : 0;
+          const needPull =
+            verRes.exists &&
+            (lastSyncedVersionRef.current === 0 ||
+              remoteVerForDirect === 0 ||
+              remoteVerForDirect > lastSyncedVersionRef.current);
+
+          if (needPull) {
+            const remoteRes = await fetchPortalDbFromSupabase(true);
+            if (remoteRes?.error) {
+              directError = remoteRes.error;
+            } else if (
+              remoteRes?.exists &&
+              remoteRes.db &&
+              remoteRes.db.schoolInfo &&
+              Array.isArray(remoteRes.db.classes)
+            ) {
+              remoteVerForDirect = remoteRes.updatedAtNum || remoteVerForDirect;
+              const serverDb = hydrateDatabase(remoteRes.db);
+              currentCandidate = mergePortalDatabases(
+                lastSyncedDbRef.current,
+                currentCandidate,
+                serverDb,
+                true
+              );
+            }
+          }
+
+          const needPush =
+            !directError &&
+            (isDirtyRef.current ||
+              needPull ||
+              remoteVerForDirect === 0 ||
+              (currentCandidate.metaUpdatedAt || 0) > remoteVerForDirect);
+
+          if (!directError && !needPush && remoteVerForDirect > 0) {
             directSupabaseSaved = true;
-            currentCandidate = { ...currentCandidate, metaUpdatedAt: saveRes.updatedAtNum };
-            registerPushedVersion(saveRes.updatedAtNum);
-            void broadcastPortalSync(saveRes.updatedAtNum);
-          } else if (saveRes.conflict && saveRes.remoteDb) {
-            const latestServerDb = hydrateDatabase(saveRes.remoteDb);
-            const mergedAfterConflict = mergePortalDatabases(
-              lastSyncedDbRef.current,
+            directSavedVer = remoteVerForDirect;
+          } else if (!directError && needPush) {
+            const saveRes = await savePortalDbToSupabase(
               currentCandidate,
-              latestServerDb,
+              remoteVerForDirect,
+              undefined,
+              remoteVerForDirect === 0,
               true
             );
-            currentCandidate = mergedAfterConflict;
-          } else if (saveRes.error) {
-            directError = saveRes.error;
+            if (saveRes.ok && saveRes.updatedAtNum) {
+              directSupabaseSaved = true;
+              directSavedVer = saveRes.updatedAtNum;
+              currentCandidate = { ...currentCandidate, metaUpdatedAt: saveRes.updatedAtNum };
+              registerPushedVersion(saveRes.updatedAtNum);
+              void broadcastPortalSync(saveRes.updatedAtNum);
+            } else if (saveRes.conflict && saveRes.remoteDb) {
+              const latestServerDb = hydrateDatabase(saveRes.remoteDb);
+              const mergedAfterConflict = mergePortalDatabases(
+                lastSyncedDbRef.current,
+                currentCandidate,
+                latestServerDb,
+                true
+              );
+              currentCandidate = mergedAfterConflict;
+            } else if (saveRes.error) {
+              directError = saveRes.error;
+            }
           }
         }
       }
 
-      const res = await fetch('/api/portal-db/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ db: currentCandidate }),
-      });
+      const syncController = new AbortController();
+      const syncTimeout = setTimeout(() => syncController.abort(), 25_000);
+      let res: Response;
+      try {
+        res = await fetch('/api/portal-db/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            db: currentCandidate,
+            skipSupabasePush: directSupabaseSaved,
+            supabaseSavedVer: directSavedVer,
+          }),
+          signal: syncController.signal,
+        });
+      } finally {
+        clearTimeout(syncTimeout);
+      }
 
       if (res.ok) {
         const data = (await res.json()) as {
@@ -1132,13 +1175,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const current = dbRef.current;
     const hasBloatedPassports = current.students.some(
-      (s) => s.passportUrl && s.passportUrl.length > 3_500
+      (s) => s.passportUrl && s.passportUrl.length > 14_000
     );
     const hasBloatedLogo = Boolean(
-      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 9_000
+      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 18_000
     );
     const hasBloatedStamp = Boolean(
-      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 9_000
+      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 18_000
     );
 
     if (!hasBloatedPassports && !hasBloatedLogo && !hasBloatedStamp) return;
@@ -1147,14 +1190,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextStudents = hasBloatedPassports
         ? await Promise.all(
             current.students.map(async (s) =>
-              s.passportUrl && s.passportUrl.length > 3_500
+              s.passportUrl && s.passportUrl.length > 14_000
                 ? {
                     ...s,
                     passportUrl: await shrinkOversizedDataUrl(
                       s.passportUrl,
-                      96,
-                      3_200,
-                      'image/jpeg'
+                      180,
+                      10_000,
+                      'image/jpeg',
+                      'passport'
                     ),
                   }
                 : s
@@ -1164,11 +1208,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const nextLogo =
         hasBloatedLogo && current.schoolInfo.logoUrl
-          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 140, 8_000, 'image/png')
+          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 180, 14_000, 'image/png')
           : current.schoolInfo.logoUrl || '';
       const nextStamp =
         hasBloatedStamp && current.schoolInfo.stampUrl
-          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 160, 8_000, 'image/jpeg')
+          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 200, 14_000, 'image/jpeg')
           : current.schoolInfo.stampUrl || '';
 
       setDb((prev) => {
@@ -1177,19 +1221,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...prev,
           students: prev.students.map((s) => {
             const shrunk = passportMap.get(s.id);
-            return shrunk && s.passportUrl.length > 3_500 && shrunk.length < s.passportUrl.length
+            return shrunk && s.passportUrl.length > 14_000 && shrunk.length < s.passportUrl.length
               ? { ...s, passportUrl: shrunk }
               : s;
           }),
           schoolInfo: {
             ...prev.schoolInfo,
             logoUrl:
-              (prev.schoolInfo.logoUrl?.length || 0) > 9_000 &&
+              (prev.schoolInfo.logoUrl?.length || 0) > 18_000 &&
               nextLogo.length < (prev.schoolInfo.logoUrl?.length || 0)
                 ? nextLogo
                 : prev.schoolInfo.logoUrl,
             stampUrl:
-              (prev.schoolInfo.stampUrl?.length || 0) > 9_000 &&
+              (prev.schoolInfo.stampUrl?.length || 0) > 18_000 &&
               nextStamp.length < (prev.schoolInfo.stampUrl?.length || 0)
                 ? nextStamp
                 : prev.schoolInfo.stampUrl,
@@ -1334,11 +1378,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const flushNow = (useBeacon = false) => {
       persistDbToLocalStorage(dbRef.current, isDirtyRef.current ? true : undefined);
       if (isDirtyRef.current) {
+        const currentVer = dbRef.current.metaUpdatedAt || 0;
+        if (currentVer > 0 && lastBeaconVerRef.current === currentVer && inFlightPushRef.current) {
+          return;
+        }
         if (
           useBeacon &&
+          currentVer !== lastBeaconVerRef.current &&
           typeof navigator !== 'undefined' &&
           typeof navigator.sendBeacon === 'function'
         ) {
+          lastBeaconVerRef.current = currentVer;
           try {
             const payload = JSON.stringify({
               db: dbRef.current,
@@ -1352,7 +1402,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             // Ignore beacon serialization errors and fall back to async push
           }
         }
-        if (serverReadyRef.current) {
+        if (serverReadyRef.current && !inFlightPushRef.current) {
+          lastBeaconVerRef.current = currentVer;
           void flushPushToServer();
         }
       }
@@ -1363,7 +1414,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         flushNow(false);
       } else if (document.visibilityState === 'visible') {
         if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
-          if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+          if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current && !retryTimerRef.current) {
             void flushPushToServer();
           }
         } else {
@@ -1374,7 +1425,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const syncInterval = setInterval(() => {
       if (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current) {
-        if (isDirtyRef.current && serverReadyRef.current && !inFlightPushRef.current) {
+        if (
+          isDirtyRef.current &&
+          serverReadyRef.current &&
+          !inFlightPushRef.current &&
+          !pushTimerRef.current &&
+          !retryTimerRef.current
+        ) {
           void flushPushToServer();
         }
         return;
@@ -1382,7 +1439,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (document.visibilityState === 'visible' && !inFlightRefreshRef.current) {
         void refreshFromServer(false);
       }
-    }, 4500);
+    }, 15_000);
 
     const applyLocalSiblingSync = () => {
       try {
@@ -1534,7 +1591,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return unsubscribe;
   }, [flushPushToServer, refreshFromServer]);
 
-  // Serialized server sync right after local edits occur (localStorage is already written synchronously in setDb)
+  // Batched server sync after local edits occur (localStorage is already written synchronously in setDb)
   useEffect(() => {
     if (!serverReadyRef.current || !isDirtyRef.current) {
       return;
@@ -1543,10 +1600,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (pushTimerRef.current) {
       clearTimeout(pushTimerRef.current);
     }
+    const debounceMs = fastPushRef.current ? 300 : 3_000;
     pushTimerRef.current = setTimeout(() => {
       pushTimerRef.current = null;
       void flushPushToServer();
-    }, 150);
+    }, debounceMs);
 
     return () => {
       if (pushTimerRef.current) {
@@ -2695,6 +2753,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return { ok: false, error: reason };
     }
     const key = makeClassTermKey(sessionName, term, classId);
+    fastPushRef.current = true;
     setDb((prev) => {
       const prevEntry = prev.generatedResults[key];
       const nextRev = (prevEntry?.rev || 0) + 1;
@@ -2721,6 +2780,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const unpublishClassResult = (sessionName: string, term: TermName, classId: string) => {
     const key = makeClassTermKey(sessionName, term, classId);
+    fastPushRef.current = true;
     setDb((prev) => {
       const prevEntry = prev.generatedResults[key];
       const nextRev = (prevEntry?.rev || 0) + 1;

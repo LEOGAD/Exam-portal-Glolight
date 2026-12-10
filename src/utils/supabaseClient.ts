@@ -3,9 +3,9 @@ import { PortalDatabase } from '../types/portal';
 
 const PORTAL_TABLE = 'portal_state';
 const PORTAL_ROW_ID = 'main';
-const VERSION_TIMEOUT_MS = 2_500;
-const READ_TIMEOUT_MS = 5_000;
-const WRITE_TIMEOUT_MS = 5_000;
+const VERSION_TIMEOUT_MS = 5_000;
+const READ_TIMEOUT_MS = 12_000;
+const WRITE_TIMEOUT_MS = 12_000;
 
 function normalizeSupabaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -93,7 +93,7 @@ function recordClientBackoff(message: string, code?: string) {
     code === 'PGRST205' ||
     /permission denied|does not exist|schema cache/i.test(message);
   const isTimeout = /timed out|timeout|upstream|fetch failed/i.test(message);
-  clientBackoffUntil = Date.now() + (isPermOrSchema ? 30_000 : isTimeout ? 15_000 : 8_000);
+  clientBackoffUntil = Date.now() + (isPermOrSchema ? 25_000 : isTimeout ? 6_000 : 5_000);
   clientBackoffMsg = message;
 }
 
@@ -102,7 +102,7 @@ function clearClientBackoff() {
   clientBackoffMsg = '';
 }
 
-export async function fetchPortalVersionFromSupabase(): Promise<{
+export async function fetchPortalVersionFromSupabase(ignoreBackoff = false): Promise<{
   ok: boolean;
   exists: boolean;
   updatedAtNum: number;
@@ -110,7 +110,7 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
 } | null> {
   const sb = getSupabaseClient();
   if (!sb) return null;
-  if (Date.now() < clientBackoffUntil) {
+  if (!ignoreBackoff && Date.now() < clientBackoffUntil) {
     return { ok: false, exists: false, updatedAtNum: 0, error: clientBackoffMsg };
   }
 
@@ -152,10 +152,12 @@ export async function fetchPortalVersionFromSupabase(): Promise<{
   }
 }
 
-export async function fetchPortalDbFromSupabase(): Promise<SupabasePortalRecord | null> {
+export async function fetchPortalDbFromSupabase(
+  ignoreBackoff = false
+): Promise<SupabasePortalRecord | null> {
   const sb = getSupabaseClient();
   if (!sb) return null;
-  if (Date.now() < clientBackoffUntil) {
+  if (!ignoreBackoff && Date.now() < clientBackoffUntil) {
     return { exists: false, db: null, updatedAt: null, updatedAtNum: 0, error: clientBackoffMsg };
   }
 
@@ -224,7 +226,8 @@ export async function savePortalDbToSupabase(
   portalDb: PortalDatabase,
   expectedUpdatedAt: number,
   forcedNextVersion?: number,
-  forceOverwrite = false
+  forceOverwrite = false,
+  ignoreBackoff = false
 ): Promise<SupabaseWriteResult> {
   const sb = getSupabaseClient();
   if (!sb) return { ok: false, error: 'Supabase client is not configured.' };
@@ -238,7 +241,7 @@ export async function savePortalDbToSupabase(
   };
   const updatedAtIso = new Date().toISOString();
 
-  if (Date.now() < clientBackoffUntil) {
+  if (!ignoreBackoff && Date.now() < clientBackoffUntil) {
     return { ok: false, error: clientBackoffMsg || 'Database backoff active.' };
   }
 

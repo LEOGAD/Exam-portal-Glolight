@@ -508,14 +508,14 @@ export const SchoolHeadSettingPage: React.FC = () => {
   const handleStampUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readResizedImageDataUrl(file, 160, 'image/jpeg', 8_000);
+    const dataUrl = await readResizedImageDataUrl(file, 200, 'image/jpeg', 12_000);
     if (dataUrl) updateSchoolInfo({ stampUrl: dataUrl });
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readResizedImageDataUrl(file, 140, 'image/png', 8_000);
+    const dataUrl = await readResizedImageDataUrl(file, 180, 'image/png', 12_000);
     if (dataUrl) updateSchoolInfo({ logoUrl: dataUrl });
   };
 

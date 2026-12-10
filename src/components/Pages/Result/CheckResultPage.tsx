@@ -323,7 +323,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
               <img
                 src={stu.passportUrl}
                 alt={studentResult.fullName}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover object-[50%_15%]"
               />
             ) : (
               `${stu.lastName.slice(0, 1)}${stu.firstName.slice(0, 1)}`
@@ -1192,7 +1192,7 @@ export const TranscriptPage: React.FC = () => {
                   <img
                     src={student.passportUrl}
                     alt={getStudentFullName(student)}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover object-[50%_15%]"
                   />
                 ) : (
                   `${student.lastName.slice(0, 1)}${student.firstName.slice(0, 1)}`

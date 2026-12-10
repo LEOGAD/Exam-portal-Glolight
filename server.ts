@@ -57,9 +57,9 @@ const supabaseServer: SupabaseClient | null =
 
 let supabaseBackoffUntil = 0;
 let lastSupabaseFallbackMsg = '';
-const SUPA_VERSION_TIMEOUT_MS = 2_500;
-const SUPA_READ_TIMEOUT_MS = 4_500;
-const SUPA_WRITE_TIMEOUT_MS = 5_000;
+const SUPA_VERSION_TIMEOUT_MS = 4_500;
+const SUPA_READ_TIMEOUT_MS = 10_000;
+const SUPA_WRITE_TIMEOUT_MS = 12_000;
 
 async function withSupaTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -84,7 +84,7 @@ function recordSupabaseFallback(message: string, code?: string | null) {
     code === 'PGRST205' ||
     /permission denied|does not exist|schema cache/i.test(message);
   const isTimeoutOrUpstream = /timed out|timeout|upstream|fetch failed|econn/i.test(message);
-  supabaseBackoffUntil = Date.now() + (isSetupOrPerm ? 30_000 : isTimeoutOrUpstream ? 15_000 : 8_000);
+  supabaseBackoffUntil = Date.now() + (isSetupOrPerm ? 25_000 : isTimeoutOrUpstream ? 6_000 : 5_000);
   if (lastSupabaseFallbackMsg !== message) {
     lastSupabaseFallbackMsg = message;
     console.info(`[server] Using local storage fallback until Supabase ${PORTAL_TABLE} is accessible (${message}).`);
@@ -681,7 +681,16 @@ NOTIFY pgrst, 'reload schema';`;
 
   app.post('/api/portal-db/sync', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    const body = req.body as { db?: Record<string, unknown> } | null;
+    const body = req.body as {
+      db?: Record<string, unknown>;
+      skipSupabasePush?: boolean;
+      supabaseSavedVer?: number;
+    } | null;
+    const skipSupabasePush = Boolean(body?.skipSupabasePush);
+    const supabaseSavedVer =
+      typeof body?.supabaseSavedVer === 'number' && Number.isFinite(body.supabaseSavedVer)
+        ? body.supabaseSavedVer
+        : 0;
     const clientDb =
       body?.db && typeof body.db === 'object' && body.db.schoolInfo && Array.isArray(body.db.classes)
         ? body.db
@@ -697,11 +706,39 @@ NOTIFY pgrst, 'reload schema';`;
       const stored = readStoredDb();
       const localVer = stored ? stored.updatedAtNum || 0 : 0;
 
+      if (skipSupabasePush && clientDb && supabaseSavedVer > 0 && supabaseSavedVer >= localVer) {
+        const stamped = {
+          ...clientDb,
+          metaUpdatedAt: supabaseSavedVer,
+        };
+        let savedLocal: StoredPayload | null = null;
+        try {
+          savedLocal = writeStoredDb(stamped);
+          void updatePortalSnapshotCache(savedLocal).catch(() => {});
+        } catch {
+          // Ignore local write errors
+        }
+        return {
+          ok: true,
+          exists: true,
+          db: stamped,
+          source: 'supabase',
+          updatedAt: savedLocal?.updatedAt || new Date().toISOString(),
+          updatedAtNum: supabaseSavedVer,
+          supabase: {
+            configured: Boolean(supabaseServer),
+            saved: true,
+            error: null,
+          },
+        };
+      }
+
       let supaDb: Record<string, unknown> | null = null;
       let supaVer = 0;
       let supabaseError: string | null = null;
 
-      if (supabaseServer && Date.now() >= supabaseBackoffUntil) {
+      if (supabaseServer) {
+        clearSupabaseFallback();
         try {
           const { data: verRow, error: verErr } = await withSupaTimeout(
             supabaseServer
@@ -822,7 +859,7 @@ NOTIFY pgrst, 'reload schema';`;
       }
 
       let supabaseSaved = false;
-      if (supabaseServer && !supabaseError && Date.now() >= supabaseBackoffUntil) {
+      if (supabaseServer && !supabaseError) {
         try {
           const { error } = await withSupaTimeout(
             supabaseServer.from(PORTAL_TABLE).upsert(
@@ -1182,7 +1219,7 @@ NOTIFY pgrst, 'reload schema';`;
     void backgroundReconcileServerAndSupabase();
     setInterval(() => {
       void backgroundReconcileServerAndSupabase();
-    }, 20_000);
+    }, 60_000);
   }
 
   app.listen(PORT, '0.0.0.0', () => {

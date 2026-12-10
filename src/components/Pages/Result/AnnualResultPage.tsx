@@ -172,7 +172,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
               <img
                 src={stu.passportUrl}
                 alt={studentResult.fullName}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover object-[50%_15%]"
               />
             ) : (
               `${stu.lastName.slice(0, 1)}${stu.firstName.slice(0, 1)}`

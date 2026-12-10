@@ -465,7 +465,7 @@ export const CustomPrintPage: React.FC = () => {
                       <img
                         src={stu.passportUrl}
                         alt={getStudentFullName(stu)}
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover object-[50%_15%]"
                       />
                     ) : (
                       stu.lastName.slice(0, 2)
@@ -588,9 +588,9 @@ export const SettingsPage: React.FC = () => {
     if (!file) return;
     const dataUrl = await readResizedImageDataUrl(
       file,
-      field === 'logoUrl' ? 140 : 160,
+      field === 'logoUrl' ? 180 : 200,
       field === 'logoUrl' ? 'image/png' : 'image/jpeg',
-      8_000
+      12_000
     );
     if (!dataUrl) return;
     setter(dataUrl);

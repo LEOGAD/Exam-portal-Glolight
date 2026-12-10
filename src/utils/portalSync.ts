@@ -249,33 +249,52 @@ function encodeCanvasAtQuality(
   return candidates.reduce((best, cur) => (cur.length < best.length ? cur : best), pngOut);
 }
 
+export type ImageCropMode = 'contain' | 'passport';
+
 function compressImageToTarget(
   img: HTMLImageElement,
   maxDim: number,
   maxChars: number,
-  preferredMime: 'image/png' | 'image/jpeg'
+  preferredMime: 'image/png' | 'image/jpeg',
+  cropMode: ImageCropMode = 'contain'
 ): string {
   const steps: { dimScale: number; quality: number }[] = [
-    { dimScale: 1, quality: 0.45 },
-    { dimScale: 1, quality: 0.32 },
-    { dimScale: 0.82, quality: 0.25 },
-    { dimScale: 0.68, quality: 0.2 },
+    { dimScale: 1, quality: 0.72 },
+    { dimScale: 1, quality: 0.60 },
+    { dimScale: 1, quality: 0.50 },
+    { dimScale: 0.85, quality: 0.44 },
+    { dimScale: 0.72, quality: 0.36 },
   ];
+
+  const rawW = img.width || 1;
+  const rawH = img.height || 1;
+  const usePassportCrop = cropMode === 'passport';
+  const sSize = usePassportCrop ? Math.min(rawW, rawH) : 0;
+  const sx = usePassportCrop ? Math.max(0, Math.round((rawW - sSize) / 2)) : 0;
+  const sy = usePassportCrop
+    ? rawH > rawW
+      ? Math.max(0, Math.round((rawH - sSize) * 0.08))
+      : 0
+    : 0;
+  const sw = usePassportCrop ? sSize : rawW;
+  const sh = usePassportCrop ? sSize : rawH;
 
   let smallest = '';
   for (const step of steps) {
-    const targetDim = Math.max(48, Math.round(maxDim * step.dimScale));
-    const scale = Math.min(1, targetDim / Math.max(img.width || 1, img.height || 1));
+    const targetDim = Math.max(96, Math.round(maxDim * step.dimScale));
+    const scale = Math.min(1, targetDim / Math.max(sw, sh));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.width * scale));
-    canvas.height = Math.max(1, Math.round(img.height * scale));
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) break;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     if (preferredMime === 'image/jpeg') {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     const out = encodeCanvasAtQuality(canvas, ctx, preferredMime, step.quality);
     if (!smallest || out.length < smallest.length) {
       smallest = out;
@@ -289,9 +308,10 @@ function compressImageToTarget(
 
 export function readResizedImageDataUrl(
   file: File,
-  maxDim = 160,
+  maxDim = 180,
   mimeType: 'image/png' | 'image/jpeg' = 'image/png',
-  maxChars = 8_000
+  maxChars = 10_000,
+  cropMode: ImageCropMode = 'contain'
 ): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -303,12 +323,23 @@ export function readResizedImageDataUrl(
       }
       const img = new Image();
       img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        if (scale >= 1 && rawDataUrl.length <= maxChars) {
+        const w = img.width || 1;
+        const h = img.height || 1;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const nearlySquare = Math.abs(w - h) <= Math.max(w, h) * 0.12;
+        if (
+          scale >= 1 &&
+          rawDataUrl.length <= maxChars &&
+          (cropMode !== 'passport' || nearlySquare)
+        ) {
           resolve(rawDataUrl);
           return;
         }
-        const out = compressImageToTarget(img, maxDim, maxChars, mimeType);
+        const out = compressImageToTarget(img, maxDim, maxChars, mimeType, cropMode);
+        if (cropMode === 'passport' && out && out.length <= maxChars * 1.25) {
+          resolve(out);
+          return;
+        }
         resolve(out && out.length < rawDataUrl.length ? out : rawDataUrl);
       };
       img.onerror = () => resolve(rawDataUrl);
@@ -321,9 +352,10 @@ export function readResizedImageDataUrl(
 
 export function shrinkOversizedDataUrl(
   rawDataUrl: string,
-  maxDim = 96,
-  maxChars = 3_200,
-  mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg'
+  maxDim = 180,
+  maxChars = 10_000,
+  mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg',
+  cropMode: ImageCropMode = 'contain'
 ): Promise<string> {
   if (!rawDataUrl || rawDataUrl.length <= maxChars || !rawDataUrl.startsWith('data:image/')) {
     return Promise.resolve(rawDataUrl);
@@ -331,7 +363,7 @@ export function shrinkOversizedDataUrl(
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const out = compressImageToTarget(img, maxDim, maxChars, mimeType);
+      const out = compressImageToTarget(img, maxDim, maxChars, mimeType, cropMode);
       resolve(out && out.length < rawDataUrl.length ? out : rawDataUrl);
     };
     img.onerror = () => resolve(rawDataUrl);

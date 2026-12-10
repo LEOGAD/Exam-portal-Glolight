@@ -1164,6 +1164,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       return {
         ok: false,
+        supabaseConfigured: isSupabaseClientConfigured(),
+        supabaseSaved: false,
         error: err instanceof Error ? err.message : 'Unable to reach online database.',
       };
     }

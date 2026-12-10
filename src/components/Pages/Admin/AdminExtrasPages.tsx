@@ -460,12 +460,12 @@ export const CustomPrintPage: React.FC = () => {
                   <p className="text-[10px] text-slate-300">STUDENT IDENTITY CARD</p>
                 </div>
                 <div className="p-4 flex items-center gap-3">
-                  <div className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 bg-slate-100 flex items-center justify-center overflow-hidden text-xs font-bold text-slate-500">
+                  <div className="h-16 w-16 shrink-0 rounded-full border-2 border-slate-200 bg-slate-100 flex items-center justify-center overflow-hidden text-xs font-bold text-slate-500 shadow-xs">
                     {stu.passportUrl ? (
                       <img
                         src={stu.passportUrl}
                         alt={getStudentFullName(stu)}
-                        className="h-full w-full object-cover object-[50%_15%]"
+                        className="h-full w-full object-cover object-[50%_18%] contrast-[1.04]"
                       />
                     ) : (
                       stu.lastName.slice(0, 2)
@@ -588,9 +588,9 @@ export const SettingsPage: React.FC = () => {
     if (!file) return;
     const dataUrl = await readResizedImageDataUrl(
       file,
-      field === 'logoUrl' ? 180 : 200,
+      field === 'logoUrl' ? 220 : 240,
       field === 'logoUrl' ? 'image/png' : 'image/jpeg',
-      12_000
+      16_000
     );
     if (!dataUrl) return;
     setter(dataUrl);

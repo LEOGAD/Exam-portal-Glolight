@@ -1175,13 +1175,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const current = dbRef.current;
     const hasBloatedPassports = current.students.some(
-      (s) => s.passportUrl && s.passportUrl.length > 14_000
+      (s) => s.passportUrl && s.passportUrl.length > 22_000
     );
     const hasBloatedLogo = Boolean(
-      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 18_000
+      current.schoolInfo.logoUrl && current.schoolInfo.logoUrl.length > 22_000
     );
     const hasBloatedStamp = Boolean(
-      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 18_000
+      current.schoolInfo.stampUrl && current.schoolInfo.stampUrl.length > 22_000
     );
 
     if (!hasBloatedPassports && !hasBloatedLogo && !hasBloatedStamp) return;
@@ -1190,13 +1190,13 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextStudents = hasBloatedPassports
         ? await Promise.all(
             current.students.map(async (s) =>
-              s.passportUrl && s.passportUrl.length > 14_000
+              s.passportUrl && s.passportUrl.length > 22_000
                 ? {
                     ...s,
                     passportUrl: await shrinkOversizedDataUrl(
                       s.passportUrl,
-                      180,
-                      10_000,
+                      260,
+                      16_000,
                       'image/jpeg',
                       'passport'
                     ),
@@ -1208,11 +1208,11 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const nextLogo =
         hasBloatedLogo && current.schoolInfo.logoUrl
-          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 180, 14_000, 'image/png')
+          ? await shrinkOversizedDataUrl(current.schoolInfo.logoUrl, 220, 16_000, 'image/png')
           : current.schoolInfo.logoUrl || '';
       const nextStamp =
         hasBloatedStamp && current.schoolInfo.stampUrl
-          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 200, 14_000, 'image/jpeg')
+          ? await shrinkOversizedDataUrl(current.schoolInfo.stampUrl, 240, 16_000, 'image/jpeg')
           : current.schoolInfo.stampUrl || '';
 
       setDb((prev) => {
@@ -1221,19 +1221,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...prev,
           students: prev.students.map((s) => {
             const shrunk = passportMap.get(s.id);
-            return shrunk && s.passportUrl.length > 14_000 && shrunk.length < s.passportUrl.length
+            return shrunk && s.passportUrl.length > 20_000 && shrunk.length < s.passportUrl.length
               ? { ...s, passportUrl: shrunk }
               : s;
           }),
           schoolInfo: {
             ...prev.schoolInfo,
             logoUrl:
-              (prev.schoolInfo.logoUrl?.length || 0) > 18_000 &&
+              (prev.schoolInfo.logoUrl?.length || 0) > 22_000 &&
               nextLogo.length < (prev.schoolInfo.logoUrl?.length || 0)
                 ? nextLogo
                 : prev.schoolInfo.logoUrl,
             stampUrl:
-              (prev.schoolInfo.stampUrl?.length || 0) > 18_000 &&
+              (prev.schoolInfo.stampUrl?.length || 0) > 22_000 &&
               nextStamp.length < (prev.schoolInfo.stampUrl?.length || 0)
                 ? nextStamp
                 : prev.schoolInfo.stampUrl,

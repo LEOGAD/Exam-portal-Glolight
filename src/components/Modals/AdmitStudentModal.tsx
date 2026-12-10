@@ -99,7 +99,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
   const handlePassportUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const resized = await readResizedImageDataUrl(file, 180, 'image/jpeg', 9_500, 'passport');
+    const resized = await readResizedImageDataUrl(file, 260, 'image/jpeg', 16_000, 'passport');
     if (resized) {
       setPassportUrl(resized);
     }
@@ -398,7 +398,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                     <img
                       src={passportUrl}
                       alt="Passport preview"
-                      className="h-14 w-14 rounded-full object-cover object-[50%_15%] border-2 border-slate-300 shadow-xs"
+                      className="h-16 w-16 rounded-full object-cover object-[50%_18%] border-2 border-slate-300 shadow-xs contrast-[1.04]"
                     />
                   )}
                 </div>

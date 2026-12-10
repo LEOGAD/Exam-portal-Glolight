@@ -397,13 +397,18 @@ export const StudentsPage: React.FC = () => {
                         {stu.type}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span
-                          className={`font-semibold ${
-                            stu.passportUrl ? 'text-emerald-600' : 'text-amber-600'
-                          }`}
-                        >
-                          {stu.passportUrl ? 'YES' : 'NO'}
-                        </span>
+                        {stu.passportUrl ? (
+                          <div className="inline-flex items-center gap-2">
+                            <img
+                              src={stu.passportUrl}
+                              alt={getStudentFullName(stu)}
+                              className="h-10 w-10 rounded-full object-cover object-[50%_18%] border border-slate-200 bg-slate-50 contrast-[1.04]"
+                            />
+                            <span className="font-semibold text-emerald-600">YES</span>
+                          </div>
+                        ) : (
+                          <span className="font-semibold text-amber-600">NO</span>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <button

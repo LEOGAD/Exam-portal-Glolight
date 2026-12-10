@@ -318,12 +318,12 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
         </div>
 
         <div className="w-24 sm:w-28 flex justify-center shrink-0">
-          <div className="h-[96px] w-[96px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-base font-bold text-slate-600">
+          <div className="h-[104px] w-[104px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-base font-bold text-slate-600 shadow-xs">
             {stu.passportUrl ? (
               <img
                 src={stu.passportUrl}
                 alt={studentResult.fullName}
-                className="h-full w-full object-cover object-[50%_15%]"
+                className="h-full w-full object-cover object-[50%_18%] contrast-[1.04]"
               />
             ) : (
               `${stu.lastName.slice(0, 1)}${stu.firstName.slice(0, 1)}`
@@ -1186,13 +1186,13 @@ export const TranscriptPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="w-16 sm:w-24 flex justify-center shrink-0">
-              <div className="h-16 w-16 sm:h-[88px] sm:w-[88px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600">
+            <div className="w-20 sm:w-24 flex justify-center shrink-0">
+              <div className="h-20 w-20 sm:h-[96px] sm:w-[96px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600 shadow-xs">
                 {student.passportUrl ? (
                   <img
                     src={student.passportUrl}
                     alt={getStudentFullName(student)}
-                    className="h-full w-full object-cover object-[50%_15%]"
+                    className="h-full w-full object-cover object-[50%_18%] contrast-[1.04]"
                   />
                 ) : (
                   `${student.lastName.slice(0, 1)}${student.firstName.slice(0, 1)}`

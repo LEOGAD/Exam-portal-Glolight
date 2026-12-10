@@ -259,11 +259,11 @@ function compressImageToTarget(
   cropMode: ImageCropMode = 'contain'
 ): string {
   const steps: { dimScale: number; quality: number }[] = [
-    { dimScale: 1, quality: 0.72 },
+    { dimScale: 1, quality: 0.80 },
+    { dimScale: 1, quality: 0.70 },
     { dimScale: 1, quality: 0.60 },
-    { dimScale: 1, quality: 0.50 },
-    { dimScale: 0.85, quality: 0.44 },
-    { dimScale: 0.72, quality: 0.36 },
+    { dimScale: 0.85, quality: 0.52 },
+    { dimScale: 0.72, quality: 0.44 },
   ];
 
   const rawW = img.width || 1;
@@ -281,7 +281,7 @@ function compressImageToTarget(
 
   let smallest = '';
   for (const step of steps) {
-    const targetDim = Math.max(96, Math.round(maxDim * step.dimScale));
+    const targetDim = Math.max(160, Math.round(maxDim * step.dimScale));
     const scale = Math.min(1, targetDim / Math.max(sw, sh));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(sw * scale));
@@ -294,7 +294,13 @@ function compressImageToTarget(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
+    if (usePassportCrop && 'filter' in ctx) {
+      ctx.filter = 'contrast(1.06) saturate(1.04) brightness(1.02)';
+    }
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    if (usePassportCrop && 'filter' in ctx) {
+      ctx.filter = 'none';
+    }
     const out = encodeCanvasAtQuality(canvas, ctx, preferredMime, step.quality);
     if (!smallest || out.length < smallest.length) {
       smallest = out;
@@ -308,9 +314,9 @@ function compressImageToTarget(
 
 export function readResizedImageDataUrl(
   file: File,
-  maxDim = 180,
+  maxDim = 260,
   mimeType: 'image/png' | 'image/jpeg' = 'image/png',
-  maxChars = 10_000,
+  maxChars = 16_000,
   cropMode: ImageCropMode = 'contain'
 ): Promise<string> {
   return new Promise((resolve) => {

@@ -467,6 +467,11 @@ function mergeBeaconDb(
     'admissionInquiries',
     'cbtAssessments',
     'notifications',
+    'inventory',
+    'inventoryTransactions',
+    'feeStructures',
+    'feePayments',
+    'expenses',
   ];
   const merged: Record<string, unknown> = {
     ...remoteDb,

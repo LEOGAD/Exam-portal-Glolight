@@ -27,6 +27,7 @@ import {
   UserCheck,
   Users,
   UsersRound,
+  Wallet,
 } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { PortalPageId } from '../../types/portal';
@@ -79,7 +80,7 @@ export const Sidebar: React.FC = () => {
         className="no-print fixed inset-0 z-20 bg-slate-900/30 lg:hidden"
         onClick={() => setSidebarOpen(false)}
       />
-      <aside className="no-print fixed inset-y-0 left-0 lg:sticky lg:top-14 z-30 flex h-full lg:h-[calc(100vh-3.5netpx)] w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white overflow-y-auto shadow-xl lg:shadow-none">
+      <aside className="no-print fixed inset-y-0 left-0 lg:sticky lg:top-14 z-30 flex h-full lg:h-[calc(100vh-3.5rem)] w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white overflow-y-auto shadow-xl lg:shadow-none">
         {/* Profile Block */}
         <div className="relative border-b border-slate-100 p-4">
           <button
@@ -452,6 +453,31 @@ export const Sidebar: React.FC = () => {
                 >
                   <ClipboardCheck className="h-4 w-4 shrink-0" />
                   <span>A-SUBJECT ASSESS</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Store & Finance */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                Store &amp; Finance
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('inventory')}
+                  className={navItemCls('inventory')}
+                >
+                  <Package className="h-4 w-4 shrink-0" />
+                  <span>INVENTORY &amp; STORE</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('finance')}
+                  className={navItemCls('finance')}
+                >
+                  <Wallet className="h-4 w-4 shrink-0" />
+                  <span>FINANCE &amp; FEES</span>
                 </button>
               </div>
             </div>

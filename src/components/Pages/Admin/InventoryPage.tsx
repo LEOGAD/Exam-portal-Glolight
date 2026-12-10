@@ -12,27 +12,53 @@ import {
   DollarSign,
   Layers,
   FileSpreadsheet,
-  Printer,
-  UserCheck,
   ShoppingCart,
   Boxes,
+  X,
 } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { InventoryItem, InventoryTransaction, Student, Staff } from '../../../types/portal';
+import {
+  InventoryItem,
+  InventoryTransaction,
+  PaymentMethod,
+  Staff,
+  Student,
+} from '../../../types/portal';
+import { exportRowsToCsv, getStudentFullName } from '../../../utils/examEngine';
+
+const ITEM_CATEGORIES: InventoryItem['category'][] = [
+  'Books & Stationery',
+  'Uniforms & Apparel',
+  'Science Lab & Equipment',
+  'Sports Gear',
+  'General Supplies',
+];
+
+const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Bank Transfer', 'POS / Card', 'Cheque'];
 
 export const InventoryPage: React.FC = () => {
-  const { db, showToast, saveInventoryItem, deleteInventoryItem, recordInventoryTransaction } = usePortal() as any;
+  const { db, session, showToast, saveInventoryItem, deleteInventoryItem, recordInventoryTransaction } =
+    usePortal();
 
   const [activeTab, setActiveTab] = useState<'catalog' | 'transactions'>('catalog');
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
 
-  // Modals state
+  // Add / Edit Item modal state
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    name: string;
+    category: InventoryItem['category'];
+    sku: string;
+    unitPrice: number;
+    quantity: number;
+    minStockLevel: number;
+    location: string;
+    supplier: string;
+  }>({
     name: '',
-    category: 'Books & Stationery' as InventoryItem['category'],
+    category: 'Books & Stationery',
     sku: '',
     unitPrice: 1000,
     quantity: 10,
@@ -44,11 +70,21 @@ export const InventoryPage: React.FC = () => {
   // Issue/Sell modal state
   const [issueModalOpen, setIssueModalOpen] = useState(false);
   const [selectedItemForIssue, setSelectedItemForIssue] = useState<InventoryItem | null>(null);
-  const [issueData, setIssueData] = useState({
-    type: 'Issue to Student' as InventoryTransaction['type'],
+  const [issueData, setIssueData] = useState<{
+    type: InventoryTransaction['type'];
+    quantity: number;
+    recipientId: string;
+    recipientName: string;
+    paymentStatus: 'Paid' | 'Pending' | 'Complimentary';
+    paymentMethod: PaymentMethod;
+    notes: string;
+  }>({
+    type: 'Issue to Student',
     quantity: 1,
     recipientId: '',
     recipientName: '',
+    paymentStatus: 'Paid',
+    paymentMethod: 'Cash',
     notes: '',
   });
 
@@ -58,6 +94,9 @@ export const InventoryPage: React.FC = () => {
   const [restockQty, setRestockQty] = useState(10);
   const [restockNotes, setRestockNotes] = useState('');
 
+  // Inline delete confirmation modal
+  const [deleteTarget, setDeleteTarget] = useState<InventoryItem | null>(null);
+
   const items: InventoryItem[] = db.inventory || [];
   const transactions: InventoryTransaction[] = db.inventoryTransactions || [];
 
@@ -65,13 +104,17 @@ export const InventoryPage: React.FC = () => {
   const totalItemsCount = items.length;
   const totalUnits = items.reduce((acc, i) => acc + (Number(i.quantity) || 0), 0);
   const lowStockCount = items.filter((i) => (Number(i.quantity) || 0) <= (Number(i.minStockLevel) || 5)).length;
-  const totalValue = items.reduce((acc, i) => acc + (Number(i.quantity) || 0) * (Number(i.unitPrice) || 0), 0);
+  const totalValue = items.reduce(
+    (acc, i) => acc + (Number(i.quantity) || 0) * (Number(i.unitPrice) || 0),
+    0
+  );
 
   const filteredItems = items.filter((item) => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.location.toLowerCase().includes(searchTerm.toLowerCase());
+      item.name.toLowerCase().includes(q) ||
+      item.sku.toLowerCase().includes(q) ||
+      item.location.toLowerCase().includes(q);
     const matchesCat = categoryFilter === 'ALL' || item.category === categoryFilter;
     return matchesSearch && matchesCat;
   });
@@ -147,11 +190,13 @@ export const InventoryPage: React.FC = () => {
     let recipientName = issueData.recipientName;
     if (issueData.type === 'Issue to Student') {
       const stu = db.students.find((s: Student) => s.id === issueData.recipientId);
-      if (stu) recipientName = `${stu.lastName} ${stu.firstName} (${stu.serialNumber})`;
+      if (stu) recipientName = `${getStudentFullName(stu)} (${stu.serialNumber})`;
     } else if (issueData.type === 'Issue to Staff') {
       const stf = db.staff.find((s: Staff) => s.id === issueData.recipientId);
       if (stf) recipientName = `${stf.fullName} (${stf.staffCode})`;
     }
+
+    const isBillable = issueData.type === 'Direct Sale' || issueData.type === 'Issue to Student';
 
     const transaction: InventoryTransaction = {
       id: `tx-${Date.now()}`,
@@ -161,11 +206,13 @@ export const InventoryPage: React.FC = () => {
       quantity: qty,
       unitPrice: selectedItemForIssue.unitPrice,
       totalAmount: qty * selectedItemForIssue.unitPrice,
+      paymentStatus: isBillable ? issueData.paymentStatus : 'Complimentary',
+      paymentMethod: isBillable && issueData.paymentStatus === 'Paid' ? issueData.paymentMethod : undefined,
       recipientName: recipientName || 'General Recipient',
       recipientId: issueData.recipientId,
       notes: issueData.notes,
       date: new Date().toISOString(),
-      issuedBy: 'ADMINISTRATOR',
+      issuedBy: session?.displayName || 'ADMINISTRATOR',
     };
 
     recordInventoryTransaction(transaction);
@@ -192,12 +239,49 @@ export const InventoryPage: React.FC = () => {
       totalAmount: qty * selectedItemForRestock.unitPrice,
       notes: restockNotes || 'Inventory restocked',
       date: new Date().toISOString(),
-      issuedBy: 'ADMINISTRATOR',
+      issuedBy: session?.displayName || 'ADMINISTRATOR',
     };
 
     recordInventoryTransaction(transaction);
     setRestockModalOpen(false);
     showToast(`Restocked ${qty} units of ${selectedItemForRestock.name}`);
+  };
+
+  const handleExportCsv = () => {
+    if (activeTab === 'catalog') {
+      exportRowsToCsv(
+        `inventory-catalog-${new Date().toISOString().slice(0, 10)}.csv`,
+        ['Item Name', 'Category', 'SKU', 'Location', 'Unit Price (NGN)', 'In Stock', 'Min Stock', 'Supplier'],
+        filteredItems.map((i) => [
+          i.name,
+          i.category,
+          i.sku,
+          i.location,
+          i.unitPrice,
+          i.quantity,
+          i.minStockLevel,
+          i.supplier || '',
+        ])
+      );
+      showToast('Inventory catalog exported to CSV');
+    } else {
+      exportRowsToCsv(
+        `inventory-transactions-${new Date().toISOString().slice(0, 10)}.csv`,
+        ['Date', 'Item', 'Type', 'Qty', 'Unit Price (NGN)', 'Total (NGN)', 'Payment Status', 'Recipient', 'Issued By'],
+        transactions.map((t) => [
+          t.date.slice(0, 10),
+          t.itemName,
+          t.type,
+          t.quantity,
+          t.unitPrice,
+          t.totalAmount,
+          t.paymentStatus || '-',
+          t.recipientName || t.notes || '',
+          t.issuedBy,
+        ])
+      );
+      showToast('Store transactions exported to CSV');
+    }
   };
 
   return (
@@ -213,10 +297,18 @@ export const InventoryPage: React.FC = () => {
             Inventory &amp; Store Management
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Track textbooks, stationery, uniforms, lab equipment, and issue items to students &amp; staff.
+            Track textbooks, stationery, uniforms, lab equipment, and record sales or issuance to students &amp; staff.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-teal-600" />
+            Export CSV
+          </button>
           <button
             type="button"
             onClick={handleOpenAdd}
@@ -237,7 +329,7 @@ export const InventoryPage: React.FC = () => {
               <Package className="h-5 w-5" />
             </div>
           </div>
-          <p className="mt-3 font-display text-2xl font-bold text-slate-900">{totalItemsCount}</p>
+          <p className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">{totalItemsCount}</p>
           <p className="mt-1 text-xs text-slate-400">Unique product lines</p>
         </div>
 
@@ -248,18 +340,28 @@ export const InventoryPage: React.FC = () => {
               <Layers className="h-5 w-5" />
             </div>
           </div>
-          <p className="mt-3 font-display text-2xl font-bold text-slate-900">{totalUnits}</p>
+          <p className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">{totalUnits}</p>
           <p className="mt-1 text-xs text-slate-400">Items available in store</p>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Low Stock Alerts</span>
-            <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${lowStockCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-600'}`}>
+            <div
+              className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                lowStockCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-600'
+              }`}
+            >
               <AlertTriangle className="h-5 w-5" />
             </div>
           </div>
-          <p className={`mt-3 font-display text-2xl font-bold ${lowStockCount > 0 ? 'text-rose-600' : 'text-slate-900'}`}>{lowStockCount}</p>
+          <p
+            className={`mt-3 font-display text-2xl font-bold tabular-nums ${
+              lowStockCount > 0 ? 'text-rose-600' : 'text-slate-900'
+            }`}
+          >
+            {lowStockCount}
+          </p>
           <p className="mt-1 text-xs text-slate-400">Items at or below min level</p>
         </div>
 
@@ -270,7 +372,9 @@ export const InventoryPage: React.FC = () => {
               <DollarSign className="h-5 w-5" />
             </div>
           </div>
-          <p className="mt-3 font-display text-2xl font-bold text-slate-900">₦{totalValue.toLocaleString()}</p>
+          <p className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">
+            ₦{totalValue.toLocaleString()}
+          </p>
           <p className="mt-1 text-xs text-slate-400">Estimated stock valuation</p>
         </div>
       </div>
@@ -322,11 +426,11 @@ export const InventoryPage: React.FC = () => {
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
               >
                 <option value="ALL">All Categories</option>
-                <option value="Books & Stationery">Books &amp; Stationery</option>
-                <option value="Uniforms & Apparel">Uniforms &amp; Apparel</option>
-                <option value="Science Lab & Equipment">Science Lab &amp; Equipment</option>
-                <option value="Sports Gear">Sports Gear</option>
-                <option value="General Supplies">General Supplies</option>
+                {ITEM_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
             </div>
           )}
@@ -362,32 +466,38 @@ export const InventoryPage: React.FC = () => {
                       <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4">
                           <p className="font-semibold text-slate-900">{item.name}</p>
-                          {item.supplier && <p className="text-[11px] text-slate-400">Supplier: {item.supplier}</p>}
+                          {item.supplier && (
+                            <p className="text-[11px] text-slate-400">Supplier: {item.supplier}</p>
+                          )}
                         </td>
                         <td className="py-3 px-4">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                             <Tag className="h-3 w-3 text-slate-400" />
                             {item.category}
                           </span>
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-600">{item.sku}</td>
                         <td className="py-3 px-4 text-slate-600">{item.location}</td>
-                        <td className="py-3 px-4 text-right font-semibold text-slate-900">
+                        <td className="py-3 px-4 text-right font-semibold text-slate-900 tabular-nums">
                           ₦{Number(item.unitPrice).toLocaleString()}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <span className={`font-mono font-bold text-sm ${isLow ? 'text-rose-600' : 'text-slate-800'}`}>
+                          <span
+                            className={`font-mono font-bold text-sm tabular-nums ${
+                              isLow ? 'text-rose-600' : 'text-slate-800'
+                            }`}
+                          >
                             {item.quantity}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-center">
                           {isLow ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               <AlertTriangle className="h-3 w-3" />
                               Low Stock
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                               In Stock
                             </span>
                           )}
@@ -403,6 +513,8 @@ export const InventoryPage: React.FC = () => {
                                   quantity: 1,
                                   recipientId: '',
                                   recipientName: '',
+                                  paymentStatus: 'Paid',
+                                  paymentMethod: 'Cash',
                                   notes: '',
                                 });
                                 setIssueModalOpen(true);
@@ -435,12 +547,7 @@ export const InventoryPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                if (confirm(`Are you sure you want to delete ${item.name}?`)) {
-                                  deleteInventoryItem(item.id);
-                                  showToast('Item removed from inventory', 'info');
-                                }
-                              }}
+                              onClick={() => setDeleteTarget(item)}
                               title="Delete Item"
                               className="rounded-lg bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
                             >
@@ -469,6 +576,7 @@ export const InventoryPage: React.FC = () => {
                   <th className="py-3 px-4 text-center">Qty</th>
                   <th className="py-3 px-4 text-right">Unit Price</th>
                   <th className="py-3 px-4 text-right">Total Amount</th>
+                  <th className="py-3 px-4">Payment</th>
                   <th className="py-3 px-4">Recipient / Notes</th>
                   <th className="py-3 px-4">Issued By</th>
                 </tr>
@@ -476,13 +584,15 @@ export const InventoryPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {transactions.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <td colSpan={9} className="py-12 text-center text-slate-400">
                       No stock transactions recorded yet.
                     </td>
                   </tr>
                 ) : (
-                  transactions.slice().reverse().map((tx) => {
+                  transactions.map((tx) => {
                     const isRestock = tx.type === 'Restock';
+                    const payStatus =
+                      tx.paymentStatus || (tx.type === 'Direct Sale' ? 'Paid' : undefined);
                     return (
                       <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4 text-slate-500 font-mono">
@@ -491,24 +601,46 @@ export const InventoryPage: React.FC = () => {
                         <td className="py-3 px-4 font-semibold text-slate-900">{tx.itemName}</td>
                         <td className="py-3 px-4">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
                               isRestock
                                 ? 'bg-blue-50 text-blue-700'
                                 : 'bg-emerald-50 text-emerald-700'
                             }`}
                           >
-                            {isRestock ? <ArrowDownLeft className="h-3 w-3" /> : <ArrowUpRight className="h-3 w-3" />}
+                            {isRestock ? (
+                              <ArrowDownLeft className="h-3 w-3" />
+                            ) : (
+                              <ArrowUpRight className="h-3 w-3" />
+                            )}
                             {tx.type}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-center font-mono font-bold text-slate-800">
                           {isRestock ? `+${tx.quantity}` : `-${tx.quantity}`}
                         </td>
-                        <td className="py-3 px-4 text-right font-semibold text-slate-700">
+                        <td className="py-3 px-4 text-right font-semibold text-slate-700 tabular-nums">
                           ₦{Number(tx.unitPrice).toLocaleString()}
                         </td>
-                        <td className="py-3 px-4 text-right font-bold text-slate-900">
+                        <td className="py-3 px-4 text-right font-bold text-slate-900 tabular-nums">
                           ₦{Number(tx.totalAmount).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4">
+                          {payStatus ? (
+                            <span
+                              className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                payStatus === 'Paid'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : payStatus === 'Pending'
+                                    ? 'bg-amber-50 text-amber-700'
+                                    : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {payStatus}
+                              {payStatus === 'Paid' && tx.paymentMethod ? ` (${tx.paymentMethod})` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-slate-600">
                           {tx.recipientName || tx.notes || '—'}
@@ -528,9 +660,18 @@ export const InventoryPage: React.FC = () => {
       {itemModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
-            <h2 className="font-display text-lg font-bold text-slate-900">
-              {editingItem ? 'Edit Inventory Item' : 'Add New Inventory Item'}
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {editingItem ? 'Edit Inventory Item' : 'Add New Inventory Item'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setItemModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             <form onSubmit={handleSaveItem} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Item Name</label>
@@ -549,14 +690,19 @@ export const InventoryPage: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        category: e.target.value as InventoryItem['category'],
+                      })
+                    }
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
                   >
-                    <option value="Books & Stationery">Books &amp; Stationery</option>
-                    <option value="Uniforms & Apparel">Uniforms &amp; Apparel</option>
-                    <option value="Science Lab & Equipment">Science Lab &amp; Equipment</option>
-                    <option value="Sports Gear">Sports Gear</option>
-                    <option value="General Supplies">General Supplies</option>
+                    {ITEM_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -656,11 +802,19 @@ export const InventoryPage: React.FC = () => {
       {issueModalOpen && selectedItemForIssue && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
-            <h2 className="font-display text-lg font-bold text-slate-900">
-              Issue or Sell Item
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-slate-900">Issue or Sell Item</h2>
+              <button
+                type="button"
+                onClick={() => setIssueModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             <p className="mt-1 text-xs text-slate-500">
-              Item: <strong className="text-slate-800">{selectedItemForIssue.name}</strong> (Available: {selectedItemForIssue.quantity})
+              Item: <strong className="text-slate-800">{selectedItemForIssue.name}</strong> (Available:{' '}
+              {selectedItemForIssue.quantity} · ₦{Number(selectedItemForIssue.unitPrice).toLocaleString()} each)
             </p>
 
             <form onSubmit={handleIssueSubmit} className="mt-4 space-y-4">
@@ -668,7 +822,14 @@ export const InventoryPage: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Transaction Type</label>
                 <select
                   value={issueData.type}
-                  onChange={(e) => setIssueData({ ...issueData, type: e.target.value as any })}
+                  onChange={(e) => {
+                    const nextType = e.target.value as InventoryTransaction['type'];
+                    setIssueData({
+                      ...issueData,
+                      type: nextType,
+                      paymentStatus: nextType === 'Issue to Staff' ? 'Complimentary' : 'Paid',
+                    });
+                  }}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
                 >
                   <option value="Issue to Student">Issue to Student</option>
@@ -678,7 +839,9 @@ export const InventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Quantity to Issue / Sell</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Quantity to Issue / Sell
+                </label>
                 <input
                   type="number"
                   min="1"
@@ -702,7 +865,7 @@ export const InventoryPage: React.FC = () => {
                     <option value="">-- Choose Student --</option>
                     {db.students.map((s: Student) => (
                       <option key={s.id} value={s.id}>
-                        {s.lastName} {s.firstName} ({s.serialNumber})
+                        {getStudentFullName(s)} ({s.serialNumber})
                       </option>
                     ))}
                   </select>
@@ -730,7 +893,9 @@ export const InventoryPage: React.FC = () => {
 
               {issueData.type === 'Direct Sale' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Customer / Buyer Name</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Customer / Buyer Name
+                  </label>
                   <input
                     type="text"
                     value={issueData.recipientName}
@@ -739,6 +904,50 @@ export const InventoryPage: React.FC = () => {
                     required
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs focus:border-teal-500 focus:outline-none"
                   />
+                </div>
+              )}
+
+              {(issueData.type === 'Direct Sale' || issueData.type === 'Issue to Student') && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Status</label>
+                    <select
+                      value={issueData.paymentStatus}
+                      onChange={(e) =>
+                        setIssueData({
+                          ...issueData,
+                          paymentStatus: e.target.value as 'Paid' | 'Pending' | 'Complimentary',
+                        })
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+                    >
+                      <option value="Paid">Paid (Count in Revenue)</option>
+                      <option value="Pending">Pending Payment</option>
+                      <option value="Complimentary">Complimentary / Free</option>
+                    </select>
+                  </div>
+
+                  {issueData.paymentStatus === 'Paid' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Method</label>
+                      <select
+                        value={issueData.paymentMethod}
+                        onChange={(e) =>
+                          setIssueData({
+                            ...issueData,
+                            paymentMethod: e.target.value as PaymentMethod,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        {PAYMENT_METHODS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -751,6 +960,13 @@ export const InventoryPage: React.FC = () => {
                   placeholder="e.g. Paid via bank transfer"
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs focus:border-teal-500 focus:outline-none"
                 />
+              </div>
+
+              <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 flex items-center justify-between text-xs border border-slate-200">
+                <span className="text-slate-600 font-medium">Transaction Value</span>
+                <span className="font-bold text-slate-900 tabular-nums">
+                  ₦{((Number(issueData.quantity) || 0) * selectedItemForIssue.unitPrice).toLocaleString()}
+                </span>
               </div>
 
               <div className="mt-6 flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
@@ -777,9 +993,16 @@ export const InventoryPage: React.FC = () => {
       {restockModalOpen && selectedItemForRestock && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
-            <h2 className="font-display text-lg font-bold text-slate-900">
-              Restock Item
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-slate-900">Restock Item</h2>
+              <button
+                type="button"
+                onClick={() => setRestockModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             <p className="mt-1 text-xs text-slate-500">
               Item: <strong className="text-slate-800">{selectedItemForRestock.name}</strong>
             </p>
@@ -798,7 +1021,9 @@ export const InventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Restock Notes / Vendor Invoice</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Restock Notes / Vendor Invoice
+                </label>
                 <input
                   type="text"
                   value={restockNotes}
@@ -824,6 +1049,38 @@ export const InventoryPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+            <h3 className="font-display text-base font-bold text-slate-900">Delete Inventory Item</h3>
+            <p className="mt-2 text-xs text-slate-600">
+              Are you sure you want to remove <strong className="text-slate-900">{deleteTarget.name}</strong> from the store catalog?
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteInventoryItem(deleteTarget.id);
+                  setDeleteTarget(null);
+                  showToast('Item removed from inventory', 'info');
+                }}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                Delete Item
+              </button>
+            </div>
           </div>
         </div>
       )}

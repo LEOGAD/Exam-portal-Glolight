@@ -5,6 +5,8 @@ import {
   AuthSession,
   CbtAssessment,
   ClassGroup,
+  FeePaymentRecord,
+  FeeStructureItem,
   GradeRule,
   InventoryItem,
   InventoryTransaction,
@@ -14,6 +16,7 @@ import {
   PortalPageId,
   PortalPost,
   SchoolClass,
+  SchoolExpenseRecord,
   SchoolHeadSettings,
   SchoolInfo,
   ScoreComponentConfig,
@@ -87,6 +90,8 @@ const VALID_PORTAL_PAGES = new Set<PortalPageId>([
   'posts',
   'sms',
   'cbt',
+  'inventory',
+  'finance',
 ]);
 
 export interface ToastItem {
@@ -251,6 +256,12 @@ interface PortalContextValue {
   saveInventoryItem: (item: InventoryItem) => void;
   deleteInventoryItem: (id: string) => void;
   recordInventoryTransaction: (tx: InventoryTransaction) => void;
+  saveFeeStructure: (item: FeeStructureItem) => void;
+  deleteFeeStructure: (id: string) => void;
+  recordFeePayment: (payment: FeePaymentRecord) => void;
+  deleteFeePayment: (id: string) => void;
+  saveExpense: (expense: SchoolExpenseRecord) => void;
+  deleteExpense: (id: string) => void;
   importDatabase: (data: PortalDatabase) => void;
   resetDemoData: () => void;
 }
@@ -273,8 +284,19 @@ function hydrateDatabase(
     ...rest,
     adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
     smsUnits: migratedSmsUnits,
-    inventory: rest.inventory || INITIAL_PORTAL_DATA.inventory,
-    inventoryTransactions: rest.inventoryTransactions || INITIAL_PORTAL_DATA.inventoryTransactions,
+    inventory: Array.isArray(rest.inventory) ? rest.inventory : INITIAL_PORTAL_DATA.inventory,
+    inventoryTransactions: Array.isArray(rest.inventoryTransactions)
+      ? rest.inventoryTransactions
+      : INITIAL_PORTAL_DATA.inventoryTransactions,
+    feeStructures: Array.isArray(rest.feeStructures)
+      ? rest.feeStructures
+      : INITIAL_PORTAL_DATA.feeStructures,
+    feePayments: Array.isArray(rest.feePayments)
+      ? rest.feePayments
+      : INITIAL_PORTAL_DATA.feePayments,
+    expenses: Array.isArray(rest.expenses)
+      ? rest.expenses
+      : INITIAL_PORTAL_DATA.expenses,
     headSettings: {
       ...INITIAL_PORTAL_DATA.headSettings,
       ...(rest.headSettings || {}),
@@ -299,6 +321,10 @@ function hasCustomPortalData(d: PortalDatabase): boolean {
     d.posts.length > 0 ||
     d.cbtAssessments.length > 0 ||
     d.admissionInquiries.length > 0 ||
+    (d.feeStructures?.length || 0) > 0 ||
+    (d.feePayments?.length || 0) > 0 ||
+    (d.expenses?.length || 0) > 0 ||
+    (d.inventoryTransactions?.length || 0) > (INITIAL_PORTAL_DATA.inventoryTransactions?.length || 0) ||
     Object.keys(d.scoreSheets || {}).length > 0 ||
     Boolean(d.schoolInfo.stampUrl) ||
     Boolean(d.schoolInfo.logoUrl) ||
@@ -3078,6 +3104,60 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   };
 
+  const saveFeeStructure = (item: FeeStructureItem) => {
+    setDb((prev) => {
+      const list = prev.feeStructures || [];
+      const exists = list.some((f) => f.id === item.id);
+      return {
+        ...prev,
+        feeStructures: exists
+          ? list.map((f) => (f.id === item.id ? item : f))
+          : [item, ...list],
+      };
+    });
+  };
+
+  const deleteFeeStructure = (id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      feeStructures: (prev.feeStructures || []).filter((f) => f.id !== id),
+    }));
+  };
+
+  const recordFeePayment = (payment: FeePaymentRecord) => {
+    setDb((prev) => ({
+      ...prev,
+      feePayments: [payment, ...(prev.feePayments || [])],
+    }));
+  };
+
+  const deleteFeePayment = (id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      feePayments: (prev.feePayments || []).filter((p) => p.id !== id),
+    }));
+  };
+
+  const saveExpense = (expense: SchoolExpenseRecord) => {
+    setDb((prev) => {
+      const list = prev.expenses || [];
+      const exists = list.some((e) => e.id === expense.id);
+      return {
+        ...prev,
+        expenses: exists
+          ? list.map((e) => (e.id === expense.id ? expense : e))
+          : [expense, ...list],
+      };
+    });
+  };
+
+  const deleteExpense = (id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      expenses: (prev.expenses || []).filter((e) => e.id !== id),
+    }));
+  };
+
   const importDatabase = (data: PortalDatabase) => {
     const hydrated = {
       ...hydrateDatabase(data),
@@ -3197,6 +3277,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         saveInventoryItem,
         deleteInventoryItem,
         recordInventoryTransaction,
+        saveFeeStructure,
+        deleteFeeStructure,
+        recordFeePayment,
+        deleteFeePayment,
+        saveExpense,
+        deleteExpense,
         importDatabase,
         resetDemoData,
       }}

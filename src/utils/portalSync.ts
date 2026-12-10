@@ -937,6 +937,24 @@ export function mergePortalDatabases(
       remote.inventoryTransactions,
       preferLocal
     ),
+    feeStructures: mergeEntityArray(
+      base ? base.feeStructures : null,
+      local.feeStructures,
+      remote.feeStructures,
+      preferLocal
+    ),
+    feePayments: mergeEntityArray(
+      base ? base.feePayments : null,
+      local.feePayments,
+      remote.feePayments,
+      preferLocal
+    ),
+    expenses: mergeEntityArray(
+      base ? base.expenses : null,
+      local.expenses,
+      remote.expenses,
+      preferLocal
+    ),
   };
 
   return merged;

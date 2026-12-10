@@ -40,6 +40,8 @@ const PAGES: PageEntry[] = [
   { id: 'posts', label: 'School Posts & Notices', section: 'Features', keywords: 'announcements' },
   { id: 'sms', label: 'SMS Broadcast', section: 'Features', keywords: 'messages parents units' },
   { id: 'cbt', label: 'Online CBT Center', section: 'Features', keywords: 'computer based test quiz' },
+  { id: 'inventory', label: 'Inventory & Store', section: 'Store & Finance', keywords: 'stock textbooks uniforms store equipment restock sale' },
+  { id: 'finance', label: 'Finance, Fees & Expenses', section: 'Store & Finance', keywords: 'bursary school fees receipt ledger payment expense cashflow', adminOnly: true },
 ];
 
 export const CommandPalette: React.FC = () => {

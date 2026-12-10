@@ -252,4 +252,7 @@ export const INITIAL_PORTAL_DATA: PortalDatabase = {
       issuedBy: 'ADMINISTRATOR',
     },
   ],
+  feeStructures: [],
+  feePayments: [],
+  expenses: [],
 };

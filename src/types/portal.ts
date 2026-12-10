@@ -58,7 +58,8 @@ export type PortalPageId =
   | 'posts'
   | 'sms'
   | 'cbt'
-  | 'inventory';
+  | 'inventory'
+  | 'finance';
 
 export interface SchoolInfo {
   name: string;
@@ -383,6 +384,26 @@ export interface InventoryItem {
   updatedAt: string;
 }
 
+export type PaymentMethod = 'Cash' | 'Bank Transfer' | 'POS / Card' | 'Cheque';
+
+export type FeeCategory =
+  | 'Tuition'
+  | 'Books & Stationery'
+  | 'Uniform'
+  | 'Exam Fee'
+  | 'Development Levy'
+  | 'Transport'
+  | 'Other';
+
+export type ExpenseCategory =
+  | 'Staff Salaries'
+  | 'Utilities & Power'
+  | 'Maintenance & Repairs'
+  | 'Supplies & Purchases'
+  | 'Exam & Printing'
+  | 'Events & Welfare'
+  | 'Other';
+
 export interface InventoryTransaction {
   id: string;
   itemId: string;
@@ -391,11 +412,58 @@ export interface InventoryTransaction {
   quantity: number;
   unitPrice: number;
   totalAmount: number;
+  paymentStatus?: 'Paid' | 'Pending' | 'Complimentary';
+  paymentMethod?: PaymentMethod;
   recipientName?: string;
   recipientId?: string;
   notes?: string;
   date: string;
   issuedBy: string;
+}
+
+export interface FeeStructureItem {
+  id: string;
+  title: string;
+  category: FeeCategory;
+  amount: number;
+  classId: string; // 'ALL' or specific class id
+  session: string;
+  term: TermName | 'ALL';
+  compulsory: boolean;
+  createdAt: string;
+}
+
+export interface FeePaymentRecord {
+  id: string;
+  receiptNo: string;
+  studentId: string;
+  studentName: string;
+  studentSerial: string;
+  classId: string;
+  className: string;
+  session: string;
+  term: TermName;
+  title: string;
+  category: FeeCategory;
+  amountPaid: number;
+  paymentMethod: PaymentMethod;
+  reference?: string;
+  notes?: string;
+  date: string;
+  recordedBy: string;
+}
+
+export interface SchoolExpenseRecord {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  vendorOrPayee: string;
+  paymentMethod: PaymentMethod;
+  reference?: string;
+  notes?: string;
+  date: string;
+  recordedBy: string;
 }
 
 export interface PortalDatabase {
@@ -427,4 +495,7 @@ export interface PortalDatabase {
   notifications: PortalNotification[];
   inventory: InventoryItem[];
   inventoryTransactions: InventoryTransaction[];
+  feeStructures: FeeStructureItem[];
+  feePayments: FeePaymentRecord[];
+  expenses: SchoolExpenseRecord[];
 }

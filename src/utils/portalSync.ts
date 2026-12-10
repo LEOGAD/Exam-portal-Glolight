@@ -620,6 +620,12 @@ function mergeGeneratedResultsMap(
           continue;
         }
       }
+      const lRev = l.rev || 0;
+      const rRev = r.rev || 0;
+      if (lRev !== rRev) {
+        out[k] = lRev > rRev ? l : r;
+        continue;
+      }
       const lt = parseTs(l.generatedAt);
       const rt = parseTs(r.generatedAt);
       if (lt !== rt) {

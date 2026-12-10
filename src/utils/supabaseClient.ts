@@ -218,7 +218,8 @@ export interface SupabaseWriteResult {
 export async function savePortalDbToSupabase(
   portalDb: PortalDatabase,
   expectedUpdatedAt: number,
-  forcedNextVersion?: number
+  forcedNextVersion?: number,
+  forceOverwrite = false
 ): Promise<SupabaseWriteResult> {
   const sb = getSupabaseClient();
   if (!sb) return { ok: false, error: 'Supabase client is not configured.' };
@@ -233,6 +234,46 @@ export async function savePortalDbToSupabase(
   const updatedAtIso = new Date().toISOString();
 
   try {
+    if (!forceOverwrite) {
+      if (expectedUpdatedAt > 0) {
+        const { data: updatedRows, error: updateErr } = await withTimeout(
+          sb
+            .from(PORTAL_TABLE)
+            .update({
+              data: payloadDb,
+              updated_at: nextUpdatedAt,
+              updated_at_iso: updatedAtIso,
+            })
+            .eq('id', PORTAL_ROW_ID)
+            .eq('updated_at', expectedUpdatedAt)
+            .select('updated_at'),
+          WRITE_TIMEOUT_MS,
+          'Updating portal database'
+        );
+
+        if (updateErr) {
+          return { ok: false, error: updateErr.message };
+        }
+
+        if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+          return { ok: true, updatedAtNum: nextUpdatedAt };
+        }
+      }
+
+      const existing = await fetchPortalDbFromSupabase();
+      if (existing?.error) {
+        return { ok: false, error: existing.error };
+      }
+      if (existing?.exists && existing.db && existing.updatedAtNum > 0) {
+        return {
+          ok: false,
+          conflict: true,
+          remoteDb: existing.db,
+          remoteUpdatedAtNum: existing.updatedAtNum,
+        };
+      }
+    }
+
     const { error: upsertErr } = await withTimeout(
       sb.from(PORTAL_TABLE).upsert(
         {
@@ -262,7 +303,7 @@ export async function savePortalDbToSupabase(
 export async function upsertPortalDbToSupabase(
   portalDb: PortalDatabase
 ): Promise<SupabaseWriteResult> {
-  return savePortalDbToSupabase(portalDb, 0);
+  return savePortalDbToSupabase(portalDb, 0, undefined, true);
 }
 
 let syncChannel: RealtimeChannel | null = null;

@@ -268,6 +268,7 @@ export interface GeneratedClassResult {
   status: 'Not Ready' | 'Ready';
   generatedAt: string;
   generatedBy: string;
+  rev?: number;
 }
 
 export interface StaffPortalSettings {

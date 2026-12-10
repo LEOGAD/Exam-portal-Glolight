@@ -511,6 +511,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 body: JSON.stringify({
                   db: payloadToPush,
                   expectedUpdatedAt: forceOverwrite ? undefined : expectedVerForApi,
+                  force: forceOverwrite,
                 }),
                 signal: controller.signal,
               });
@@ -582,7 +583,12 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const plannedVer = Math.max(Date.now(), (expectedVer || 0) + 1);
               registerPushedVersion(plannedVer);
 
-              const res = await savePortalDbToSupabase(candidate, expectedVer, plannedVer);
+              const res = await savePortalDbToSupabase(
+                candidate,
+                expectedVer,
+                plannedVer,
+                forceOverwrite
+              );
 
               if (res.ok && res.updatedAtNum) {
                 registerPushedVersion(res.updatedAtNum);
@@ -630,7 +636,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
               // Direct Supabase failed — try server API fallback before giving up
               lastErrorMessage = res.error || 'Failed to sync with database.';
-              const apiRes = await pushViaApiFallback(candidate, expectedVer);
+              const apiRes = await pushViaApiFallback(
+                candidate,
+                forceOverwrite ? 0 : lastSyncedVersionRef.current
+              );
               if (apiRes.ok) {
                 pushedThisRound = true;
                 break;
@@ -728,7 +737,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           try {
             if (
               !currentForce &&
-              (isDirtyRef.current || inFlightPushRef.current || pendingRepushRef.current)
+              (isDirtyRef.current ||
+                inFlightPushRef.current ||
+                pendingRepushRef.current ||
+                loadInitialDirtyFlag())
             ) {
               return dbRef.current;
             }
@@ -824,7 +836,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const localHasData = hasCustomPortalData(localDb);
             const localTime = localDb.metaUpdatedAt || 0;
             const dirtyOrPushing =
-              isDirtyRef.current || Boolean(inFlightPushRef.current) || pendingRepushRef.current;
+              isDirtyRef.current ||
+              Boolean(inFlightPushRef.current) ||
+              pendingRepushRef.current ||
+              (!currentForce && loadInitialDirtyFlag());
 
             if (data && data.exists && data.db && data.db.schoolInfo && Array.isArray(data.db.classes)) {
               const serverDb = hydrateDatabase(data.db);
@@ -948,6 +963,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let directSupabaseSaved = false;
       let directError: string | undefined;
 
+      let remoteVerForDirect = 0;
       if (directSupabaseConfigured) {
         const remoteRes = await fetchPortalDbFromSupabase();
         if (remoteRes?.error) {
@@ -958,6 +974,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           remoteRes.db.schoolInfo &&
           Array.isArray(remoteRes.db.classes)
         ) {
+          remoteVerForDirect = remoteRes.updatedAtNum || 0;
           const serverDb = hydrateDatabase(remoteRes.db);
           currentCandidate = mergePortalDatabases(
             lastSyncedDbRef.current,
@@ -967,12 +984,26 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
         }
         if (!directError) {
-          const saveRes = await savePortalDbToSupabase(currentCandidate, 0);
+          const saveRes = await savePortalDbToSupabase(
+            currentCandidate,
+            remoteVerForDirect,
+            undefined,
+            remoteVerForDirect === 0
+          );
           if (saveRes.ok && saveRes.updatedAtNum) {
             directSupabaseSaved = true;
             currentCandidate = { ...currentCandidate, metaUpdatedAt: saveRes.updatedAtNum };
             registerPushedVersion(saveRes.updatedAtNum);
             void broadcastPortalSync(saveRes.updatedAtNum);
+          } else if (saveRes.conflict && saveRes.remoteDb) {
+            const latestServerDb = hydrateDatabase(saveRes.remoteDb);
+            const mergedAfterConflict = mergePortalDatabases(
+              lastSyncedDbRef.current,
+              currentCandidate,
+              latestServerDb,
+              true
+            );
+            currentCandidate = mergedAfterConflict;
           } else if (saveRes.error) {
             directError = saveRes.error;
           }
@@ -2659,42 +2690,52 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return { ok: false, error: reason };
     }
     const key = makeClassTermKey(sessionName, term, classId);
-    setDb((prev) => ({
-      ...prev,
-      generatedResults: {
-        ...prev.generatedResults,
-        [key]: {
-          key,
-          session: sessionName,
-          term,
-          classId,
-          status: 'Ready',
-          generatedAt: new Date().toISOString(),
-          generatedBy: session?.displayName || 'ADMINISTRATOR',
+    setDb((prev) => {
+      const prevEntry = prev.generatedResults[key];
+      const nextRev = (prevEntry?.rev || 0) + 1;
+      return {
+        ...prev,
+        generatedResults: {
+          ...prev.generatedResults,
+          [key]: {
+            key,
+            session: sessionName,
+            term,
+            classId,
+            status: 'Ready',
+            generatedAt: new Date().toISOString(),
+            generatedBy: session?.displayName || 'ADMINISTRATOR',
+            rev: nextRev,
+          },
         },
-      },
-    }));
+      };
+    });
     showToast(`Results assembled & generated for ${cls?.name || 'class'}`);
     return { ok: true };
   };
 
   const unpublishClassResult = (sessionName: string, term: TermName, classId: string) => {
     const key = makeClassTermKey(sessionName, term, classId);
-    setDb((prev) => ({
-      ...prev,
-      generatedResults: {
-        ...prev.generatedResults,
-        [key]: {
-          key,
-          session: sessionName,
-          term,
-          classId,
-          status: 'Not Ready',
-          generatedAt: new Date().toISOString(),
-          generatedBy: session?.displayName || 'ADMINISTRATOR',
+    setDb((prev) => {
+      const prevEntry = prev.generatedResults[key];
+      const nextRev = (prevEntry?.rev || 0) + 1;
+      return {
+        ...prev,
+        generatedResults: {
+          ...prev.generatedResults,
+          [key]: {
+            key,
+            session: sessionName,
+            term,
+            classId,
+            status: 'Not Ready',
+            generatedAt: new Date().toISOString(),
+            generatedBy: session?.displayName || 'ADMINISTRATOR',
+            rev: nextRev,
+          },
         },
-      },
-    }));
+      };
+    });
     showToast('Class result re-opened (ungenerated). Scores can now be edited.', 'info');
   };
 

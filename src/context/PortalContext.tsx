@@ -202,7 +202,15 @@ interface PortalContextValue {
     sessionName: string,
     term: TermName,
     studentId: string,
-    record: Omit<StudentBehaviourRecord, 'key'>
+    record: Omit<StudentBehaviourRecord, 'key'>,
+    options?: { silent?: boolean }
+  ) => void;
+  saveBulkBehaviours: (
+    sessionName: string,
+    term: TermName,
+    classId: string,
+    records: Record<string, Omit<StudentBehaviourRecord, 'key'>>,
+    options?: { silent?: boolean }
   ) => void;
   saveStudentRemark: (
     sessionName: string,
@@ -2562,10 +2570,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     sessionName: string,
     term: TermName,
     studentId: string,
-    record: Omit<StudentBehaviourRecord, 'key'>
+    record: Omit<StudentBehaviourRecord, 'key'>,
+    options?: { silent?: boolean }
   ) => {
     const stu = dbRef.current.students.find((s) => s.id === studentId);
-    if (stu && blockIfClassGenerated(stu.classId, sessionName, term)) return;
+    if (stu && isClassGeneratedInTerm(sessionName, term, stu.classId)) {
+      if (!options?.silent) {
+        blockIfClassGenerated(stu.classId, sessionName, term);
+      }
+      return;
+    }
     const key = makeStudentTermKey(sessionName, term, studentId);
     setDb((prev) => ({
       ...prev,
@@ -2574,7 +2588,40 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         [key]: { key, ...record },
       },
     }));
-    showToast('Behaviour & attendance saved');
+    if (!options?.silent) {
+      showToast('Behaviour & attendance saved');
+    }
+  };
+
+  const saveBulkBehaviours = (
+    sessionName: string,
+    term: TermName,
+    classId: string,
+    records: Record<string, Omit<StudentBehaviourRecord, 'key'>>,
+    options?: { silent?: boolean }
+  ) => {
+    if (classId && isClassGeneratedInTerm(sessionName, term, classId)) {
+      if (!options?.silent) {
+        blockIfClassGenerated(classId, sessionName, term);
+      }
+      return;
+    }
+    const entries = Object.entries(records);
+    if (entries.length === 0) return;
+    setDb((prev) => {
+      const nextBehaviours = { ...prev.behaviours };
+      for (const [studentId, record] of entries) {
+        const key = makeStudentTermKey(sessionName, term, studentId);
+        nextBehaviours[key] = { key, ...record };
+      }
+      return {
+        ...prev,
+        behaviours: nextBehaviours,
+      };
+    });
+    if (!options?.silent) {
+      showToast('Behaviour & attendance saved');
+    }
   };
 
   const saveStudentRemark = (
@@ -2601,8 +2648,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     term: TermName,
     classId: string
   ): { ok: boolean; error?: string } => {
-    const cls = db.classes.find((c) => c.id === classId);
-    const summary = computeClassResults(db, sessionName, term, classId);
+    const latestDb = dbRef.current;
+    const cls = latestDb.classes.find((c) => c.id === classId);
+    const summary = computeClassResults(latestDb, sessionName, term, classId);
     if (!summary || !summary.isComplete) {
       const reason =
         summary?.incompleteReasons[0] ||
@@ -2632,11 +2680,21 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const unpublishClassResult = (sessionName: string, term: TermName, classId: string) => {
     const key = makeClassTermKey(sessionName, term, classId);
-    setDb((prev) => {
-      const next = { ...prev.generatedResults };
-      delete next[key];
-      return { ...prev, generatedResults: next };
-    });
+    setDb((prev) => ({
+      ...prev,
+      generatedResults: {
+        ...prev.generatedResults,
+        [key]: {
+          key,
+          session: sessionName,
+          term,
+          classId,
+          status: 'Not Ready',
+          generatedAt: new Date().toISOString(),
+          generatedBy: session?.displayName || 'ADMINISTRATOR',
+        },
+      },
+    }));
     showToast('Class result re-opened (ungenerated). Scores can now be edited.', 'info');
   };
 
@@ -2958,6 +3016,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         saveSingleStudentScores,
         saveExtraScores,
         saveStudentBehaviour,
+        saveBulkBehaviours,
         saveStudentRemark,
         generateClassResult,
         unpublishClassResult,

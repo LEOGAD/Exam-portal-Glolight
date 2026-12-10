@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Eye, Lock, Search, X } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { ComputedClassSummary, computeClassResults, formatOrdinal } from '../../../utils/examEngine';
+import {
+  ComputedClassSummary,
+  computeClassResults,
+  formatOrdinal,
+  isClassResultGenerated,
+} from '../../../utils/examEngine';
 
 export const GenerateResultPage: React.FC = () => {
   const {
@@ -178,7 +183,14 @@ export const GenerateResultPage: React.FC = () => {
               No classes created yet. Add classes under Admin Panel → Class first.
             </div>
           ) : (
-            classSummaries.slice(0, pageSize).map((item) => (
+            classSummaries.slice(0, pageSize).map((item) => {
+              const hasGeneratedLock = isClassResultGenerated(
+                db,
+                activeSession,
+                activeTerm,
+                item.schoolClass.id
+              );
+              return (
               <div
                 key={item.schoolClass.id}
                 className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 space-y-2.5 text-xs"
@@ -195,16 +207,20 @@ export const GenerateResultPage: React.FC = () => {
                     className={`inline-block rounded px-2 py-0.5 text-[10.5px] font-bold text-white shrink-0 ${
                       item.isGenerated
                         ? 'bg-emerald-600'
-                        : item.isComplete
-                          ? 'bg-amber-500'
-                          : 'bg-[#EF4444]'
+                        : hasGeneratedLock
+                          ? 'bg-orange-600'
+                          : item.isComplete
+                            ? 'bg-amber-500'
+                            : 'bg-[#EF4444]'
                     }`}
                   >
                     {item.isGenerated
                       ? 'Generated'
-                      : item.isComplete
-                        ? 'Complete'
-                        : 'Incomplete'}
+                      : hasGeneratedLock
+                        ? 'Locked (Incomplete)'
+                        : item.isComplete
+                          ? 'Complete'
+                          : 'Incomplete'}
                   </span>
                 </div>
 
@@ -241,9 +257,9 @@ export const GenerateResultPage: React.FC = () => {
                   </button>
                   {!canPublish ? (
                     <span className="rounded-lg bg-slate-100 px-3 py-2 text-[11px] font-semibold text-slate-500">
-                      Admin Approval
+                      {hasGeneratedLock ? 'Locked (Admin)' : 'Admin Approval'}
                     </span>
-                  ) : item.isGenerated ? (
+                  ) : hasGeneratedLock ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -275,7 +291,8 @@ export const GenerateResultPage: React.FC = () => {
                   )}
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -308,7 +325,14 @@ export const GenerateResultPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                classSummaries.slice(0, pageSize).map((item) => (
+                classSummaries.slice(0, pageSize).map((item) => {
+                  const hasGeneratedLock = isClassResultGenerated(
+                    db,
+                    activeSession,
+                    activeTerm,
+                    item.schoolClass.id
+                  );
+                  return (
                   <tr key={item.schoolClass.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-2 text-left font-medium text-slate-700">
                       {item.schoolClass.name}
@@ -343,23 +367,29 @@ export const GenerateResultPage: React.FC = () => {
                         title={
                           item.isGenerated
                             ? 'Result is complete and generated'
-                            : item.isComplete
-                              ? 'All subjects submitted — ready to generate'
-                              : item.incompleteReasons[0] || 'Scores incomplete'
+                            : hasGeneratedLock
+                              ? 'Class has a generated lock while scores are incomplete — click RE-OPEN to unlock editing'
+                              : item.isComplete
+                                ? 'All subjects submitted — ready to generate'
+                                : item.incompleteReasons[0] || 'Scores incomplete'
                         }
                         className={`inline-block rounded px-2.5 py-0.5 text-[11px] font-bold text-white ${
                           item.isGenerated
                             ? 'bg-emerald-600'
-                            : item.isComplete
-                              ? 'bg-amber-500'
-                              : 'bg-[#EF4444]'
+                            : hasGeneratedLock
+                              ? 'bg-orange-600'
+                              : item.isComplete
+                                ? 'bg-amber-500'
+                                : 'bg-[#EF4444]'
                         }`}
                       >
                         {item.isGenerated
                           ? 'Generated'
-                          : item.isComplete
-                            ? 'Complete'
-                            : 'Incomplete'}
+                          : hasGeneratedLock
+                            ? 'Locked (Incomplete)'
+                            : item.isComplete
+                              ? 'Complete'
+                              : 'Incomplete'}
                       </span>
                     </td>
                     <td className="py-3 px-2 whitespace-nowrap">
@@ -373,9 +403,9 @@ export const GenerateResultPage: React.FC = () => {
                         </button>
                         {!canPublish ? (
                           <span className="rounded bg-slate-100 px-2.5 py-1.5 text-[10.5px] font-semibold text-slate-500">
-                            Admin Approval
+                            {hasGeneratedLock ? 'Locked (Admin)' : 'Admin Approval'}
                           </span>
-                        ) : item.isGenerated ? (
+                        ) : hasGeneratedLock ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -417,7 +447,8 @@ export const GenerateResultPage: React.FC = () => {
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -459,6 +490,39 @@ export const GenerateResultPage: React.FC = () => {
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
               {!viewSummary.isGenerated ? (
                 <>
+                  {isClassResultGenerated(
+                    db,
+                    activeSession,
+                    activeTerm,
+                    viewSummary.schoolClass.id
+                  ) && (
+                    <div className="rounded-lg border border-orange-300 bg-orange-50 p-4 text-xs flex flex-wrap items-center justify-between gap-3 text-orange-950">
+                      <div className="flex items-start gap-2.5">
+                        <Lock className="h-4 w-4 shrink-0 text-orange-600 mt-0.5" />
+                        <div>
+                          <p className="font-bold">Class is currently locked as Generated</p>
+                          <p className="text-[11px] text-orange-800">
+                            Score editing is locked because a generated status was saved for this class while scores are incomplete. Re-open the class to unlock editing.
+                          </p>
+                        </div>
+                      </div>
+                      {canPublish && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            unpublishClassResult(
+                              activeSession,
+                              activeTerm,
+                              viewSummary.schoolClass.id
+                            );
+                          }}
+                          className="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer shrink-0"
+                        >
+                          RE-OPEN CLASS
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div
                     className={`rounded-lg border p-4 text-xs flex items-start gap-3 ${
                       viewSummary.isComplete
@@ -652,23 +716,46 @@ export const GenerateResultPage: React.FC = () => {
                   >
                     Go to Score Entry
                   </button>
-                  {viewSummary.isComplete && canPublish && (
+                  {isClassResultGenerated(
+                    db,
+                    activeSession,
+                    activeTerm,
+                    viewSummary.schoolClass.id
+                  ) && canPublish ? (
                     <button
                       type="button"
                       onClick={() => {
-                        const res = generateClassResult(
+                        unpublishClassResult(
                           activeSession,
                           activeTerm,
                           viewSummary.schoolClass.id
                         );
-                        if (res.ok) {
-                          setViewClassId(null);
-                        }
+                        setViewClassId(null);
                       }}
-                      className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                      className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 cursor-pointer"
                     >
-                      Generate Result Now
+                      Re-Open Class Now
                     </button>
+                  ) : (
+                    viewSummary.isComplete &&
+                    canPublish && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = generateClassResult(
+                            activeSession,
+                            activeTerm,
+                            viewSummary.schoolClass.id
+                          );
+                          if (res.ok) {
+                            setViewClassId(null);
+                          }
+                        }}
+                        className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                      >
+                        Generate Result Now
+                      </button>
+                    )
                   )}
                 </div>
               )}

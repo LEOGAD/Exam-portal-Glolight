@@ -586,6 +586,70 @@ function mergeRecordMap<T>(
   return out;
 }
 
+function mergeGeneratedResultsMap(
+  baseMap: PortalDatabase['generatedResults'] | null,
+  localMap: PortalDatabase['generatedResults'],
+  remoteMap: PortalDatabase['generatedResults'],
+  preferLocal: boolean
+): PortalDatabase['generatedResults'] {
+  const keys = new Set([
+    ...Object.keys(baseMap || {}),
+    ...Object.keys(localMap || {}),
+    ...Object.keys(remoteMap || {}),
+  ]);
+  const out: PortalDatabase['generatedResults'] = {};
+  const parseTs = (iso?: string) => {
+    const t = iso ? Date.parse(iso) : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+  for (const k of keys) {
+    const b = baseMap ? baseMap[k] : undefined;
+    const l = localMap?.[k];
+    const r = remoteMap?.[k];
+
+    if (l && r) {
+      if (baseMap) {
+        const lChanged = !deepEqual(l, b);
+        const rChanged = !deepEqual(r, b);
+        if (lChanged && !rChanged) {
+          out[k] = l;
+          continue;
+        }
+        if (!lChanged && rChanged) {
+          out[k] = r;
+          continue;
+        }
+      }
+      const lt = parseTs(l.generatedAt);
+      const rt = parseTs(r.generatedAt);
+      if (lt !== rt) {
+        out[k] = lt > rt ? l : r;
+      } else {
+        out[k] = preferLocal ? l : r;
+      }
+      continue;
+    }
+
+    if (!baseMap) {
+      const pick = l || r;
+      if (pick) out[k] = pick;
+      continue;
+    }
+
+    const lChanged = !deepEqual(l, b);
+    const rChanged = !deepEqual(r, b);
+    if (lChanged && !rChanged) {
+      if (l) out[k] = l;
+    } else if (!lChanged && rChanged) {
+      if (r) out[k] = r;
+    } else {
+      const pick = preferLocal ? l : r;
+      if (pick) out[k] = pick;
+    }
+  }
+  return out;
+}
+
 function mergeEntityArray<T extends { id: string }>(
   baseArr: T[] | null,
   localArr: T[],
@@ -773,7 +837,7 @@ export function mergePortalDatabases(
       remote.remarks,
       preferLocal
     ),
-    generatedResults: mergeRecordMap(
+    generatedResults: mergeGeneratedResultsMap(
       base ? base.generatedResults : null,
       local.generatedResults,
       remote.generatedResults,

@@ -327,6 +327,42 @@ function mergeRecordMapServer(localRec: unknown, remoteRec: unknown): Record<str
   return { ...r, ...l };
 }
 
+function mergeGeneratedResultsServer(
+  localRec: unknown,
+  remoteRec: unknown
+): Record<string, unknown> {
+  const l =
+    localRec && typeof localRec === 'object'
+      ? (localRec as Record<string, Record<string, unknown>>)
+      : {};
+  const r =
+    remoteRec && typeof remoteRec === 'object'
+      ? (remoteRec as Record<string, Record<string, unknown>>)
+      : {};
+  const keys = new Set([...Object.keys(r), ...Object.keys(l)]);
+  const out: Record<string, unknown> = {};
+  const parseTs = (val: unknown) => {
+    const t = typeof val === 'string' ? Date.parse(val) : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+  for (const k of keys) {
+    const lv = l[k];
+    const rv = r[k];
+    if (lv && rv) {
+      const lt = parseTs(lv.generatedAt);
+      const rt = parseTs(rv.generatedAt);
+      if (lt !== rt) {
+        out[k] = lt > rt ? lv : rv;
+      } else {
+        out[k] = lv;
+      }
+    } else if (lv || rv) {
+      out[k] = lv || rv;
+    }
+  }
+  return out;
+}
+
 function mergeBeaconDb(
   localDb: Record<string, unknown>,
   remoteDb: Record<string, unknown>
@@ -357,7 +393,7 @@ function mergeBeaconDb(
   merged.extraSheets = mergeScoreSheetsServer(localDb.extraSheets, remoteDb.extraSheets);
   merged.behaviours = mergeRecordMapServer(localDb.behaviours, remoteDb.behaviours);
   merged.remarks = mergeRecordMapServer(localDb.remarks, remoteDb.remarks);
-  merged.generatedResults = mergeRecordMapServer(
+  merged.generatedResults = mergeGeneratedResultsServer(
     localDb.generatedResults,
     remoteDb.generatedResults
   );

@@ -1,5 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Lock, Plus, Trash2, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Lock,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Upload,
+  User,
+  Users,
+} from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
 import {
   ClassGroup,
@@ -829,34 +842,159 @@ export const SchoolHeadSettingPage: React.FC = () => {
 };
 
 /* 5. BEHAVIOUR & ATTENDANCE PAGE */
-const DEFAULT_TRAITS: OfficialBehaviourTraits = {
-  handwriting: 5,
-  neatness: 5,
-  punctuality: 5,
-  attentiveness: 5,
-  initiative: 5,
-  respect: 5,
-  obedience: 5,
-  attitude: 5,
-  honesty: 5,
-  creativity: 5,
+const EMPTY_TRAITS: OfficialBehaviourTraits = {
+  handwriting: 0,
+  neatness: 0,
+  punctuality: 0,
+  attentiveness: 0,
+  initiative: 0,
+  respect: 0,
+  obedience: 0,
+  attitude: 0,
+  honesty: 0,
+  creativity: 0,
 };
 
-const TRAIT_ITEMS: { key: keyof OfficialBehaviourTraits; label: string }[] = [
-  { key: 'handwriting', label: 'HANDWRITING' },
-  { key: 'neatness', label: 'NEATNESS' },
-  { key: 'punctuality', label: 'PUNCTUALITY' },
-  { key: 'attentiveness', label: 'ATTENTIVENESS' },
-  { key: 'initiative', label: 'INITIATIVE' },
-  { key: 'respect', label: 'RESPECT' },
-  { key: 'obedience', label: 'OBEDIENCE' },
-  { key: 'attitude', label: 'ATTITUDE' },
-  { key: 'honesty', label: 'HONESTY' },
-  { key: 'creativity', label: 'CREATIVITY' },
+const TRAIT_ITEMS: { key: keyof OfficialBehaviourTraits; label: string; short: string }[] = [
+  { key: 'handwriting', label: 'HANDWRITING', short: 'HW' },
+  { key: 'neatness', label: 'NEATNESS', short: 'NEAT' },
+  { key: 'punctuality', label: 'PUNCTUALITY', short: 'PUNC' },
+  { key: 'attentiveness', label: 'ATTENTIVENESS', short: 'ATTN' },
+  { key: 'initiative', label: 'INITIATIVE', short: 'INIT' },
+  { key: 'respect', label: 'RESPECT', short: 'RESP' },
+  { key: 'obedience', label: 'OBEDIENCE', short: 'OBED' },
+  { key: 'attitude', label: 'ATTITUDE', short: 'ATTD' },
+  { key: 'honesty', label: 'HONESTY', short: 'HON' },
+  { key: 'creativity', label: 'CREATIVITY', short: 'CREA' },
 ];
 
+const RATING_LABELS: Record<number, string> = {
+  5: 'Excellent',
+  4: 'Very Good',
+  3: 'Satisfactory',
+  2: 'Poor',
+  1: 'Very Poor',
+};
+
+interface BehaviourDraft {
+  daysOpened: number;
+  daysPresent: number;
+  traits: OfficialBehaviourTraits;
+}
+
+const buildAllTraits = (val: number): OfficialBehaviourTraits => ({
+  handwriting: val,
+  neatness: val,
+  punctuality: val,
+  attentiveness: val,
+  initiative: val,
+  respect: val,
+  obedience: val,
+  attitude: val,
+  honesty: val,
+  creativity: val,
+});
+
+const sanitizeTraitRating = (raw: unknown): number => {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(5, Math.max(1, Math.round(num)));
+};
+
+const extractBehaviourDraft = (
+  rec:
+    | {
+        daysOpened?: number;
+        daysPresent?: number;
+        traits?: OfficialBehaviourTraits;
+        affective?: {
+          punctuality?: number;
+          neatness?: number;
+          politeness?: number;
+          honesty?: number;
+          cooperation?: number;
+          attentiveness?: number;
+        };
+        psychomotor?: {
+          handwriting?: number;
+          verbalFluency?: number;
+          sports?: number;
+          crafts?: number;
+        };
+      }
+    | undefined
+): BehaviourDraft => {
+  if (!rec) {
+    return {
+      daysOpened: 0,
+      daysPresent: 0,
+      traits: { ...EMPTY_TRAITS },
+    };
+  }
+  const traits: OfficialBehaviourTraits = rec.traits
+    ? {
+        handwriting: sanitizeTraitRating(rec.traits.handwriting),
+        neatness: sanitizeTraitRating(rec.traits.neatness),
+        punctuality: sanitizeTraitRating(rec.traits.punctuality),
+        attentiveness: sanitizeTraitRating(rec.traits.attentiveness),
+        initiative: sanitizeTraitRating(rec.traits.initiative),
+        respect: sanitizeTraitRating(rec.traits.respect),
+        obedience: sanitizeTraitRating(rec.traits.obedience),
+        attitude: sanitizeTraitRating(rec.traits.attitude),
+        honesty: sanitizeTraitRating(rec.traits.honesty),
+        creativity: sanitizeTraitRating(rec.traits.creativity),
+      }
+    : {
+        handwriting: sanitizeTraitRating(rec.psychomotor?.handwriting),
+        neatness: sanitizeTraitRating(rec.affective?.neatness),
+        punctuality: sanitizeTraitRating(rec.affective?.punctuality),
+        attentiveness: sanitizeTraitRating(rec.affective?.attentiveness),
+        initiative: sanitizeTraitRating(rec.psychomotor?.verbalFluency),
+        respect: sanitizeTraitRating(rec.affective?.politeness),
+        obedience: sanitizeTraitRating(rec.affective?.cooperation),
+        attitude: sanitizeTraitRating(rec.psychomotor?.sports),
+        honesty: sanitizeTraitRating(rec.affective?.honesty),
+        creativity: sanitizeTraitRating(rec.psychomotor?.crafts),
+      };
+  return {
+    daysOpened: Number.isFinite(Number(rec.daysOpened)) ? Math.max(0, Number(rec.daysOpened)) : 0,
+    daysPresent: Number.isFinite(Number(rec.daysPresent))
+      ? Math.max(0, Number(rec.daysPresent))
+      : 0,
+    traits,
+  };
+};
+
+const toBehaviourRecordPayload = (draft: BehaviourDraft) => ({
+  daysOpened: draft.daysOpened,
+  daysPresent: draft.daysPresent,
+  traits: { ...draft.traits },
+  affective: {
+    punctuality: draft.traits.punctuality,
+    neatness: draft.traits.neatness,
+    politeness: draft.traits.respect,
+    honesty: draft.traits.honesty,
+    cooperation: draft.traits.obedience,
+    attentiveness: draft.traits.attentiveness,
+  },
+  psychomotor: {
+    handwriting: draft.traits.handwriting,
+    verbalFluency: draft.traits.initiative,
+    sports: draft.traits.attitude,
+    crafts: draft.traits.creativity,
+    musicalSkills: draft.traits.creativity,
+  },
+});
+
 export const BehaviourPage: React.FC = () => {
-  const { db, session, currentStaff, saveStudentBehaviour, setActivePage } = usePortal();
+  const {
+    db,
+    session,
+    currentStaff,
+    saveStudentBehaviour,
+    saveBulkBehaviours,
+    setActivePage,
+  } = usePortal();
   const isAdmin = session?.role === 'admin';
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
@@ -874,6 +1012,8 @@ export const BehaviourPage: React.FC = () => {
   }, [db.classes, db.classTeacherAllocations, db.subjectAllocations, isAdmin, currentStaff]);
 
   const [classId, setClassId] = useState(availableClasses[0]?.id || '');
+  const [entryMode, setEntryMode] = useState<'student' | 'class'>('student');
+  const [batchDaysOpened, setBatchDaysOpened] = useState('');
 
   useEffect(() => {
     if (availableClasses.length > 0) {
@@ -885,6 +1025,7 @@ export const BehaviourPage: React.FC = () => {
     }
   }, [availableClasses, classId]);
 
+  const selectedClass = db.classes.find((c) => c.id === classId);
   const isClassGenerated = classId
     ? isClassResultGenerated(db, activeSession, activeTerm, classId)
     : false;
@@ -893,7 +1034,14 @@ export const BehaviourPage: React.FC = () => {
     if (!classId || availableClasses.length === 0) return [];
     if (!isAdmin && !availableClasses.some((c) => c.id === classId)) return [];
 
-    let list = db.students.filter((s) => s.classId === classId && s.mode === 'Active');
+    let list = db.students.filter(
+      (s) =>
+        (s.classId === classId ||
+          (selectedClass &&
+            (s.classId === selectedClass.name ||
+              (s as unknown as { class?: string }).class === selectedClass.name))) &&
+        s.mode === 'Active'
+    );
 
     if (!isAdmin && currentStaff) {
       const ctAlloc = db.classTeacherAllocations.find(
@@ -905,102 +1053,424 @@ export const BehaviourPage: React.FC = () => {
     }
 
     return list.sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
-  }, [db.students, classId, availableClasses, isAdmin, currentStaff, db.classTeacherAllocations]);
+  }, [
+    db.students,
+    classId,
+    selectedClass,
+    availableClasses,
+    isAdmin,
+    currentStaff,
+    db.classTeacherAllocations,
+  ]);
 
   const [studentId, setStudentId] = useState(students[0]?.id || '');
 
   const currentStudentId = students.some((s) => s.id === studentId)
     ? studentId
     : students[0]?.id || '';
+  const currentStudentIdx = students.findIndex((s) => s.id === currentStudentId);
 
-  const extractTraits = (rec: typeof db.behaviours[string] | undefined): OfficialBehaviourTraits => {
-    if (!rec) return { ...DEFAULT_TRAITS };
-    if (rec.traits) return { ...DEFAULT_TRAITS, ...rec.traits };
-    return {
-      handwriting: rec.psychomotor?.handwriting ?? 5,
-      neatness: rec.affective?.neatness ?? 5,
-      punctuality: rec.affective?.punctuality ?? 5,
-      attentiveness: rec.affective?.attentiveness ?? 5,
-      initiative: 5,
-      respect: rec.affective?.politeness ?? 5,
-      obedience: rec.affective?.cooperation ?? 5,
-      attitude: 5,
-      honesty: rec.affective?.honesty ?? 5,
-      creativity: rec.psychomotor?.crafts ?? 5,
-    };
-  };
-
-  const existing = currentStudentId
-    ? db.behaviours[makeStudentTermKey(activeSession, activeTerm, currentStudentId)]
-    : undefined;
-
-  const [daysOpened, setDaysOpened] = useState(existing?.daysOpened ?? 64);
-  const [daysPresent, setDaysPresent] = useState(existing?.daysPresent ?? 62);
-  const [traits, setTraits] = useState<OfficialBehaviourTraits>(() => extractTraits(existing));
+  const [draftsByStudent, setDraftsByStudent] = useState<Record<string, BehaviourDraft>>({});
+  const [cellBuffers, setCellBuffers] = useState<Record<string, string>>({});
   const [behaviourDirty, setBehaviourDirty] = useState(false);
-  const loadedBehaviourKeyRef = useRef('');
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [savedTime, setSavedTime] = useState('');
 
-  const loadForStudent = (sid: string) => {
-    setStudentId(sid);
+  const loadedContextRef = useRef('');
+  const dirtyStudentIdsRef = useRef<Set<string>>(new Set());
+  const sessionEditedStudentIdsRef = useRef<Set<string>>(new Set());
+  const draftsRef = useRef(draftsByStudent);
+  draftsRef.current = draftsByStudent;
+  const behaviourDirtyRef = useRef(behaviourDirty);
+  behaviourDirtyRef.current = behaviourDirty;
+  const saveBulkRef = useRef(saveBulkBehaviours);
+  saveBulkRef.current = saveBulkBehaviours;
+  const activeContextRef = useRef({ activeSession, activeTerm, classId, isClassGenerated });
+  activeContextRef.current = { activeSession, activeTerm, classId, isClassGenerated };
+
+  // Populate drafts for active class while NEVER overwriting students edited in this session
+  useEffect(() => {
+    const contextKey = classId ? `${activeSession}|${activeTerm}|${classId}` : '';
+    const isNewContext = loadedContextRef.current !== contextKey;
+    if (isNewContext) {
+      loadedContextRef.current = contextKey;
+      dirtyStudentIdsRef.current.clear();
+      sessionEditedStudentIdsRef.current.clear();
+      setCellBuffers({});
+      setBehaviourDirty(false);
+      setAutoSaveStatus('idle');
+      setSavedTime('');
+    }
+
+    if (!classId || students.length === 0) {
+      if (isNewContext) setDraftsByStudent({});
+      return;
+    }
+
+    if (isNewContext) {
+      const next: Record<string, BehaviourDraft> = {};
+      for (const stu of students) {
+        const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, stu.id)];
+        next[stu.id] = extractBehaviourDraft(rec);
+      }
+      setDraftsByStudent(next);
+      return;
+    }
+
+    if (behaviourDirtyRef.current) return;
+
+    setDraftsByStudent((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const stu of students) {
+        if (
+          dirtyStudentIdsRef.current.has(stu.id) ||
+          sessionEditedStudentIdsRef.current.has(stu.id)
+        ) {
+          continue;
+        }
+        const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, stu.id)];
+        const hydrated = extractBehaviourDraft(rec);
+        const cur = next[stu.id];
+        if (
+          !cur ||
+          cur.daysOpened !== hydrated.daysOpened ||
+          cur.daysPresent !== hydrated.daysPresent ||
+          TRAIT_ITEMS.some(({ key }) => cur.traits[key] !== hydrated.traits[key])
+        ) {
+          next[stu.id] = hydrated;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [classId, activeSession, activeTerm, students, db.behaviours]);
+
+  const flushAutoSave = useCallback((silent = true) => {
+    const {
+      activeSession: sess,
+      activeTerm: term,
+      classId: clsId,
+      isClassGenerated: locked,
+    } = activeContextRef.current;
+    if (!clsId || locked) return;
+    const dirtyIds = Array.from(dirtyStudentIdsRef.current);
+    if (dirtyIds.length === 0) {
+      setBehaviourDirty(false);
+      return;
+    }
+    const payload: Record<string, ReturnType<typeof toBehaviourRecordPayload>> = {};
+    for (const sid of dirtyIds) {
+      const draft = draftsRef.current[sid];
+      if (draft) {
+        payload[sid] = toBehaviourRecordPayload(draft);
+      }
+    }
+    if (Object.keys(payload).length === 0) {
+      dirtyStudentIdsRef.current.clear();
+      setBehaviourDirty(false);
+      return;
+    }
+    saveBulkRef.current(sess, term, clsId, payload, { silent });
+    dirtyStudentIdsRef.current.clear();
     setBehaviourDirty(false);
-    const rec = db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)];
-    setDaysOpened(rec?.daysOpened ?? 64);
-    setDaysPresent(rec?.daysPresent ?? 62);
-    setTraits(extractTraits(rec));
+    setAutoSaveStatus('saved');
+    setSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  }, []);
+
+  // Debounced auto-save (600ms) so switching students or waiting never loses edits or resets to 5
+  useEffect(() => {
+    if (!behaviourDirty || isClassGenerated || !classId) return;
+    const timer = window.setTimeout(() => {
+      flushAutoSave(true);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [behaviourDirty, draftsByStudent, isClassGenerated, classId, flushAutoSave]);
+
+  // Flush pending edits on hide / page exit / unmount
+  useEffect(() => {
+    const flushPending = () => {
+      if (dirtyStudentIdsRef.current.size > 0) {
+        flushAutoSave(true);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPending();
+      }
+    };
+    window.addEventListener('pagehide', flushPending);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushPending);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushPending();
+    };
+  }, [flushAutoSave]);
+
+  const currentDraft: BehaviourDraft = currentStudentId
+    ? draftsByStudent[currentStudentId] ||
+      extractBehaviourDraft(
+        db.behaviours[makeStudentTermKey(activeSession, activeTerm, currentStudentId)]
+      )
+    : { daysOpened: 0, daysPresent: 0, traits: { ...EMPTY_TRAITS } };
+
+  const markStudentDirty = (sid: string) => {
+    dirtyStudentIdsRef.current.add(sid);
+    sessionEditedStudentIdsRef.current.add(sid);
+    setBehaviourDirty(true);
+    setAutoSaveStatus('saving');
   };
 
-  useEffect(() => {
-    const nextKey = currentStudentId
-      ? makeStudentTermKey(activeSession, activeTerm, currentStudentId)
-      : '';
-    const isNewContext = loadedBehaviourKeyRef.current !== nextKey;
-    if (isNewContext) {
-      loadedBehaviourKeyRef.current = nextKey;
-      setBehaviourDirty(false);
-    }
-    if (currentStudentId && (isNewContext || !behaviourDirty)) {
-      const rec = db.behaviours[nextKey];
-      setDaysOpened(rec?.daysOpened ?? 64);
-      setDaysPresent(rec?.daysPresent ?? 62);
-      setTraits(extractTraits(rec));
-    }
-  }, [currentStudentId, activeSession, activeTerm, db.behaviours, behaviourDirty]);
+  const updateAttendanceInput = (
+    sid: string,
+    field: 'daysOpened' | 'daysPresent',
+    rawVal: string
+  ) => {
+    if (!sid || isClassGenerated) return;
+    const bufferKey = `${sid}::${field}`;
+    const trimmed = rawVal.trim();
+    const numeric =
+      trimmed === ''
+        ? 0
+        : Math.min(365, Math.max(0, Math.round(Number(trimmed)) || 0));
+    const displayBuf = trimmed !== '' && Number(trimmed) > 365 ? '365' : rawVal;
 
-  const handleSave = () => {
-    if (isClassGenerated) return;
-    setBehaviourDirty(false);
-    saveStudentBehaviour(activeSession, activeTerm, currentStudentId, {
-      daysOpened,
-      daysPresent,
-      traits,
-      affective: {
-        punctuality: traits.punctuality,
-        neatness: traits.neatness,
-        politeness: traits.respect,
-        honesty: traits.honesty,
-        cooperation: traits.obedience,
-        attentiveness: traits.attentiveness,
-      },
-      psychomotor: {
-        handwriting: traits.handwriting,
-        verbalFluency: traits.initiative,
-        sports: traits.attitude,
-        crafts: traits.creativity,
-        musicalSkills: traits.creativity,
-      },
+    markStudentDirty(sid);
+    setCellBuffers((prev) => ({ ...prev, [bufferKey]: displayBuf }));
+    setDraftsByStudent((prev) => {
+      const base =
+        prev[sid] ||
+        extractBehaviourDraft(db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)]);
+      return {
+        ...prev,
+        [sid]: {
+          ...base,
+          [field]: numeric,
+        },
+      };
     });
+  };
+
+  const clearCellBuffer = (bufferKey: string) => {
+    setCellBuffers((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, bufferKey)) return prev;
+      const next = { ...prev };
+      delete next[bufferKey];
+      return next;
+    });
+  };
+
+  const updateTraitRating = (
+    sid: string,
+    key: keyof OfficialBehaviourTraits,
+    rating: number
+  ) => {
+    if (!sid || isClassGenerated) return;
+    const nextVal = rating <= 0 ? 0 : Math.min(5, Math.max(1, Math.round(rating)));
+    markStudentDirty(sid);
+    setDraftsByStudent((prev) => {
+      const base =
+        prev[sid] ||
+        extractBehaviourDraft(db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)]);
+      return {
+        ...prev,
+        [sid]: {
+          ...base,
+          traits: {
+            ...base.traits,
+            [key]: nextVal,
+          },
+        },
+      };
+    });
+  };
+
+  const updateTraitFromText = (
+    sid: string,
+    key: keyof OfficialBehaviourTraits,
+    rawVal: string
+  ) => {
+    if (!sid || isClassGenerated) return;
+    const bufferKey = `${sid}::trait::${key}`;
+    const trimmed = rawVal.trim();
+    if (trimmed === '') {
+      setCellBuffers((prev) => ({ ...prev, [bufferKey]: '' }));
+      updateTraitRating(sid, key, 0);
+      return;
+    }
+    // Keep only last typed valid digit 1-5 if someone types quickly over an existing digit
+    const digitMatch = /[1-5]/.exec(trimmed.slice(-1)) || /[1-5]/.exec(trimmed);
+    if (!digitMatch) {
+      setCellBuffers((prev) => ({ ...prev, [bufferKey]: '' }));
+      updateTraitRating(sid, key, 0);
+      return;
+    }
+    const clamped = Number(digitMatch[0]);
+    setCellBuffers((prev) => ({ ...prev, [bufferKey]: String(clamped) }));
+    updateTraitRating(sid, key, clamped);
+  };
+
+  const applyAllTraitsForStudent = (sid: string, val: number) => {
+    if (!sid || isClassGenerated) return;
+    markStudentDirty(sid);
+    setDraftsByStudent((prev) => {
+      const base =
+        prev[sid] ||
+        extractBehaviourDraft(db.behaviours[makeStudentTermKey(activeSession, activeTerm, sid)]);
+      return {
+        ...prev,
+        [sid]: {
+          ...base,
+          traits: buildAllTraits(val),
+        },
+      };
+    });
+  };
+
+  const applyDaysOpenedToClass = () => {
+    if (isClassGenerated || students.length === 0) return;
+    const parsed = Math.min(365, Math.max(0, Math.round(Number(batchDaysOpened)) || 0));
+    setDraftsByStudent((prev) => {
+      const next = { ...prev };
+      for (const stu of students) {
+        const base =
+          next[stu.id] ||
+          extractBehaviourDraft(db.behaviours[makeStudentTermKey(activeSession, activeTerm, stu.id)]);
+        next[stu.id] = {
+          ...base,
+          daysOpened: parsed,
+        };
+        dirtyStudentIdsRef.current.add(stu.id);
+        sessionEditedStudentIdsRef.current.add(stu.id);
+      }
+      return next;
+    });
+    setCellBuffers({});
+    setBehaviourDirty(true);
+    setAutoSaveStatus('saving');
+  };
+
+  const handleSaveCurrentStudent = () => {
+    if (isClassGenerated || !currentStudentId) return;
+    const payload = toBehaviourRecordPayload(currentDraft);
+    dirtyStudentIdsRef.current.delete(currentStudentId);
+    sessionEditedStudentIdsRef.current.add(currentStudentId);
+    saveStudentBehaviour(activeSession, activeTerm, currentStudentId, payload);
+    if (dirtyStudentIdsRef.current.size > 0) {
+      flushAutoSave(true);
+    } else {
+      setBehaviourDirty(false);
+      setAutoSaveStatus('saved');
+      setSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    }
+  };
+
+  const handleSaveAllClass = () => {
+    if (isClassGenerated || students.length === 0) return;
+    const payload: Record<string, ReturnType<typeof toBehaviourRecordPayload>> = {};
+    for (const stu of students) {
+      const draft =
+        draftsByStudent[stu.id] ||
+        extractBehaviourDraft(db.behaviours[makeStudentTermKey(activeSession, activeTerm, stu.id)]);
+      const hasAnyTrait = TRAIT_ITEMS.some(({ key }) => draft.traits[key] > 0);
+      if (
+        dirtyStudentIdsRef.current.has(stu.id) ||
+        draft.daysOpened > 0 ||
+        draft.daysPresent > 0 ||
+        hasAnyTrait
+      ) {
+        payload[stu.id] = toBehaviourRecordPayload(draft);
+        sessionEditedStudentIdsRef.current.add(stu.id);
+      }
+    }
+    dirtyStudentIdsRef.current.clear();
+    setBehaviourDirty(false);
+    if (Object.keys(payload).length > 0) {
+      saveBulkBehaviours(activeSession, activeTerm, classId, payload);
+      setAutoSaveStatus('saved');
+      setSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    }
+  };
+
+  const selectStudent = (sid: string) => {
+    if (dirtyStudentIdsRef.current.size > 0) {
+      flushAutoSave(true);
+    }
+    setStudentId(sid);
+  };
+
+  const getAttendanceInputDisplay = (sid: string, field: 'daysOpened' | 'daysPresent', val: number) => {
+    const bufferKey = `${sid}::${field}`;
+    if (Object.prototype.hasOwnProperty.call(cellBuffers, bufferKey)) {
+      return cellBuffers[bufferKey];
+    }
+    return val > 0 ? val : '';
+  };
+
+  const getTraitInputDisplay = (
+    sid: string,
+    key: keyof OfficialBehaviourTraits,
+    val: number
+  ) => {
+    const bufferKey = `${sid}::trait::${key}`;
+    if (Object.prototype.hasOwnProperty.call(cellBuffers, bufferKey)) {
+      return cellBuffers[bufferKey];
+    }
+    return val > 0 ? val : '';
+  };
+
+  const hasStudentBehaviourData = (stuId: string) => {
+    const d = draftsByStudent[stuId];
+    if (!d) return false;
+    return d.daysOpened > 0 || d.daysPresent > 0 || TRAIT_ITEMS.some(({ key }) => d.traits[key] > 0);
   };
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="font-display text-xl font-bold text-slate-800">
-          Behaviour & Attendance
-        </h1>
-        <p className="mt-0.5 text-xs text-slate-500">
-          Record the 10 Report Sheet behaviour ratings (5 = Excellent, 4 = Very Good, 3 = Satisfactory, 2 = Poor, 1 = Very Poor) and attendance for {activeSession}{' '}
-          {activeTerm}.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold text-slate-800">
+            Behaviour & Attendance
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Record the 10 Report Sheet behaviour ratings (5 = Excellent, 4 = Very Good, 3 = Satisfactory, 2 = Poor, 1 = Very Poor) and attendance for {activeSession}{' '}
+            {activeTerm}. Changes auto-save as you input.
+          </p>
+        </div>
+
+        <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => {
+              if (dirtyStudentIdsRef.current.size > 0) flushAutoSave(true);
+              setEntryMode('student');
+            }}
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              entryMode === 'student'
+                ? 'bg-[#52C4A9] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <User className="h-3.5 w-3.5" />
+            Per Student
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (dirtyStudentIdsRef.current.size > 0) flushAutoSave(true);
+              setEntryMode('class');
+            }}
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              entryMode === 'class'
+                ? 'bg-[#52C4A9] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Whole Class Grid
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs text-xs">
@@ -1009,6 +1479,7 @@ export const BehaviourPage: React.FC = () => {
           <select
             value={classId}
             onChange={(e) => {
+              if (dirtyStudentIdsRef.current.size > 0) flushAutoSave(true);
               setClassId(e.target.value);
             }}
             className="w-full rounded-lg border border-slate-200 px-3 py-2"
@@ -1028,25 +1499,83 @@ export const BehaviourPage: React.FC = () => {
             )}
           </select>
         </div>
-        <div>
-          <label className="block font-semibold text-slate-700 mb-1">Student</label>
-          <select
-            value={currentStudentId}
-            onChange={(e) => loadForStudent(e.target.value)}
-            disabled={students.length === 0}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-50"
-          >
-            {students.length === 0 ? (
-              <option value="">No active students in assigned class</option>
-            ) : (
-              students.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {getStudentFullName(s)} ({s.serialNumber})
-                </option>
-              ))
-            )}
-          </select>
-        </div>
+
+        {entryMode === 'student' ? (
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Student ({students.length} active)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={students.length <= 1 || currentStudentIdx <= 0}
+                onClick={() => {
+                  if (currentStudentIdx > 0) selectStudent(students[currentStudentIdx - 1].id);
+                }}
+                title="Previous student"
+                className="rounded-lg border border-slate-200 px-2.5 py-2 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <select
+                value={currentStudentId}
+                onChange={(e) => selectStudent(e.target.value)}
+                disabled={students.length === 0}
+                className="flex-1 rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-50"
+              >
+                {students.length === 0 ? (
+                  <option value="">No active students in assigned class</option>
+                ) : (
+                  students.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {hasStudentBehaviourData(s.id) ? '✓ ' : ''}
+                      {getStudentFullName(s)} ({s.serialNumber})
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                disabled={students.length <= 1 || currentStudentIdx >= students.length - 1}
+                onClick={() => {
+                  if (currentStudentIdx >= 0 && currentStudentIdx < students.length - 1) {
+                    selectStudent(students[currentStudentIdx + 1].id);
+                  }
+                }}
+                title="Next student"
+                className="rounded-lg border border-slate-200 px-2.5 py-2 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Apply Total Days Opened to All Students
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={365}
+                disabled={isClassGenerated || students.length === 0}
+                placeholder="e.g. 64"
+                value={batchDaysOpened}
+                onChange={(e) => setBatchDaysOpened(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100"
+              />
+              <button
+                type="button"
+                disabled={isClassGenerated || students.length === 0 || !batchDaysOpened.trim()}
+                onClick={applyDaysOpenedToClass}
+                className="shrink-0 rounded-lg bg-slate-800 px-3.5 py-2 font-semibold text-white hover:bg-slate-900 disabled:opacity-40 cursor-pointer"
+              >
+                Apply All
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {isClassGenerated && (
@@ -1074,14 +1603,14 @@ export const BehaviourPage: React.FC = () => {
         </div>
       )}
 
-      {!currentStudentId || students.length === 0 ? (
+      {students.length === 0 || (entryMode === 'student' && !currentStudentId) ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
           {availableClasses.length === 0
             ? 'No classes have been assigned to your staff account yet. Please contact the administrator.'
             : 'No active students found in your assigned class.'}
         </div>
-      ) : (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-5 text-xs">
+      ) : entryMode === 'student' ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-5 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
@@ -1089,12 +1618,20 @@ export const BehaviourPage: React.FC = () => {
               </label>
               <input
                 type="number"
+                inputMode="numeric"
+                min={0}
+                max={365}
+                placeholder="0"
                 disabled={isClassGenerated}
-                value={daysOpened}
-                onChange={(e) => {
-                  setBehaviourDirty(true);
-                  setDaysOpened(Number(e.target.value));
-                }}
+                value={getAttendanceInputDisplay(
+                  currentStudentId,
+                  'daysOpened',
+                  currentDraft.daysOpened
+                )}
+                onBlur={() => clearCellBuffer(`${currentStudentId}::daysOpened`)}
+                onChange={(e) =>
+                  updateAttendanceInput(currentStudentId, 'daysOpened', e.target.value)
+                }
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
@@ -1104,12 +1641,20 @@ export const BehaviourPage: React.FC = () => {
               </label>
               <input
                 type="number"
+                inputMode="numeric"
+                min={0}
+                max={365}
+                placeholder="0"
                 disabled={isClassGenerated}
-                value={daysPresent}
-                onChange={(e) => {
-                  setBehaviourDirty(true);
-                  setDaysPresent(Number(e.target.value));
-                }}
+                value={getAttendanceInputDisplay(
+                  currentStudentId,
+                  'daysPresent',
+                  currentDraft.daysPresent
+                )}
+                onBlur={() => clearCellBuffer(`${currentStudentId}::daysPresent`)}
+                onChange={(e) =>
+                  updateAttendanceInput(currentStudentId, 'daysPresent', e.target.value)
+                }
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
@@ -1118,56 +1663,236 @@ export const BehaviourPage: React.FC = () => {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-slate-800">
-                Report Sheet Behaviour Ratings (1–5)
+                Report Sheet Behaviour Ratings (Tap 1–5 or Leave Unrated)
               </h3>
-              <button
-                type="button"
-                disabled={isClassGenerated}
-                onClick={() => {
-                  setBehaviourDirty(true);
-                  setTraits({ ...DEFAULT_TRAITS });
-                }}
-                className="rounded border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-              >
-                Set All to 5 (Excellent)
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {TRAIT_ITEMS.map(({ key, label }) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2"
-                >
-                  <span className="font-semibold text-[11px] text-slate-700">{label}</span>
-                  <select
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[5, 4, 3].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
                     disabled={isClassGenerated}
-                    value={traits[key]}
-                    onChange={(e) => {
-                      setBehaviourDirty(true);
-                      setTraits({ ...traits, [key]: Number(e.target.value) });
-                    }}
-                    className="rounded border border-slate-200 px-2 py-1 font-mono font-bold disabled:bg-slate-100 disabled:text-slate-500"
+                    onClick={() => applyAllTraitsForStudent(currentStudentId, preset)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    {[5, 4, 3, 2, 1].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+                    Set All {preset} ({RATING_LABELS[preset]})
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={isClassGenerated}
+                  onClick={() => applyAllTraitsForStudent(currentStudentId, 0)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {TRAIT_ITEMS.map(({ key, label }) => {
+                const currentVal = currentDraft.traits[key] || 0;
+                return (
+                  <div
+                    key={key}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 transition-colors ${
+                      currentVal > 0
+                        ? 'border-teal-200 bg-teal-50/30'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div>
+                      <span className="font-semibold text-[11px] text-slate-800">{label}</span>
+                      <span className="ml-2 text-[10.5px] font-medium text-slate-500">
+                        {currentVal > 0 ? RATING_LABELS[currentVal] : 'Not rated'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((n) => {
+                        const active = currentVal === n;
+                        return (
+                          <button
+                            key={n}
+                            type="button"
+                            disabled={isClassGenerated}
+                            title={`${n} - ${RATING_LABELS[n]}`}
+                            onClick={() =>
+                              updateTraitRating(currentStudentId, key, active ? 0 : n)
+                            }
+                            className={`h-7 w-7 rounded font-mono text-xs font-bold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                              active
+                                ? n >= 4
+                                  ? 'bg-[#20C997] text-white shadow-xs'
+                                  : n === 3
+                                    ? 'bg-amber-500 text-white shadow-xs'
+                                    : 'bg-rose-500 text-white shadow-xs'
+                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={isClassGenerated}
-            onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            Save Student Behaviour & Attendance
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            <div className="text-xs">
+              {autoSaveStatus === 'saving' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Saving changes...
+                </span>
+              ) : autoSaveStatus === 'saved' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                  <Check className="h-3.5 w-3.5" />
+                  Auto-saved at {savedTime}
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  Ratings auto-save automatically as you select them
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={isClassGenerated}
+              onClick={handleSaveCurrentStudent}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Save Student Behaviour & Attendance
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>
+              Type <strong className="text-slate-700">1–5</strong> per trait (or leave blank to clear). Key: 5=Excellent, 4=Very Good, 3=Satisfactory, 2=Poor, 1=Very Poor.
+            </span>
+            <div>
+              {autoSaveStatus === 'saving' ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-700">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Saving...
+                </span>
+              ) : autoSaveStatus === 'saved' ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700">
+                  <Check className="h-3 w-3" />
+                  Auto-saved {savedTime}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs tabular-nums">
+              <thead>
+                <tr className="border-y border-slate-200 bg-slate-50 text-slate-700">
+                  <th className="py-2.5 px-2.5 whitespace-nowrap">Student</th>
+                  <th className="py-2.5 px-1.5 text-center whitespace-nowrap" title="Total Days School Opened">
+                    Opened
+                  </th>
+                  <th className="py-2.5 px-1.5 text-center whitespace-nowrap" title="Days Student Present">
+                    Present
+                  </th>
+                  {TRAIT_ITEMS.map(({ key, label, short }) => (
+                    <th
+                      key={key}
+                      title={label}
+                      className="py-2.5 px-1 text-center font-bold whitespace-nowrap"
+                    >
+                      {short}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {students.map((stu) => {
+                  const draft =
+                    draftsByStudent[stu.id] ||
+                    extractBehaviourDraft(
+                      db.behaviours[makeStudentTermKey(activeSession, activeTerm, stu.id)]
+                    );
+                  return (
+                    <tr key={stu.id} className="hover:bg-slate-50/70">
+                      <td className="py-2 px-2.5 whitespace-nowrap">
+                        <div className="font-semibold text-slate-800">{getStudentFullName(stu)}</div>
+                        <div className="font-mono text-[10px] text-slate-400">{stu.serialNumber}</div>
+                      </td>
+                      <td className="py-2 px-1 text-center">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={365}
+                          disabled={isClassGenerated}
+                          placeholder="0"
+                          value={getAttendanceInputDisplay(stu.id, 'daysOpened', draft.daysOpened)}
+                          onBlur={() => clearCellBuffer(`${stu.id}::daysOpened`)}
+                          onChange={(e) =>
+                            updateAttendanceInput(stu.id, 'daysOpened', e.target.value)
+                          }
+                          className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono font-semibold focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
+                        />
+                      </td>
+                      <td className="py-2 px-1 text-center">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={365}
+                          disabled={isClassGenerated}
+                          placeholder="0"
+                          value={getAttendanceInputDisplay(stu.id, 'daysPresent', draft.daysPresent)}
+                          onBlur={() => clearCellBuffer(`${stu.id}::daysPresent`)}
+                          onChange={(e) =>
+                            updateAttendanceInput(stu.id, 'daysPresent', e.target.value)
+                          }
+                          className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono font-semibold focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
+                        />
+                      </td>
+                      {TRAIT_ITEMS.map(({ key, label }) => (
+                        <td key={key} className="py-2 px-1 text-center">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={2}
+                            disabled={isClassGenerated}
+                            placeholder="-"
+                            title={`${getStudentFullName(stu)} · ${label} (1–5)`}
+                            value={getTraitInputDisplay(stu.id, key, draft.traits[key])}
+                            onFocus={(e) => e.target.select()}
+                            onBlur={() => clearCellBuffer(`${stu.id}::trait::${key}`)}
+                            onChange={(e) => updateTraitFromText(stu.id, key, e.target.value)}
+                            className="w-9 rounded border border-slate-300 px-1 py-1 text-center font-mono font-bold focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex justify-end border-t border-slate-100 pt-3">
+            <button
+              type="button"
+              disabled={isClassGenerated}
+              onClick={handleSaveAllClass}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-5 py-2 font-semibold text-white hover:bg-[#17b083] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Save All Class Behaviour & Attendance
+            </button>
+          </div>
         </div>
       )}
     </div>

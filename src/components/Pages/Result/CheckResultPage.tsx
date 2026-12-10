@@ -317,13 +317,13 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           </div>
         </div>
 
-        <div className="w-24 sm:w-28 flex justify-center shrink-0">
-          <div className="h-[104px] w-[104px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-base font-bold text-slate-600 shadow-xs">
+        <div className="w-28 sm:w-32 flex justify-center shrink-0">
+          <div className="h-[120px] w-[120px] rounded-full overflow-hidden border-2 border-slate-900 bg-slate-100 flex items-center justify-center text-base font-bold text-slate-600 shadow-md">
             {stu.passportUrl ? (
               <img
                 src={stu.passportUrl}
                 alt={studentResult.fullName}
-                className="h-full w-full object-cover object-[50%_18%] contrast-[1.04]"
+                className="h-full w-full object-cover object-[50%_16%] contrast-[1.12] brightness-[1.02]"
               />
             ) : (
               `${stu.lastName.slice(0, 1)}${stu.firstName.slice(0, 1)}`
@@ -1186,13 +1186,13 @@ export const TranscriptPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="w-20 sm:w-24 flex justify-center shrink-0">
-              <div className="h-20 w-20 sm:h-[96px] sm:w-[96px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600 shadow-xs">
+            <div className="w-24 sm:w-28 flex justify-center shrink-0">
+              <div className="h-24 w-24 sm:h-[110px] sm:w-[110px] rounded-full overflow-hidden border-2 border-slate-900 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600 shadow-md">
                 {student.passportUrl ? (
                   <img
                     src={student.passportUrl}
                     alt={getStudentFullName(student)}
-                    className="h-full w-full object-cover object-[50%_18%] contrast-[1.04]"
+                    className="h-full w-full object-cover object-[50%_16%] contrast-[1.12] brightness-[1.02]"
                   />
                 ) : (
                   `${student.lastName.slice(0, 1)}${student.firstName.slice(0, 1)}`

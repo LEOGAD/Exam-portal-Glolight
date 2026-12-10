@@ -166,13 +166,13 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
           </div>
         </div>
 
-        <div className="w-20 sm:w-24 flex justify-center shrink-0">
-          <div className="h-20 w-20 sm:h-[100px] sm:w-[100px] rounded-full overflow-hidden border-2 border-slate-800 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600 shadow-xs">
+        <div className="w-24 sm:w-28 flex justify-center shrink-0">
+          <div className="h-24 w-24 sm:h-[112px] sm:w-[112px] rounded-full overflow-hidden border-2 border-slate-900 bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600 shadow-md">
             {stu.passportUrl ? (
               <img
                 src={stu.passportUrl}
                 alt={studentResult.fullName}
-                className="h-full w-full object-cover object-[50%_18%] contrast-[1.04]"
+                className="h-full w-full object-cover object-[50%_16%] contrast-[1.12] brightness-[1.02]"
               />
             ) : (
               `${stu.lastName.slice(0, 1)}${stu.firstName.slice(0, 1)}`

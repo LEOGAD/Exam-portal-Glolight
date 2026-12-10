@@ -18,6 +18,7 @@ import {
   ListChecks,
   LogOut,
   MessageSquareText,
+  Package,
   Printer,
   Settings,
   Shield,
@@ -638,10 +639,10 @@ export const Sidebar: React.FC = () => {
               </div>
             </div>
 
-            {/* E-Learning */}
+            {/* E-Learning & Store */}
             <div>
               <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
-                E-Learning
+                E-Learning &amp; Store
               </p>
               <div className="space-y-0.5">
                 <button
@@ -651,6 +652,14 @@ export const Sidebar: React.FC = () => {
                 >
                   <ListChecks className="h-4 w-4 shrink-0" />
                   <span>TOPICS / CBT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('inventory')}
+                  className={navItemCls('inventory')}
+                >
+                  <Package className="h-4 w-4 shrink-0" />
+                  <span>INVENTORY &amp; STORE</span>
                 </button>
               </div>
             </div>

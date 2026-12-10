@@ -16,6 +16,7 @@ import { ParentsPage } from './components/Pages/Admin/ParentsPage';
 import { StaffPage } from './components/Pages/Admin/StaffPage';
 import { ClassesPage } from './components/Pages/Admin/ClassesPage';
 import { SubjectsPage } from './components/Pages/Admin/SubjectsPage';
+import { InventoryPage } from './components/Pages/Admin/InventoryPage';
 import {
   AdmissionPage,
   CbtPage,
@@ -103,6 +104,8 @@ const PortalShell: React.FC = () => {
         return <SmsPage />;
       case 'cbt':
         return <CbtPage />;
+      case 'inventory':
+        return <InventoryPage />;
       default:
         return <DashboardPage />;
     }

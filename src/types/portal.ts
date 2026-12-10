@@ -57,7 +57,8 @@ export type PortalPageId =
   | 'subject-assess'
   | 'posts'
   | 'sms'
-  | 'cbt';
+  | 'cbt'
+  | 'inventory';
 
 export interface SchoolInfo {
   name: string;
@@ -369,6 +370,34 @@ export interface AuthSession {
   impersonatedByAdmin?: boolean;
 }
 
+export interface InventoryItem {
+  id: string;
+  name: string;
+  category: 'Books & Stationery' | 'Uniforms & Apparel' | 'Science Lab & Equipment' | 'Sports Gear' | 'General Supplies';
+  sku: string;
+  unitPrice: number;
+  quantity: number;
+  minStockLevel: number;
+  location: string;
+  supplier?: string;
+  updatedAt: string;
+}
+
+export interface InventoryTransaction {
+  id: string;
+  itemId: string;
+  itemName: string;
+  type: 'Restock' | 'Issue to Student' | 'Issue to Staff' | 'Direct Sale';
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  recipientName?: string;
+  recipientId?: string;
+  notes?: string;
+  date: string;
+  issuedBy: string;
+}
+
 export interface PortalDatabase {
   metaUpdatedAt?: number;
   adminUsername: string;
@@ -396,4 +425,6 @@ export interface PortalDatabase {
   admissionInquiries: AdmissionInquiry[];
   cbtAssessments: CbtAssessment[];
   notifications: PortalNotification[];
+  inventory: InventoryItem[];
+  inventoryTransactions: InventoryTransaction[];
 }

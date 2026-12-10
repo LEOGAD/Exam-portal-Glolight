@@ -6,8 +6,11 @@ import {
   CbtAssessment,
   ClassGroup,
   GradeRule,
+  InventoryItem,
+  InventoryTransaction,
   Parent,
   PortalDatabase,
+  PortalNotification,
   PortalPageId,
   PortalPost,
   SchoolClass,
@@ -245,6 +248,9 @@ interface PortalContextValue {
   deleteCbtAssessment: (id: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
+  saveInventoryItem: (item: InventoryItem) => void;
+  deleteInventoryItem: (id: string) => void;
+  recordInventoryTransaction: (tx: InventoryTransaction) => void;
   importDatabase: (data: PortalDatabase) => void;
   resetDemoData: () => void;
 }
@@ -267,6 +273,8 @@ function hydrateDatabase(
     ...rest,
     adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
     smsUnits: migratedSmsUnits,
+    inventory: rest.inventory || INITIAL_PORTAL_DATA.inventory,
+    inventoryTransactions: rest.inventoryTransactions || INITIAL_PORTAL_DATA.inventoryTransactions,
     headSettings: {
       ...INITIAL_PORTAL_DATA.headSettings,
       ...(rest.headSettings || {}),
@@ -3031,6 +3039,45 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }));
   };
 
+  const saveInventoryItem = (item: InventoryItem) => {
+    setDb((prev) => {
+      const exists = (prev.inventory || []).some((i) => i.id === item.id);
+      return {
+        ...prev,
+        inventory: exists
+          ? prev.inventory.map((i) => (i.id === item.id ? item : i))
+          : [item, ...(prev.inventory || [])],
+      };
+    });
+  };
+
+  const deleteInventoryItem = (id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      inventory: (prev.inventory || []).filter((i) => i.id !== id),
+    }));
+  };
+
+  const recordInventoryTransaction = (tx: InventoryTransaction) => {
+    setDb((prev) => {
+      const items = prev.inventory || [];
+      const item = items.find((i) => i.id === tx.itemId);
+      let updatedItems = items;
+      if (item) {
+        const delta = tx.type === 'Restock' ? tx.quantity : -tx.quantity;
+        const newQty = Math.max(0, item.quantity + delta);
+        updatedItems = items.map((i) =>
+          i.id === item.id ? { ...i, quantity: newQty, updatedAt: new Date().toISOString() } : i
+        );
+      }
+      return {
+        ...prev,
+        inventory: updatedItems,
+        inventoryTransactions: [tx, ...(prev.inventoryTransactions || [])],
+      };
+    });
+  };
+
   const importDatabase = (data: PortalDatabase) => {
     const hydrated = {
       ...hydrateDatabase(data),
@@ -3147,6 +3194,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteCbtAssessment,
         markNotificationRead,
         markAllNotificationsRead,
+        saveInventoryItem,
+        deleteInventoryItem,
+        recordInventoryTransaction,
         importDatabase,
         resetDemoData,
       }}

@@ -925,6 +925,18 @@ export function mergePortalDatabases(
       remote.notifications,
       preferLocal
     ),
+    inventory: mergeEntityArray(
+      base ? base.inventory : null,
+      local.inventory,
+      remote.inventory,
+      preferLocal
+    ),
+    inventoryTransactions: mergeEntityArray(
+      base ? base.inventoryTransactions : null,
+      local.inventoryTransactions,
+      remote.inventoryTransactions,
+      preferLocal
+    ),
   };
 
   return merged;

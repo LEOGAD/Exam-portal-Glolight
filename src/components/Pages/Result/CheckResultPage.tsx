@@ -298,21 +298,21 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
         </div>
 
         <div className="flex-1 text-center px-2">
-          <h2 className="text-[21px] sm:text-[23px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
+          <h2 className="text-[22px] sm:text-[25px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
             {db.schoolInfo.name}
           </h2>
-          <p className="mt-1 text-[10.5px] font-medium uppercase tracking-wide text-slate-800 leading-snug">
+          <p className="mt-1 text-[11.5px] font-medium uppercase tracking-wide text-slate-800 leading-snug">
             {db.schoolInfo.address}
           </p>
           {(db.schoolInfo.motto || db.schoolInfo.phone || db.schoolInfo.email) && (
-            <p className="mt-0.5 text-[9.5px] font-medium text-slate-600">
+            <p className="mt-0.5 text-[10.5px] font-medium text-slate-600">
               {db.schoolInfo.motto ? `Motto: ${db.schoolInfo.motto}` : ''}
               {db.schoolInfo.motto && db.schoolInfo.phone ? '  |  ' : ''}
               {db.schoolInfo.phone ? `Tel: ${db.schoolInfo.phone}` : ''}
               {db.schoolInfo.email ? `  |  ${db.schoolInfo.email}` : ''}
             </p>
           )}
-          <div className="mt-2.5 inline-block rounded bg-slate-900 px-4 py-1 text-[12px] font-bold uppercase tracking-wider text-white">
+          <div className="mt-2.5 inline-block rounded bg-slate-900 px-4 py-1.5 text-[13px] font-bold uppercase tracking-wider text-white">
             REPORT SHEET FOR {term.toUpperCase()} {session} SESSION
           </div>
         </div>
@@ -333,7 +333,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
       </div>
 
       {/* Student Metadata Table (5 Rows x 4 Columns) */}
-      <table className="mt-3.5 w-full border-collapse border border-black text-[10.5px] leading-normal">
+      <table className="mt-3.5 w-full border-collapse border border-black text-[12px] leading-normal">
         <tbody>
           <tr>
             <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase w-[22%]">NAME</td>
@@ -378,7 +378,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 
       {/* Academic Subjects Table */}
       <div className="mt-3.5 overflow-x-auto">
-        <table className="w-full border-collapse border border-black text-[10px] leading-normal tabular-nums">
+        <table className="w-full border-collapse border border-black text-[11.5px] leading-normal tabular-nums">
           <thead>
             <tr className="bg-slate-900 text-white">
               <th className="border border-black px-2 py-2 text-left font-bold uppercase">
@@ -473,7 +473,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           </tbody>
           <tfoot>
             <tr className="bg-slate-50">
-              <td colSpan={totalTableCols} className="border border-black px-2 py-2 text-[9.5px]">
+              <td colSpan={totalTableCols} className="border border-black px-2.5 py-2 text-[11px]">
                 <span className="font-bold mr-3">Grades Key:</span>
                 <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5 font-semibold">
                   {gradeRules.map((g) => (
@@ -490,7 +490,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 
       {/* Behaviour 2x5 Grid Table */}
       <div className="mt-3.5 overflow-x-auto">
-        <table className="w-full border-collapse border border-black text-[9.5px] leading-normal tabular-nums">
+        <table className="w-full border-collapse border border-black text-[10.5px] leading-normal tabular-nums">
           <thead>
             <tr className="bg-slate-100">
               {[0, 1, 2, 3, 4].map((idx) => (
@@ -531,7 +531,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
               <td className="border border-black px-1.5 py-1.5 text-center font-semibold">{renderTrait(traits?.creativity)}</td>
             </tr>
             <tr>
-              <td colSpan={10} className="border border-black bg-slate-50 px-2 py-1.5 text-center font-bold uppercase text-[9.5px]">
+              <td colSpan={10} className="border border-black bg-slate-50 px-2 py-1.5 text-center font-bold uppercase text-[10.5px]">
                 KEY RATING: 5 - EXCELLENT | 4 - VERY GOOD | 3 - SATISFACTORY | 2 - POOR | 1 - VERY POOR
               </td>
             </tr>
@@ -541,7 +541,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
 
       {/* Footer Remarks & Official Stamp with Signature */}
       <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-6">
-        <div className="flex-1 space-y-3 text-[11px] text-black leading-normal">
+        <div className="flex-1 space-y-3 text-[12.5px] text-black leading-normal">
           <div className="border-b border-slate-400 pb-1.5">
             <span className="font-bold">{headProfile.headTitle || 'School Head'}&apos;s Name: </span>
             <span className="uppercase">{headProfile.headName || ''}</span>
@@ -573,7 +573,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
               signatureText={headProfile.signatureText || headProfile.headName}
             />
           )}
-          <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700">
+          <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
             Authorized Stamp &amp; Signature
           </span>
         </div>
@@ -1175,13 +1175,13 @@ export const TranscriptPage: React.FC = () => {
             </div>
 
             <div className="flex-1 text-center px-1">
-              <h2 className="text-base sm:text-[21px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
+              <h2 className="text-lg sm:text-[23px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
                 {db.schoolInfo.name}
               </h2>
-              <p className="mt-1 text-[10px] font-medium uppercase tracking-wide text-slate-700 leading-snug">
+              <p className="mt-1 text-[11.5px] font-medium uppercase tracking-wide text-slate-700 leading-snug">
                 {db.schoolInfo.address}
               </p>
-              <div className="mt-2 inline-block rounded bg-slate-900 px-3 sm:px-4 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+              <div className="mt-2 inline-block rounded bg-slate-900 px-3 sm:px-4 py-1.5 text-[12px] font-bold uppercase tracking-wider text-white">
                 OFFICIAL CUMULATIVE ACADEMIC TRANSCRIPT
               </div>
             </div>
@@ -1202,44 +1202,44 @@ export const TranscriptPage: React.FC = () => {
           </div>
 
           {/* Student Bio & Cumulative Summary Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 p-3.5 border border-slate-300">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 p-4 border border-slate-300 text-[13px]">
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Student Name</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Student Name</span>
               <p className="font-bold text-slate-900 uppercase">{getStudentFullName(student)}</p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Registration No</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Registration No</span>
               <p className="font-mono font-bold text-slate-900">{student.serialNumber}</p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Current Class</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Current Class</span>
               <p className="font-bold text-slate-900">
                 {cls?.name || '—'}
                 {student.subclass && student.subclass !== 'NONE' ? ` (${student.subclass})` : ''}
               </p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Gender</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Gender</span>
               <p className="font-semibold text-slate-900">{student.gender}</p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Terms Completed</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Terms Completed</span>
               <p className="font-bold text-slate-900 tabular-nums">{transcript.totalTermsCompleted}</p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Cumulative Score</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Cumulative Score</span>
               <p className="font-bold text-slate-900 tabular-nums">
                 {transcript.overallCumulativeScore.toFixed(2)} / {transcript.overallObtainableScore.toFixed(2)}
               </p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Cumulative Average</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Cumulative Average</span>
               <p className="font-extrabold text-teal-700 tabular-nums">
                 {transcript.overallCumulativeAverage.toFixed(2)}%
               </p>
             </div>
             <div>
-              <span className="text-[10.5px] uppercase text-slate-500 font-semibold">Overall Grade</span>
+              <span className="text-[11px] uppercase text-slate-500 font-semibold">Overall Grade</span>
               <p className="font-extrabold text-slate-900">
                 {transcript.totalTermsCompleted > 0
                   ? `${transcript.overallGrade.grade} (${transcript.overallGrade.remark})`
@@ -1270,11 +1270,11 @@ export const TranscriptPage: React.FC = () => {
             <div className="space-y-6">
               {/* Cumulative Subject-by-Subject Summary */}
               <div className="space-y-2">
-                <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                <h3 className="font-display text-sm font-extrabold uppercase tracking-wider text-slate-800">
                   Cumulative Subject Performance So Far ({transcript.subjectCumulatives.length} Subjects)
                 </h3>
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse border border-black text-[10.5px] tabular-nums">
+                  <table className="w-full border-collapse border border-black text-[12px] tabular-nums">
                     <thead>
                       <tr className="bg-slate-900 text-white">
                         <th className="border border-black px-2.5 py-2 text-left uppercase">Subject</th>
@@ -1315,12 +1315,12 @@ export const TranscriptPage: React.FC = () => {
 
               {/* Term-by-Term Chronological History */}
               <div className="space-y-4">
-                <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                <h3 className="font-display text-sm font-extrabold uppercase tracking-wider text-slate-800">
                   Term-by-Term Academic History
                 </h3>
                 {transcript.termRecords.map((item) => (
                   <div key={`${item.session}-${item.term}-${item.classId}`} className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-800 px-3 py-2 text-white rounded-t text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-800 px-3 py-2 text-white rounded-t text-[12.5px]">
                       <span className="font-bold">
                         {item.session} — {item.term} · {item.className}
                       </span>
@@ -1329,7 +1329,7 @@ export const TranscriptPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="overflow-x-auto">
-                      <table className="w-full border-collapse border border-black text-[10.5px] tabular-nums">
+                      <table className="w-full border-collapse border border-black text-[12px] tabular-nums">
                         <thead>
                           <tr className="bg-slate-100 text-slate-800">
                             <th className="border border-black px-2.5 py-1.5 text-left uppercase">Subject</th>
@@ -1374,7 +1374,7 @@ export const TranscriptPage: React.FC = () => {
 
           {/* Official Stamp Footer */}
           <div className="pt-4 border-t border-slate-300 flex flex-col sm:flex-row items-center sm:items-end justify-between gap-4">
-            <div className="text-[10.5px] text-slate-600 space-y-1 text-center sm:text-left">
+            <div className="text-[12px] text-slate-600 space-y-1 text-center sm:text-left">
               <p className="font-bold text-slate-900 uppercase">
                 Certified by: {headProfile.headName || headProfile.headTitle || 'School Head'}
               </p>
@@ -1393,7 +1393,7 @@ export const TranscriptPage: React.FC = () => {
                   signatureText={headProfile.signatureText || headProfile.headName}
                 />
               )}
-              <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700">
+              <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
                 Registrar / School Head Stamp
               </span>
             </div>

@@ -147,21 +147,21 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
         </div>
 
         <div className="flex-1 text-center px-1">
-          <h2 className="text-base sm:text-[22px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
+          <h2 className="text-lg sm:text-[24px] font-extrabold tracking-tight uppercase text-slate-950 leading-tight">
             {db.schoolInfo.name}
           </h2>
-          <p className="mt-1 text-[10px] font-medium uppercase tracking-wide text-slate-800 leading-snug">
+          <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-slate-800 leading-snug">
             {db.schoolInfo.address}
           </p>
           {(db.schoolInfo.motto || db.schoolInfo.phone || db.schoolInfo.email) && (
-            <p className="mt-0.5 text-[9.5px] font-medium text-slate-600">
+            <p className="mt-0.5 text-[10.5px] font-medium text-slate-600">
               {db.schoolInfo.motto ? `Motto: ${db.schoolInfo.motto}` : ''}
               {db.schoolInfo.motto && db.schoolInfo.phone ? '  |  ' : ''}
               {db.schoolInfo.phone ? `Tel: ${db.schoolInfo.phone}` : ''}
               {db.schoolInfo.email ? `  |  ${db.schoolInfo.email}` : ''}
             </p>
           )}
-          <div className="mt-2 inline-block rounded bg-slate-900 px-3 sm:px-4 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+          <div className="mt-2 inline-block rounded bg-slate-900 px-3 sm:px-4 py-1.5 text-[12px] font-bold uppercase tracking-wider text-white">
             ANNUAL CUMULATIVE REPORT SHEET (1ST–3RD TERM) · {annualSummary.session} SESSION
           </div>
         </div>
@@ -182,7 +182,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
       </div>
 
       {/* Metadata Table */}
-      <table className="mt-3.5 w-full border-collapse border border-black text-[10.5px] leading-normal">
+      <table className="mt-3.5 w-full border-collapse border border-black text-[12px] leading-normal">
         <tbody>
           <tr>
             <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase w-[22%]">
@@ -259,7 +259,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
 
       {/* Annual Subjects Table */}
       <div className="mt-3.5 overflow-x-auto">
-        <table className="w-full border-collapse border border-black text-[10px] leading-normal tabular-nums">
+        <table className="w-full border-collapse border border-black text-[11px] leading-normal tabular-nums">
           <thead>
             <tr className="bg-slate-900 text-white">
               <th className="border border-black px-2 py-2 text-left font-bold uppercase">
@@ -360,7 +360,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
           </tbody>
           <tfoot>
             <tr className="bg-slate-50">
-              <td colSpan={12} className="border border-black px-2 py-2 text-[9.5px]">
+              <td colSpan={12} className="border border-black px-2.5 py-2 text-[11px]">
                 <span className="font-bold mr-3">Grades Key:</span>
                 <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5 font-semibold">
                   {gradeRules.map((g) => (
@@ -377,7 +377,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
 
       {/* Footer Remarks & Official Stamp */}
       <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-6">
-        <div className="flex-1 space-y-3 text-[11px] text-black leading-normal">
+        <div className="flex-1 space-y-3 text-[12.5px] text-black leading-normal">
           <div className="border-b border-slate-400 pb-1.5">
             <span className="font-bold">{headProfile.headTitle || 'School Head'}&apos;s Name: </span>
             <span className="uppercase">{headProfile.headName || ''}</span>
@@ -409,7 +409,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
               signatureText={headProfile.signatureText || headProfile.headName}
             />
           )}
-          <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700">
+          <span className="mt-0.5 border-t border-slate-500 px-3 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
             Authorized Stamp &amp; Signature
           </span>
         </div>

@@ -30,8 +30,11 @@ function normalizeSupabaseUrl(raw: string): string {
   }
 }
 
+const DEFAULT_SUPABASE_URL = 'https://tvrpmdncrjelvopybqgh.supabase.co';
+const DEFAULT_SUPABASE_KEY = 'sb_publishable_2o4EVJU4tY1SQL-i6atAiw_YxvY3jVv';
+
 const SUPABASE_URL = normalizeSupabaseUrl(
-  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || ''
+  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL
 );
 const SUPABASE_KEY = (
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
@@ -40,7 +43,7 @@ const SUPABASE_KEY = (
   process.env.SUPABASE_ANON_KEY ||
   process.env.SUPABASE_KEY ||
   process.env.VITE_SUPABASE_ANON_KEY ||
-  ''
+  DEFAULT_SUPABASE_KEY
 ).trim();
 const PORTAL_TABLE = 'portal_state';
 const PORTAL_ROW_ID = 'main';
@@ -116,14 +119,23 @@ function getNumericVersion(payload: StoredPayload): number {
 
 function readStoredDb(): StoredPayload | null {
   try {
-    if (!fs.existsSync(DB_FILE)) return null;
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    const filePath = fs.existsSync(DB_FILE)
+      ? DB_FILE
+      : fs.existsSync(`${DB_FILE}.backup.json`)
+        ? `${DB_FILE}.backup.json`
+        : fs.existsSync(path.resolve(__dirname, 'src/data/bundledPortalDb.json'))
+          ? path.resolve(__dirname, 'src/data/bundledPortalDb.json')
+          : null;
+    if (!filePath) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
     if (!raw.trim()) return null;
-    const parsed = JSON.parse(raw) as StoredPayload;
-    if (parsed && parsed.db && typeof parsed.db === 'object') {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const dbObj = parsed.db && typeof parsed.db === 'object' ? parsed.db : parsed;
       return {
-        ...parsed,
-        updatedAtNum: getNumericVersion(parsed),
+        updatedAt: parsed.updatedAt || new Date().toISOString(),
+        updatedAtNum: parsed.updatedAtNum || getNumericVersion({ updatedAt: '', db: dbObj }),
+        db: dbObj,
       };
     }
   } catch {
@@ -149,6 +161,11 @@ function writeStoredDb(db: Record<string, unknown>): StoredPayload {
   try {
     fs.writeFileSync(tmpFile, JSON.stringify(payload), 'utf8');
     fs.renameSync(tmpFile, DB_FILE);
+    try {
+      fs.copyFileSync(DB_FILE, `${DB_FILE}.backup.json`);
+    } catch {
+      // ignore backup copy failure
+    }
   } catch (err) {
     try {
       if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
@@ -340,24 +357,128 @@ async function writeSupabaseDb(
   });
 }
 
+function mergeSingleEntityServer(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...a, ...b };
+
+  // Rule 1: Never drop a non-empty passportUrl with an empty string
+  const passA = typeof a.passportUrl === 'string' ? a.passportUrl.trim() : '';
+  const passB = typeof b.passportUrl === 'string' ? b.passportUrl.trim() : '';
+  if (passA && !passB) {
+    merged.passportUrl = a.passportUrl;
+  } else if (!passA && passB) {
+    merged.passportUrl = b.passportUrl;
+  } else if (passA && passB) {
+    merged.passportUrl = passB.length >= passA.length ? b.passportUrl : a.passportUrl;
+  }
+
+  // Rule 2: Never drop excludedSubjectIds (students removed from offering an elective)
+  const exclA = Array.isArray(a.excludedSubjectIds) ? (a.excludedSubjectIds as string[]) : [];
+  const exclB = Array.isArray(b.excludedSubjectIds) ? (b.excludedSubjectIds as string[]) : [];
+  if (exclA.length > 0 || exclB.length > 0) {
+    merged.excludedSubjectIds = Array.from(new Set([...exclA, ...exclB]));
+  }
+
+  // Rule 3: Never drop subjectIds on a class or student
+  const subA = Array.isArray(a.subjectIds) ? (a.subjectIds as string[]) : [];
+  const subB = Array.isArray(b.subjectIds) ? (b.subjectIds as string[]) : [];
+  if (subA.length > 0 || subB.length > 0) {
+    merged.subjectIds = Array.from(new Set([...subA, ...subB]));
+  }
+
+  // Rule 4: Never drop subclasses on a class
+  const subclsA = Array.isArray(a.subclasses) ? (a.subclasses as string[]) : [];
+  const subclsB = Array.isArray(b.subclasses) ? (b.subclasses as string[]) : [];
+  if (subclsA.length > 0 || subclsB.length > 0) {
+    merged.subclasses = Array.from(new Set([...subclsA, ...subclsB]));
+  }
+
+  // Rule 5: Never drop enabledTerms on a class
+  const termsA = Array.isArray(a.enabledTerms) ? (a.enabledTerms as string[]) : [];
+  const termsB = Array.isArray(b.enabledTerms) ? (b.enabledTerms as string[]) : [];
+  if (termsA.length > 0 || termsB.length > 0) {
+    merged.enabledTerms = Array.from(new Set([...termsA, ...termsB]));
+  }
+
+  // Rule 6: Preserve non-empty profile strings over empty strings
+  const stringKeys = ['email', 'phone', 'qualification', 'medicalInfo', 'dateOfBirth', 'address', 'branchName'];
+  for (const sk of stringKeys) {
+    const valA = typeof a[sk] === 'string' ? (a[sk] as string).trim() : '';
+    const valB = typeof b[sk] === 'string' ? (b[sk] as string).trim() : '';
+    if (valA && !valB) merged[sk] = a[sk];
+    else if (!valA && valB) merged[sk] = b[sk];
+  }
+
+  return merged;
+}
+
 function mergeEntityListsServer(
-  localArr: unknown,
-  remoteArr: unknown
+  primaryArr: unknown,
+  secondaryArr: unknown
 ): Record<string, unknown>[] {
-  const localList = Array.isArray(localArr) ? (localArr as Record<string, unknown>[]) : [];
-  const remoteList = Array.isArray(remoteArr) ? (remoteArr as Record<string, unknown>[]) : [];
+  const primaryList = Array.isArray(primaryArr) ? (primaryArr as Record<string, unknown>[]) : [];
+  const secondaryList = Array.isArray(secondaryArr) ? (secondaryArr as Record<string, unknown>[]) : [];
   const map = new Map<string, Record<string, unknown>>();
-  for (const item of remoteList) {
+
+  for (const item of secondaryList) {
     if (item && typeof item.id === 'string') {
       map.set(item.id, item);
     }
   }
-  for (const item of localList) {
+
+  for (const item of primaryList) {
     if (item && typeof item.id === 'string') {
-      map.set(item.id, item);
+      const existing = map.get(item.id);
+      if (existing) {
+        map.set(item.id, mergeSingleEntityServer(existing, item));
+      } else {
+        map.set(item.id, item);
+      }
     }
   }
+
   return Array.from(map.values());
+}
+
+function mergeScoresMapServer(
+  rScores: Record<string, unknown>,
+  lScores: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...rScores };
+  for (const [studentId, lEntry] of Object.entries(lScores)) {
+    const rEntry = rScores[studentId];
+    if (rEntry && typeof rEntry === 'object' && lEntry && typeof lEntry === 'object') {
+      const re = rEntry as Record<string, unknown>;
+      const le = lEntry as Record<string, unknown>;
+      const rHasScore =
+        (Number(re.ca1) || 0) > 0 ||
+        (Number(re.ca2) || 0) > 0 ||
+        (Number(re.ca3) || 0) > 0 ||
+        (Number(re.exam) || 0) > 0;
+      const lHasScore =
+        (Number(le.ca1) || 0) > 0 ||
+        (Number(le.ca2) || 0) > 0 ||
+        (Number(le.ca3) || 0) > 0 ||
+        (Number(le.exam) || 0) > 0;
+      if (!lHasScore && rHasScore) {
+        merged[studentId] = rEntry; // Preserve existing scores!
+      } else {
+        merged[studentId] = {
+          ...re,
+          ...le,
+          ca1: Number(le.ca1) || Number(re.ca1) || 0,
+          ca2: Number(le.ca2) || Number(re.ca2) || 0,
+          ca3: Number(le.ca3) || Number(re.ca3) || 0,
+          exam: Number(le.exam) || Number(re.exam) || 0,
+        };
+      }
+    } else {
+      merged[studentId] = lEntry ?? rEntry;
+    }
+  }
+  return merged;
 }
 
 function mergeScoreSheetsServer(
@@ -387,11 +508,11 @@ function mergeScoreSheetsServer(
         ...l,
         status:
           l.status === 'Submitted' || r.status === 'Submitted'
-            ? l.status === 'Not Submitted'
-              ? 'Submitted'
-              : l.status
-            : l.status || r.status,
-        scores: { ...rScores, ...lScores },
+            ? 'Submitted'
+            : l.status === 'Draft' || r.status === 'Draft'
+              ? 'Draft'
+              : l.status || r.status,
+        scores: mergeScoresMapServer(rScores, lScores),
       };
     } else if (l || r) {
       out[k] = (l || r)!;

@@ -459,10 +459,28 @@ function mergeScoreSheetsMap(
           }
           const lsChanged = baseMap ? !deepEqual(ls, bs) : Boolean(ls);
           const rsChanged = baseMap ? !deepEqual(rs, bs) : Boolean(rs);
-          if (lsChanged && !rsChanged) {
+          const lsHasScore =
+            ls &&
+            ((Number(ls.ca1) || 0) > 0 ||
+              (Number(ls.ca2) || 0) > 0 ||
+              (Number(ls.ca3) || 0) > 0 ||
+              (Number(ls.exam) || 0) > 0);
+          const rsHasScore =
+            rs &&
+            ((Number(rs.ca1) || 0) > 0 ||
+              (Number(rs.ca2) || 0) > 0 ||
+              (Number(rs.ca3) || 0) > 0 ||
+              (Number(rs.exam) || 0) > 0);
+
+          if (lsChanged && !rChanged) {
             if (ls) mergedScores[sid] = ls;
-          } else if (!lsChanged && rsChanged) {
+          } else if (!lChanged && rsChanged) {
             if (rs) mergedScores[sid] = rs;
+          } else if (!lsHasScore && rsHasScore && rs) {
+            // Strict rule: never overwrite existing non-zero scores with empty or zero entries
+            mergedScores[sid] = rs;
+          } else if (lsHasScore && !rsHasScore && ls) {
+            mergedScores[sid] = ls;
           } else {
             const pick = preferLocal ? ls : rs;
             if (pick) mergedScores[sid] = pick;
@@ -471,10 +489,10 @@ function mergeScoreSheetsMap(
         const winner = preferLocal ? l : r;
         const nextStatus =
           l.status === 'Submitted' || r.status === 'Submitted'
-            ? winner.status === 'Not Submitted'
-              ? 'Submitted'
-              : winner.status
-            : winner.status;
+            ? 'Submitted'
+            : l.status === 'Draft' || r.status === 'Draft'
+              ? 'Draft'
+              : winner.status;
         out[k] = {
           ...winner,
           status: nextStatus,
@@ -693,6 +711,96 @@ function mergeGeneratedResultsMap(
   return out;
 }
 
+function mergeSingleEntityClient<T extends { id: string }>(
+  base: T | undefined,
+  local: T,
+  remote: T,
+  preferLocal: boolean
+): T {
+  const winner = preferLocal ? { ...remote, ...local } : { ...local, ...remote };
+
+  // Rule 1: Never drop a non-empty passportUrl with an empty string
+  const lPass =
+    'passportUrl' in local && typeof (local as Record<string, unknown>).passportUrl === 'string'
+      ? ((local as Record<string, unknown>).passportUrl as string).trim()
+      : '';
+  const rPass =
+    'passportUrl' in remote && typeof (remote as Record<string, unknown>).passportUrl === 'string'
+      ? ((remote as Record<string, unknown>).passportUrl as string).trim()
+      : '';
+  if (lPass && !rPass) {
+    (winner as Record<string, unknown>).passportUrl = (local as Record<string, unknown>).passportUrl;
+  } else if (!lPass && rPass) {
+    (winner as Record<string, unknown>).passportUrl = (remote as Record<string, unknown>).passportUrl;
+  } else if (lPass && rPass) {
+    (winner as Record<string, unknown>).passportUrl =
+      preferLocal ? (local as Record<string, unknown>).passportUrl : (remote as Record<string, unknown>).passportUrl;
+  }
+
+  // Rule 2: Never drop excludedSubjectIds (students removed from offering an elective)
+  const lExcl = Array.isArray((local as Record<string, unknown>).excludedSubjectIds)
+    ? ((local as Record<string, unknown>).excludedSubjectIds as string[])
+    : [];
+  const rExcl = Array.isArray((remote as Record<string, unknown>).excludedSubjectIds)
+    ? ((remote as Record<string, unknown>).excludedSubjectIds as string[])
+    : [];
+  if (lExcl.length > 0 || rExcl.length > 0) {
+    (winner as Record<string, unknown>).excludedSubjectIds = Array.from(
+      new Set([...lExcl, ...rExcl])
+    );
+  }
+
+  // Rule 3: Never drop subjectIds on a class or student
+  const lSub = Array.isArray((local as Record<string, unknown>).subjectIds)
+    ? ((local as Record<string, unknown>).subjectIds as string[])
+    : [];
+  const rSub = Array.isArray((remote as Record<string, unknown>).subjectIds)
+    ? ((remote as Record<string, unknown>).subjectIds as string[])
+    : [];
+  if (lSub.length > 0 || rSub.length > 0) {
+    (winner as Record<string, unknown>).subjectIds = Array.from(new Set([...lSub, ...rSub]));
+  }
+
+  // Rule 4: Never drop subclasses on a class
+  const lSubcls = Array.isArray((local as Record<string, unknown>).subclasses)
+    ? ((local as Record<string, unknown>).subclasses as string[])
+    : [];
+  const rSubcls = Array.isArray((remote as Record<string, unknown>).subclasses)
+    ? ((remote as Record<string, unknown>).subclasses as string[])
+    : [];
+  if (lSubcls.length > 0 || rSubcls.length > 0) {
+    (winner as Record<string, unknown>).subclasses = Array.from(new Set([...lSubcls, ...rSubcls]));
+  }
+
+  // Rule 5: Never drop enabledTerms on a class
+  const lTerms = Array.isArray((local as Record<string, unknown>).enabledTerms)
+    ? ((local as Record<string, unknown>).enabledTerms as string[])
+    : [];
+  const rTerms = Array.isArray((remote as Record<string, unknown>).enabledTerms)
+    ? ((remote as Record<string, unknown>).enabledTerms as string[])
+    : [];
+  if (lTerms.length > 0 || rTerms.length > 0) {
+    (winner as Record<string, unknown>).enabledTerms = Array.from(new Set([...lTerms, ...rTerms]));
+  }
+
+  // Rule 6: Preserve non-empty profile strings over empty strings
+  const stringKeys = ['email', 'phone', 'qualification', 'medicalInfo', 'dateOfBirth', 'address', 'branchName'];
+  for (const sk of stringKeys) {
+    const valL =
+      typeof (local as Record<string, unknown>)[sk] === 'string'
+        ? ((local as Record<string, unknown>)[sk] as string).trim()
+        : '';
+    const valR =
+      typeof (remote as Record<string, unknown>)[sk] === 'string'
+        ? ((remote as Record<string, unknown>)[sk] as string).trim()
+        : '';
+    if (valL && !valR) (winner as Record<string, unknown>)[sk] = (local as Record<string, unknown>)[sk];
+    else if (!valL && valR) (winner as Record<string, unknown>)[sk] = (remote as Record<string, unknown>)[sk];
+  }
+
+  return winner;
+}
+
 function mergeEntityArray<T extends { id: string }>(
   baseArr: T[] | null,
   localArr: T[],
@@ -725,21 +833,8 @@ function mergeEntityArray<T extends { id: string }>(
     const r = remoteMap.get(id);
 
     if (l && r) {
-      if (!baseMap) {
-        out.push(preferLocal ? l : r);
-        continue;
-      }
-      const lChanged = !deepEqual(l, b);
-      const rChanged = !deepEqual(r, b);
-      if (lChanged && !rChanged) {
-        out.push(l);
-      } else if (!lChanged && rChanged) {
-        out.push(r);
-      } else {
-        out.push(preferLocal ? l : r);
-      }
+      out.push(mergeSingleEntityClient(b, l, r, preferLocal));
     } else if (l && !r) {
-      // Without a common ancestor snapshot, never delete local items missing from remote
       if (!baseMap || !b || !deepEqual(l, b)) {
         out.push(l);
       }
@@ -958,4 +1053,31 @@ export function mergePortalDatabases(
   };
 
   return merged;
+}
+
+export function calculateDatabaseRichnessScore(
+  db: Partial<PortalDatabase> | null | undefined
+): number {
+  if (!db) return 0;
+  let score = 0;
+  score += (db.students?.length || 0) * 10;
+  score += (db.students?.filter((s) => Boolean(s.passportUrl))?.length || 0) * 50;
+  score +=
+    (db.students?.filter((s) => s.excludedSubjectIds && s.excludedSubjectIds.length > 0)?.length || 0) * 25;
+  score += (db.classes?.length || 0) * 20;
+  score += (db.classes?.reduce((acc, c) => acc + (c.subjectIds?.length || 0), 0) || 0) * 5;
+  score += (db.subjects?.length || 0) * 10;
+  score += (db.staff?.length || 0) * 10;
+  score += Object.keys(db.scoreSheets || {}).length * 15;
+  const scoredEntries = Object.values(db.scoreSheets || {}).reduce((acc, sh) => {
+    return (
+      acc +
+      Object.values(sh.scores || {}).filter(
+        (e) => (e.ca1 || 0) > 0 || (e.ca2 || 0) > 0 || (e.ca3 || 0) > 0 || (e.exam || 0) > 0
+      ).length
+    );
+  }, 0);
+  score += scoredEntries * 5;
+  score += Object.values(db.generatedResults || {}).filter((g) => g.status === 'Ready').length * 40;
+  return score;
 }

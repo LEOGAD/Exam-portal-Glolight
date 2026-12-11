@@ -1,33 +1,43 @@
 import { PortalDatabase } from '../types/portal';
+import bundledDbRaw from './bundledPortalDb.json';
+
+const bundledDb = (bundledDbRaw || {}) as unknown as Partial<PortalDatabase>;
 
 export const INITIAL_PORTAL_DATA: PortalDatabase = {
-  adminUsername: 'admin',
-  adminPassword: 'admin123',
+  adminUsername: bundledDb.adminUsername || 'admin',
+  adminPassword: bundledDb.adminPassword || 'admin123',
   schoolInfo: {
-    name: 'GLOLIGHT INTERNATIONAL ACADEMY',
-    address: 'ETITINWO STREET, NTA-CHOBA ROAD, RUMUALOGU, PORT HARCOURT, RIVERS, NIGERIA.',
-    motto: 'Excellence, Discipline & Light',
-    phone: '09055555414',
-    email: 'admin@glolightacademy.edu.ng',
-    branchName: 'Main Campus (Port Harcourt)',
-    activeSession: '2026/2027',
-    activeTerm: '1st Term',
-    availableSessions: ['2026/2027'],
-    nextTermBegins: '',
-    publishDeadline: '',
-    resumptionNote: '',
-    logoUrl: '',
-    stampUrl: '',
+    name: bundledDb.schoolInfo?.name || 'GLOLIGHT INTERNATIONAL ACADEMY',
+    address:
+      bundledDb.schoolInfo?.address ||
+      'ETITINWO STREET, NTA-CHOBA ROAD, RUMUALOGU, PORT HARCOURT, RIVERS, NIGERIA.',
+    motto: bundledDb.schoolInfo?.motto || 'Excellence, Discipline & Light',
+    phone: bundledDb.schoolInfo?.phone || '09055555414',
+    email: bundledDb.schoolInfo?.email || 'admin@glolightacademy.edu.ng',
+    branchName: bundledDb.schoolInfo?.branchName || 'Main Campus (Port Harcourt)',
+    activeSession: bundledDb.schoolInfo?.activeSession || '2026/2027',
+    activeTerm: bundledDb.schoolInfo?.activeTerm || '1st Term',
+    availableSessions:
+      bundledDb.schoolInfo?.availableSessions && bundledDb.schoolInfo.availableSessions.length > 0
+        ? bundledDb.schoolInfo.availableSessions
+        : ['2026/2027'],
+    nextTermBegins: bundledDb.schoolInfo?.nextTermBegins || '',
+    publishDeadline: bundledDb.schoolInfo?.publishDeadline || '',
+    resumptionNote: bundledDb.schoolInfo?.resumptionNote || '',
+    logoUrl: bundledDb.schoolInfo?.logoUrl || '',
+    stampUrl: bundledDb.schoolInfo?.stampUrl || '',
   },
-  smsUnits: 500,
-  classes: [],
-  subjects: [],
-  parents: [],
-  students: [],
-  staff: [],
-  subjectAllocations: [],
-  classTeacherAllocations: [],
-  scoreSettings: {
+  smsUnits: typeof bundledDb.smsUnits === 'number' ? bundledDb.smsUnits : 500,
+  classes: Array.isArray(bundledDb.classes) ? bundledDb.classes : [],
+  subjects: Array.isArray(bundledDb.subjects) ? bundledDb.subjects : [],
+  parents: Array.isArray(bundledDb.parents) ? bundledDb.parents : [],
+  students: Array.isArray(bundledDb.students) ? bundledDb.students : [],
+  staff: Array.isArray(bundledDb.staff) ? bundledDb.staff : [],
+  subjectAllocations: Array.isArray(bundledDb.subjectAllocations) ? bundledDb.subjectAllocations : [],
+  classTeacherAllocations: Array.isArray(bundledDb.classTeacherAllocations)
+    ? bundledDb.classTeacherAllocations
+    : [],
+  scoreSettings: bundledDb.scoreSettings || {
     NURSERY: [
       { key: 'ca1', label: 'CA 1', max: 20, enabled: true },
       { key: 'ca2', label: 'CA 2', max: 20, enabled: true },
@@ -116,11 +126,11 @@ export const INITIAL_PORTAL_DATA: PortalDatabase = {
       { id: 'gse-9', min: 0, max: 39, grade: 'F9', remark: 'Fail', point: 0.0 },
     ],
   },
-  scoreSheets: {},
-  extraSheets: {},
-  behaviours: {},
-  remarks: {},
-  generatedResults: {},
+  scoreSheets: bundledDb.scoreSheets || {},
+  extraSheets: bundledDb.extraSheets || {},
+  behaviours: bundledDb.behaviours || {},
+  remarks: bundledDb.remarks || {},
+  generatedResults: bundledDb.generatedResults || {},
   staffSettings: {
     allowStaffEditSubmittedScores: true,
     allowStaffViewBroadsheet: true,

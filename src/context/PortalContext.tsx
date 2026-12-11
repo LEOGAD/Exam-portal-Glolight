@@ -40,6 +40,7 @@ import {
   makeStudentTermKey,
 } from '../utils/examEngine';
 import {
+  calculateDatabaseRichnessScore,
   hashPasswordSha256,
   mergePortalDatabases,
   parseStaffInviteHash,
@@ -284,6 +285,42 @@ function hydrateDatabase(
     ...rest,
     adminUsername: rest.adminUsername || INITIAL_PORTAL_DATA.adminUsername,
     smsUnits: migratedSmsUnits,
+    classes: (Array.isArray(rest.classes) && rest.classes.length > 0
+      ? rest.classes
+      : INITIAL_PORTAL_DATA.classes
+    ).map((c) => ({
+      ...c,
+      subjectIds: Array.isArray(c.subjectIds) ? c.subjectIds : [],
+      subclasses: Array.isArray(c.subclasses) ? c.subclasses : [],
+      enabledTerms:
+        Array.isArray(c.enabledTerms) && c.enabledTerms.length > 0
+          ? c.enabledTerms
+          : ['1st Term', '2nd Term', '3rd Term'],
+    })),
+    subjects:
+      Array.isArray(rest.subjects) && rest.subjects.length > 0
+        ? rest.subjects
+        : INITIAL_PORTAL_DATA.subjects,
+    students: (Array.isArray(rest.students) && rest.students.length > 0
+      ? rest.students
+      : INITIAL_PORTAL_DATA.students
+    ).map((s) => ({
+      ...s,
+      excludedSubjectIds: Array.isArray(s.excludedSubjectIds) ? s.excludedSubjectIds : [],
+      subjectIds: Array.isArray(s.subjectIds) ? s.subjectIds : [],
+      passportUrl: typeof s.passportUrl === 'string' ? s.passportUrl : '',
+      mode: s.mode || 'Active',
+      resultSetting:
+        s.resultSetting || { exemptFromPosition: false, holdResult: false, specialNote: '' },
+    })),
+    staff:
+      Array.isArray(rest.staff) && rest.staff.length > 0
+        ? rest.staff
+        : INITIAL_PORTAL_DATA.staff,
+    scoreSheets:
+      rest.scoreSheets && Object.keys(rest.scoreSheets).length > 0
+        ? rest.scoreSheets
+        : INITIAL_PORTAL_DATA.scoreSheets,
     inventory: Array.isArray(rest.inventory) ? rest.inventory : INITIAL_PORTAL_DATA.inventory,
     inventoryTransactions: Array.isArray(rest.inventoryTransactions)
       ? rest.inventoryTransactions
@@ -897,72 +934,45 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 continue;
               }
 
-              if (!serverHasData && localHasData) {
-                lastSyncedVersionRef.current = remoteVer;
+              const localRichness = calculateDatabaseRichnessScore(localDb);
+              const serverRichness = calculateDatabaseRichnessScore(serverDb);
+
+              // Strict Anti-Backdating Rule:
+              // If server database is richer or equal in data (passports, exclusions, scores, subjects),
+              // or local has no unsaved edits, adopt or non-destructively merge with server.
+              // A degraded or backdated local state is NEVER allowed to strip or overwrite server data!
+              if (serverRichness >= localRichness || !dirtyOrPushing) {
+                const targetDb = dirtyOrPushing
+                  ? mergePortalDatabases(lastSyncedDbRef.current, localDb, serverDb, false)
+                  : serverDb;
                 lastSyncedDbRef.current = serverDb;
-                isDirtyRef.current = true;
-                await flushPushToServer();
+                lastSyncedVersionRef.current = Math.max(remoteVer, targetDb.metaUpdatedAt || 0);
+                isDirtyRef.current = dirtyOrPushing;
+                dbRef.current = targetDb;
+                persistDbToLocalStorage(targetDb, dirtyOrPushing);
+                setDbRaw(targetDb);
+                notifySameBrowserTabs(lastSyncedVersionRef.current, dirtyOrPushing);
+                if (dirtyOrPushing) {
+                  await flushPushToServer();
+                }
                 continue;
               }
 
-              if (localDb.staff.length > 0 && serverDb.staff.length === 0 && localTime >= remoteVer) {
-                lastSyncedVersionRef.current = remoteVer;
-                lastSyncedDbRef.current = serverDb;
-                isDirtyRef.current = true;
-                await flushPushToServer();
-                continue;
-              }
-
-              // Local cache is already at exact same version as server and has no unsaved edits
-              if (
-                !dirtyOrPushing &&
-                (!localHasData || (remoteVer > 0 && localTime === remoteVer))
-              ) {
-                lastSyncedDbRef.current = serverDb;
-                lastSyncedVersionRef.current = remoteVer;
-                dbRef.current = serverDb;
-                persistDbToLocalStorage(serverDb, false);
-                setDbRaw(serverDb);
-                continue;
-              }
-
-              // Safe merge: if local has pending un-confirmed edits (isDirtyRef / in-flight push), preserve local edits!
-              if (dirtyOrPushing) {
-                const merged = mergePortalDatabases(
-                  lastSyncedDbRef.current,
-                  localDb,
-                  serverDb,
-                  true
-                );
-
-                lastSyncedDbRef.current = serverDb;
-                lastSyncedVersionRef.current = remoteVer;
-                isDirtyRef.current = true;
-                dbRef.current = merged;
-                persistDbToLocalStorage(merged, true);
-                setDbRaw(merged);
-                notifySameBrowserTabs(merged.metaUpdatedAt || 0, true);
-                await flushPushToServer();
-                continue;
-              }
-
-              // Do not overwrite newer local data with an older remote snapshot
-              if (localHasData && localTime > remoteVer && remoteVer > 0) {
-                lastSyncedDbRef.current = serverDb;
-                lastSyncedVersionRef.current = remoteVer;
-                isDirtyRef.current = true;
-                await flushPushToServer();
-                continue;
-              }
-
-              // Server is authoritative when local has no pending dirty edits
-              isDirtyRef.current = false;
+              // Local has richer data with pending un-confirmed edits: merge non-destructively
+              const merged = mergePortalDatabases(
+                lastSyncedDbRef.current,
+                localDb,
+                serverDb,
+                true
+              );
               lastSyncedDbRef.current = serverDb;
-              lastSyncedVersionRef.current = remoteVer;
-              dbRef.current = serverDb;
-              persistDbToLocalStorage(serverDb, false);
-              setDbRaw(serverDb);
-              notifySameBrowserTabs(remoteVer || serverDb.metaUpdatedAt || 0, false);
+              lastSyncedVersionRef.current = Math.max(remoteVer, merged.metaUpdatedAt || 0);
+              isDirtyRef.current = true;
+              dbRef.current = merged;
+              persistDbToLocalStorage(merged, true);
+              setDbRaw(merged);
+              notifySameBrowserTabs(merged.metaUpdatedAt || 0, true);
+              await flushPushToServer();
               continue;
             }
 

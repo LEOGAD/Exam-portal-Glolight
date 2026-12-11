@@ -22,8 +22,15 @@ function normalizeSupabaseUrl(raw: string): string {
   }
 }
 
-const supabaseUrl = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL || '');
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const DEFAULT_SUPABASE_URL = 'https://tvrpmdncrjelvopybqgh.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_2o4EVJU4tY1SQL-i6atAiw_YxvY3jVv';
+
+const supabaseUrl = normalizeSupabaseUrl(
+  import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL
+);
+const supabaseAnonKey = (
+  import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY
+).trim();
 
 let client: SupabaseClient | null = null;
 

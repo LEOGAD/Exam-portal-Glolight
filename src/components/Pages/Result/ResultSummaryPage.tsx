@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Award, BarChart3, Download, Lock, TrendingUp } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
-import { computeClassResults, exportRowsToCsv, formatOrdinal } from '../../../utils/examEngine';
+import {
+  computeClassResults,
+  exportRowsToCsv,
+  formatOrdinal,
+  isStudentPositionExempt,
+} from '../../../utils/examEngine';
 
 export const ResultSummaryPage: React.FC = () => {
   const { db, session: authSession, currentStaff } = usePortal();
@@ -45,7 +50,7 @@ export const ResultSummaryPage: React.FC = () => {
   const subjectAverages = useMemo(() => {
     if (!activeSummary) return [];
     const map: Record<string, { name: string; total: number; count: number }> = {};
-    for (const stuRes of activeSummary.studentResults) {
+    for (const stuRes of activeSummary.regularStudentResults) {
       for (const line of stuRes.subjectLines) {
         if (line.grade === '-') continue;
         if (!map[line.subjectId]) {
@@ -215,17 +220,24 @@ export const ResultSummaryPage: React.FC = () => {
               </h3>
               <span className="text-xs text-slate-500 tabular-nums">
                 Pass Rate: {activeSummary.percentPass}%
+                {activeSummary.specialStudentsCount > 0 && (
+                  <span className="ml-1.5 text-indigo-700 font-semibold">
+                    · {activeSummary.specialStudentsCount} Special excluded
+                  </span>
+                )}
               </span>
             </div>
 
-            {activeSummary.studentResults.filter((r) => r.subjectsWithScores > 0).length === 0 ? (
+            {activeSummary.regularStudentResults.filter(
+              (r) => !isStudentPositionExempt(r.student) && r.subjectsWithScores > 0
+            ).length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-400">
-                No scored students in {activeSummary.schoolClass.name} yet.
+                No ranked students with scores in {activeSummary.schoolClass.name} yet.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 text-xs">
-                {activeSummary.studentResults
-                  .filter((r) => r.subjectsWithScores > 0)
+                {activeSummary.regularStudentResults
+                  .filter((r) => !isStudentPositionExempt(r.student) && r.subjectsWithScores > 0)
                   .slice(0, 8)
                   .map((res) => (
                     <div

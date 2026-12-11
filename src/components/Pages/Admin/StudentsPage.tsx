@@ -17,8 +17,9 @@ export const StudentsPage: React.FC = () => {
     deleteStudent,
     deleteStudents,
     toggleStudentMode,
+    updateStudent,
     updateStudentSubjects,
-    updateStudentResultSetting,
+    toggleSpecialStudent,
     linkStudentParent,
     bulkPromoteStudents,
     setActivePage,
@@ -26,6 +27,7 @@ export const StudentsPage: React.FC = () => {
 
   const [classFilter, setClassFilter] = useState('ALL');
   const [subclassFilter, setSubclassFilter] = useState('ALL');
+  const [specialFilter, setSpecialFilter] = useState<'ALL' | 'SPECIAL' | 'REGULAR'>('ALL');
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(50);
   const [sortAsc, setSortAsc] = useState(true);
@@ -44,6 +46,7 @@ export const StudentsPage: React.FC = () => {
 
   // Result Setting Modal per Student
   const [settingModalStu, setSettingModalStu] = useState<Student | null>(null);
+  const [isSpecialSetting, setIsSpecialSetting] = useState(false);
   const [exemptPos, setExemptPos] = useState(false);
   const [holdRes, setHoldRes] = useState(false);
   const [specialNote, setSpecialNote] = useState('');
@@ -73,6 +76,8 @@ export const StudentsPage: React.FC = () => {
       .filter((s) => {
         if (classFilter !== 'ALL' && s.classId !== classFilter) return false;
         if (subclassFilter !== 'ALL' && s.subclass !== subclassFilter) return false;
+        if (specialFilter === 'SPECIAL' && !s.isSpecialStudent) return false;
+        if (specialFilter === 'REGULAR' && s.isSpecialStudent) return false;
         if (!q) return true;
         const fullName = getStudentFullName(s).toLowerCase();
         return (
@@ -86,7 +91,7 @@ export const StudentsPage: React.FC = () => {
         const nb = getStudentFullName(b);
         return sortAsc ? na.localeCompare(nb) : nb.localeCompare(na);
       });
-  }, [db.students, classFilter, subclassFilter, search, sortAsc]);
+  }, [db.students, classFilter, subclassFilter, specialFilter, search, sortAsc]);
 
   const activeSession = db.schoolInfo.activeSession;
   const activeTerm = db.schoolInfo.activeTerm;
@@ -112,7 +117,7 @@ export const StudentsPage: React.FC = () => {
   const handleExportCsv = () => {
     exportRowsToCsv(
       `glolight-students-${selectedClassName.toLowerCase()}.csv`,
-      ['Serial Number', 'Student Name', 'Class', 'Subclass', 'Gender', 'Age', 'Type', 'Mode'],
+      ['Serial Number', 'Student Name', 'Class', 'Subclass', 'Gender', 'Age', 'Type', 'Special Student', 'Mode'],
       filteredStudents.map((s) => [
         s.serialNumber,
         getStudentFullName(s),
@@ -121,6 +126,7 @@ export const StudentsPage: React.FC = () => {
         s.gender,
         calculateAge(s.dateOfBirth),
         s.type,
+        s.isSpecialStudent ? 'YES' : 'NO',
         s.mode,
       ])
     );
@@ -244,19 +250,35 @@ export const StudentsPage: React.FC = () => {
       {/* Table Card */}
       <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
-          <div className="flex items-center gap-2 text-xs text-slate-600">
-            <span>Show</span>
-            <select
-              value={pageSize}
-              onChange={(e) => setPageSize(Number(e.target.value))}
-              className="rounded border border-slate-200 px-2 py-1 text-xs focus:outline-none"
-            >
-              <option value={10}>10</option>
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
-            </select>
-            <span>entries</span>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <div className="flex items-center gap-2">
+              <span>Show</span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="rounded border border-slate-200 px-2 py-1 text-xs focus:outline-none"
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+              <span>entries</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span>Category:</span>
+              <select
+                value={specialFilter}
+                onChange={(e) =>
+                  setSpecialFilter(e.target.value as 'ALL' | 'SPECIAL' | 'REGULAR')
+                }
+                className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 focus:outline-none"
+              >
+                <option value="ALL">All Students</option>
+                <option value="SPECIAL">Special Students Only</option>
+                <option value="REGULAR">Regular Students Only</option>
+              </select>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -373,8 +395,15 @@ export const StudentsPage: React.FC = () => {
                           className="h-3.5 w-3.5 rounded text-teal-600 cursor-pointer"
                         />
                       </td>
-                      <td className="py-3 px-3 font-medium text-slate-700 min-w-[160px]">
-                        {getStudentFullName(stu)}
+                      <td className="py-3 px-3 font-medium text-slate-700 min-w-[180px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{getStudentFullName(stu)}</span>
+                          {stu.isSpecialStudent && (
+                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-indigo-700">
+                              SPECIAL
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-slate-600 tabular-nums whitespace-nowrap">
                         {calculateAge(stu.dateOfBirth)} yrs
@@ -452,7 +481,10 @@ export const StudentsPage: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setSettingModalStu(stu);
-                            setExemptPos(stu.resultSetting.exemptFromPosition);
+                            setIsSpecialSetting(Boolean(stu.isSpecialStudent));
+                            setExemptPos(
+                              Boolean(stu.isSpecialStudent || stu.resultSetting.exemptFromPosition)
+                            );
                             setHoldRes(stu.resultSetting.holdResult);
                             setSpecialNote(stu.resultSetting.specialNote);
                           }}
@@ -525,6 +557,18 @@ export const StudentsPage: React.FC = () => {
                                 className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                               >
                                 Edit Student
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuId(null);
+                                  toggleSpecialStudent(stu.id);
+                                }}
+                                className="w-full px-3 py-1.5 hover:bg-indigo-50 text-indigo-700 font-semibold cursor-pointer"
+                              >
+                                {stu.isSpecialStudent
+                                  ? 'Remove Special Highlight'
+                                  : 'Highlight as Special Student'}
                               </button>
                               <button
                                 type="button"
@@ -721,13 +765,38 @@ export const StudentsPage: React.FC = () => {
               </button>
             </div>
             <div className="mt-4 space-y-3 text-xs">
-              <label className="flex items-center justify-between rounded-lg border border-slate-200 p-3 cursor-pointer">
+              <label className="flex items-start justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 cursor-pointer">
+                <div>
+                  <span className="font-semibold text-indigo-900">
+                    Highlight as Special Student (Special Needs / Speech Support)
+                  </span>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Uses the Special Grading scale and omits class &amp; sub-class position from results.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={isSpecialSetting}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsSpecialSetting(checked);
+                    setExemptPos(checked);
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600"
+                />
+              </label>
+              <label
+                className={`flex items-center justify-between rounded-lg border border-slate-200 p-3 ${
+                  isSpecialSetting ? 'opacity-70 cursor-not-allowed bg-slate-50' : 'cursor-pointer'
+                }`}
+              >
                 <span className="font-medium text-slate-700">
                   Exempt Student from Class Position Ranking
                 </span>
                 <input
                   type="checkbox"
-                  checked={exemptPos}
+                  disabled={isSpecialSetting}
+                  checked={isSpecialSetting ? true : exemptPos}
                   onChange={(e) => setExemptPos(e.target.checked)}
                   className="h-4 w-4 text-teal-600"
                 />
@@ -766,10 +835,13 @@ export const StudentsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  updateStudentResultSetting(settingModalStu.id, {
-                    exemptFromPosition: exemptPos,
-                    holdResult: holdRes,
-                    specialNote,
+                  updateStudent(settingModalStu.id, {
+                    isSpecialStudent: isSpecialSetting,
+                    resultSetting: {
+                      exemptFromPosition: isSpecialSetting ? true : exemptPos,
+                      holdResult: holdRes,
+                      specialNote,
+                    },
                   });
                   setSettingModalStu(null);
                 }}

@@ -457,31 +457,6 @@ export const Sidebar: React.FC = () => {
               </div>
             </div>
 
-            {/* Store & Finance */}
-            <div>
-              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
-                Store &amp; Finance
-              </p>
-              <div className="space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => navigate('inventory')}
-                  className={navItemCls('inventory')}
-                >
-                  <Package className="h-4 w-4 shrink-0" />
-                  <span>INVENTORY &amp; STORE</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('finance')}
-                  className={navItemCls('finance')}
-                >
-                  <Wallet className="h-4 w-4 shrink-0" />
-                  <span>FINANCE &amp; FEES</span>
-                </button>
-              </div>
-            </div>
-
             {/* End of Term Result */}
             <div>
               <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
@@ -503,6 +478,31 @@ export const Sidebar: React.FC = () => {
                 >
                   <MessageSquareText className="h-4 w-4 shrink-0" />
                   <span>REMARK RESULT</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Store & Finance */}
+            <div>
+              <p className="px-3 pb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                Store &amp; Finance
+              </p>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('inventory')}
+                  className={navItemCls('inventory')}
+                >
+                  <Package className="h-4 w-4 shrink-0" />
+                  <span>INVENTORY &amp; STORE</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('finance')}
+                  className={navItemCls('finance')}
+                >
+                  <Wallet className="h-4 w-4 shrink-0" />
+                  <span>FINANCE &amp; FEES</span>
                 </button>
               </div>
             </div>

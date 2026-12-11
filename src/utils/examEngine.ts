@@ -1,3 +1,4 @@
+import { DEFAULT_SPECIAL_GRADE_RULES } from '../data/seedData';
 import {
   ClassGroup,
   GradeRule,
@@ -9,6 +10,35 @@ import {
   Subject,
   TermName,
 } from '../types/portal';
+
+export function isStudentSpecial(
+  student: Pick<Student, 'isSpecialStudent'> | undefined | null
+): boolean {
+  return Boolean(student?.isSpecialStudent);
+}
+
+export function isStudentPositionExempt(student: Student | undefined | null): boolean {
+  return Boolean(student?.isSpecialStudent || student?.resultSetting?.exemptFromPosition);
+}
+
+export function getSpecialGradeRules(
+  db: Pick<PortalDatabase, 'specialGradeSettings'>
+): GradeRule[] {
+  return db.specialGradeSettings && db.specialGradeSettings.length > 0
+    ? db.specialGradeSettings
+    : DEFAULT_SPECIAL_GRADE_RULES;
+}
+
+export function getStudentGradeRules(
+  db: Pick<PortalDatabase, 'gradeSettings' | 'specialGradeSettings'>,
+  group: ClassGroup,
+  student?: Pick<Student, 'isSpecialStudent'> | null
+): GradeRule[] {
+  if (student?.isSpecialStudent) {
+    return getSpecialGradeRules(db);
+  }
+  return db.gradeSettings[group] || db.gradeSettings.PRIMARY;
+}
 
 export function makeSheetKey(session: string, term: TermName, classId: string, subjectId: string): string {
   return `${session}__${term}__${classId}__${subjectId}`;
@@ -193,6 +223,7 @@ export interface SubjectCompletionItem {
 export interface ComputedClassSummary {
   schoolClass: SchoolClass;
   totalStudents: number;
+  specialStudentsCount: number;
   totalPass: number;
   totalFail: number;
   percentPass: number;
@@ -211,6 +242,8 @@ export interface ComputedClassSummary {
   incompleteReasons: string[];
   subjectCompletion: SubjectCompletionItem[];
   studentResults: ComputedStudentResult[];
+  regularStudentResults: ComputedStudentResult[];
+  specialStudentResults: ComputedStudentResult[];
 }
 
 export function computeClassResults(
@@ -225,7 +258,6 @@ export function computeClassResults(
 
   const group: ClassGroup = schoolClass.group;
   const components = db.scoreSettings[group] || db.scoreSettings.PRIMARY;
-  const gradeRules = db.gradeSettings[group] || db.gradeSettings.PRIMARY;
 
   const allClassStudents = db.students.filter(
     (s) => s.classId === classId && s.mode === 'Active'
@@ -235,6 +267,7 @@ export function computeClassResults(
     subclassFilter === 'ALL'
       ? allClassStudents
       : allClassStudents.filter((s) => s.subclass === subclassFilter);
+  const studentById = new Map(classStudents.map((s) => [s.id, s]));
 
   const classSubjects: Subject[] = schoolClass.subjectIds
     .map((id) => db.subjects.find((sub) => sub.id === id))
@@ -319,11 +352,15 @@ export function computeClassResults(
       if (hasScoreEntryValue(entry, components)) {
         const tot = computeEntryTotal(entry, components);
         totalsByStudent[stu.id] = tot;
-        scoreValues.push(tot);
+        if (!stu.isSpecialStudent) {
+          scoreValues.push(tot);
+        }
       }
     }
 
-    const sortedVals = [...Object.entries(totalsByStudent)].sort((a, b) => b[1] - a[1]);
+    const sortedVals = [...Object.entries(totalsByStudent)]
+      .filter(([stuId]) => !isStudentPositionExempt(studentById.get(stuId)))
+      .sort((a, b) => b[1] - a[1]);
     const positions: Record<string, number> = {};
     let currentRank = 1;
     for (let i = 0; i < sortedVals.length; i++) {
@@ -361,6 +398,7 @@ export function computeClassResults(
 
   // Build per-student results
   const rawResults: ComputedStudentResult[] = classStudents.map((stu) => {
+    const stuGradeRules = getStudentGradeRules(db, group, stu);
     const offeredSubs = classSubjects
       .filter((sub) => doesStudentOfferSubject(stu, schoolClass, sub.id))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -386,7 +424,7 @@ export function computeClassResults(
         subjectsWithScores++;
       }
 
-      const rule = lookupGrade(total, gradeRules);
+      const rule = lookupGrade(total, stuGradeRules);
       subjectLines.push({
         subjectId: sub.id,
         subjectName: sub.name,
@@ -402,14 +440,16 @@ export function computeClassResults(
         classAverage: stats?.avg ?? 0,
         highestScore: stats?.max ?? 0,
         lowestScore: stats?.min ?? 0,
-        position: hasScore ? stats?.positions?.[stu.id] ?? 0 : 0,
+        position: hasScore && !isStudentPositionExempt(stu) ? stats?.positions?.[stu.id] ?? 0 : 0,
       });
     }
 
     const denom = subjectsWithScores > 0 ? subjectsWithScores : offeredSubs.length || 1;
     const average = subjectsWithScores > 0 ? Math.round((totalScore / denom) * 100) / 100 : 0;
-    const overallGrade = lookupGrade(average, gradeRules);
-    const passed = subjectsWithScores > 0 && average >= schoolClass.promotionalAverage;
+    const overallGrade = lookupGrade(average, stuGradeRules);
+    const passed = stu.isSpecialStudent
+      ? subjectsWithScores > 0 && overallGrade.point > 0
+      : subjectsWithScores > 0 && average >= schoolClass.promotionalAverage;
 
     return {
       student: stu,
@@ -427,9 +467,9 @@ export function computeClassResults(
     };
   });
 
-  // Rank students by average (excluding exempt students if flagged)
+  // Rank students by average (excluding special/exempt students)
   const rankable = [...rawResults]
-    .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+    .filter((r) => !isStudentPositionExempt(r.student) && r.subjectsWithScores > 0)
     .sort((a, b) => b.average - a.average || b.totalScore - a.totalScore);
 
   let rank = 1;
@@ -448,15 +488,18 @@ export function computeClassResults(
     bySubclass[key].push(res);
   }
 
+  const regularStudentsCount = classStudents.filter((s) => !s.isSpecialStudent).length;
+
   for (const [subKey, groupList] of Object.entries(bySubclass)) {
+    const regularInSub = groupList.filter((r) => !r.student.isSpecialStudent).length;
     if (subKey === '__CLASS__') {
       for (const item of groupList) {
         item.subclassPosition = item.position;
-        item.subclassTotal = classStudents.length;
+        item.subclassTotal = regularStudentsCount;
       }
     } else {
       const subRankable = groupList
-        .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+        .filter((r) => !isStudentPositionExempt(r.student) && r.subjectsWithScores > 0)
         .sort((a, b) => b.average - a.average || b.totalScore - a.totalScore);
       let sRank = 1;
       for (let i = 0; i < subRankable.length; i++) {
@@ -466,15 +509,19 @@ export function computeClassResults(
         subRankable[i].subclassPosition = sRank;
       }
       for (const item of groupList) {
-        item.subclassTotal = groupList.length;
+        item.subclassTotal = regularInSub;
       }
     }
   }
 
-  const withScores = rawResults.filter((r) => r.subjectsWithScores > 0);
+  // Regular class statistics exclude Special Students (they are graded separately on their own)
+  const regularRawResults = rawResults.filter((r) => !r.student.isSpecialStudent);
+  const specialRawResults = rawResults.filter((r) => Boolean(r.student.isSpecialStudent));
+
+  const withScores = regularRawResults.filter((r) => r.subjectsWithScores > 0);
   const totalPass = withScores.filter((r) => r.passed).length;
   const totalFail = withScores.filter((r) => !r.passed).length;
-  const zeroCount = rawResults.filter((r) => r.subjectsWithScores === 0).length;
+  const zeroCount = regularRawResults.filter((r) => r.subjectsWithScores === 0).length;
   const percentPass =
     withScores.length > 0 ? Math.round((totalPass / withScores.length) * 100) : 0;
   const averages = withScores.map((r) => r.average);
@@ -498,9 +545,28 @@ export function computeClassResults(
   const genKey = makeClassTermKey(session, term, classId);
   const isGenerated = db.generatedResults[genKey]?.status === 'Ready' && isComplete;
 
+  const sortRanked = (list: ComputedStudentResult[]) =>
+    [...list].sort((a, b) => {
+      if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
+      if (a.position === 0) return 1;
+      if (b.position === 0) return -1;
+      return (
+        a.position - b.position ||
+        b.average - a.average ||
+        b.totalScore - a.totalScore ||
+        a.fullName.localeCompare(b.fullName)
+      );
+    });
+
+  const regularStudentResults = sortRanked(regularRawResults);
+  const specialStudentResults = [...specialRawResults].sort((a, b) =>
+    a.fullName.localeCompare(b.fullName)
+  );
+
   return {
     schoolClass,
-    totalStudents: classStudents.length,
+    totalStudents: regularStudentsCount,
+    specialStudentsCount: specialStudentResults.length,
     totalPass,
     totalFail,
     percentPass,
@@ -518,17 +584,9 @@ export function computeClassResults(
     isGenerated,
     incompleteReasons,
     subjectCompletion,
-    studentResults: rawResults.sort((a, b) => {
-      if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
-      if (a.position === 0) return 1;
-      if (b.position === 0) return -1;
-      return (
-        a.position - b.position ||
-        b.average - a.average ||
-        b.totalScore - a.totalScore ||
-        a.fullName.localeCompare(b.fullName)
-      );
-    }),
+    studentResults: [...regularStudentResults, ...specialStudentResults],
+    regularStudentResults,
+    specialStudentResults,
   };
 }
 
@@ -741,6 +799,7 @@ export interface AnnualClassSummary {
   generatedTerms: TermName[];
   allThreeTermsGenerated: boolean;
   totalStudents: number;
+  specialStudentsCount: number;
   totalPromoted: number;
   totalRepeat: number;
   percentPromoted: number;
@@ -748,6 +807,8 @@ export interface AnnualClassSummary {
   maxAnnualAverage: number;
   minAnnualAverage: number;
   studentResults: AnnualStudentResult[];
+  regularStudentResults: AnnualStudentResult[];
+  specialStudentResults: AnnualStudentResult[];
 }
 
 export function computeAnnualClassResults(
@@ -791,12 +852,11 @@ export function computeAnnualClassResults(
     subclassFilter === 'ALL'
       ? allClassStudents
       : allClassStudents.filter((s) => s.subclass === subclassFilter);
+  const studentById = new Map(classStudents.map((s) => [s.id, s]));
 
   const classSubjects: Subject[] = schoolClass.subjectIds
     .map((id) => db.subjects.find((sub) => sub.id === id))
     .filter((s): s is Subject => Boolean(s));
-
-  const gradeRules = db.gradeSettings[schoolClass.group] || db.gradeSettings.PRIMARY;
 
   // Map generated term subject score per student
   const findTermStudentLine = (term: TermName, stuId: string, subId: string): number | null => {
@@ -842,11 +902,15 @@ export function computeAnnualClassResults(
         const annAvg =
           Math.round((present.reduce((a, b) => a + b, 0) / present.length) * 100) / 100;
         byStudent[stu.id] = annAvg;
-        vals.push(annAvg);
+        if (!stu.isSpecialStudent) {
+          vals.push(annAvg);
+        }
       }
     }
 
-    const sorted = [...Object.entries(byStudent)].sort((a, b) => b[1] - a[1]);
+    const sorted = [...Object.entries(byStudent)]
+      .filter(([stuId]) => !isStudentPositionExempt(studentById.get(stuId)))
+      .sort((a, b) => b[1] - a[1]);
     const positions: Record<string, number> = {};
     let rank = 1;
     for (let i = 0; i < sorted.length; i++) {
@@ -867,6 +931,7 @@ export function computeAnnualClassResults(
   }
 
   const rawResults: AnnualStudentResult[] = classStudents.map((stu) => {
+    const stuGradeRules = getStudentGradeRules(db, schoolClass.group, stu);
     const offeredSubs = classSubjects
       .filter((sub) => doesStudentOfferSubject(stu, schoolClass, sub.id))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -889,7 +954,7 @@ export function computeAnnualClassResults(
         subjectsWithScores++;
       }
 
-      const rule = lookupGrade(annualAverage, gradeRules);
+      const rule = lookupGrade(annualAverage, stuGradeRules);
       const stats = subjectAnnualMap[sub.id];
 
       subjectLines.push({
@@ -907,14 +972,17 @@ export function computeAnnualClassResults(
         classAverage: stats?.avg ?? 0,
         highestScore: stats?.max ?? 0,
         lowestScore: stats?.min ?? 0,
-        position: present.length > 0 ? stats?.positions?.[stu.id] ?? 0 : 0,
+        position: present.length > 0 && !isStudentPositionExempt(stu) ? stats?.positions?.[stu.id] ?? 0 : 0,
       });
     }
 
     const denom = subjectsWithScores > 0 ? subjectsWithScores : offeredSubs.length || 1;
     const annualAverage =
       subjectsWithScores > 0 ? Math.round((sumAnnualSubjectAvgs / denom) * 100) / 100 : 0;
-    const overallGrade = lookupGrade(annualAverage, gradeRules);
+    const overallGrade = lookupGrade(annualAverage, stuGradeRules);
+    const promoted = stu.isSpecialStudent
+      ? subjectsWithScores > 0 && overallGrade.point > 0
+      : subjectsWithScores > 0 && annualAverage >= schoolClass.promotionalAverage;
 
     return {
       student: stu,
@@ -931,13 +999,13 @@ export function computeAnnualClassResults(
       position: 0,
       subclassPosition: 0,
       subclassTotal: classStudents.length,
-      promoted: subjectsWithScores > 0 && annualAverage >= schoolClass.promotionalAverage,
+      promoted,
     };
   });
 
-  // Rank students
+  // Rank students (excluding special/exempt students)
   const rankable = [...rawResults]
-    .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+    .filter((r) => !isStudentPositionExempt(r.student) && r.subjectsWithScores > 0)
     .sort((a, b) => b.annualAverage - a.annualAverage || b.cumulativeScoreTotal - a.cumulativeScoreTotal);
 
   let rank = 1;
@@ -955,15 +1023,18 @@ export function computeAnnualClassResults(
     if (!bySubclass[key]) bySubclass[key] = [];
     bySubclass[key].push(res);
   }
+  const regularStudentsCount = classStudents.filter((s) => !s.isSpecialStudent).length;
+
   for (const [subKey, groupList] of Object.entries(bySubclass)) {
+    const regularInSub = groupList.filter((r) => !r.student.isSpecialStudent).length;
     if (subKey === '__CLASS__') {
       for (const item of groupList) {
         item.subclassPosition = item.position;
-        item.subclassTotal = classStudents.length;
+        item.subclassTotal = regularStudentsCount;
       }
     } else {
       const subRankable = groupList
-        .filter((r) => !r.student.resultSetting.exemptFromPosition && r.subjectsWithScores > 0)
+        .filter((r) => !isStudentPositionExempt(r.student) && r.subjectsWithScores > 0)
         .sort(
           (a, b) =>
             b.annualAverage - a.annualAverage || b.cumulativeScoreTotal - a.cumulativeScoreTotal
@@ -976,17 +1047,30 @@ export function computeAnnualClassResults(
         subRankable[i].subclassPosition = sRank;
       }
       for (const item of groupList) {
-        item.subclassTotal = groupList.length;
+        item.subclassTotal = regularInSub;
       }
     }
   }
 
-  const withScores = rawResults.filter((r) => r.subjectsWithScores > 0);
+  const regularRawResults = rawResults.filter((r) => !r.student.isSpecialStudent);
+  const specialRawResults = rawResults.filter((r) => Boolean(r.student.isSpecialStudent));
+
+  const withScores = regularRawResults.filter((r) => r.subjectsWithScores > 0);
   const totalPromoted = withScores.filter((r) => r.promoted).length;
   const totalRepeat = withScores.filter((r) => !r.promoted).length;
   const percentPromoted =
     withScores.length > 0 ? Math.round((totalPromoted / withScores.length) * 100) : 0;
   const avgs = withScores.map((r) => r.annualAverage);
+
+  const regularStudentResults = [...regularRawResults].sort((a, b) => {
+    if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
+    if (a.position === 0) return 1;
+    if (b.position === 0) return -1;
+    return a.position - b.position || b.annualAverage - a.annualAverage;
+  });
+  const specialStudentResults = [...specialRawResults].sort((a, b) =>
+    a.fullName.localeCompare(b.fullName)
+  );
 
   return {
     schoolClass,
@@ -994,7 +1078,8 @@ export function computeAnnualClassResults(
     termStatuses,
     generatedTerms,
     allThreeTermsGenerated,
-    totalStudents: classStudents.length,
+    totalStudents: regularStudentsCount,
+    specialStudentsCount: specialStudentResults.length,
     totalPromoted,
     totalRepeat,
     percentPromoted,
@@ -1004,12 +1089,9 @@ export function computeAnnualClassResults(
         : 0,
     maxAnnualAverage: avgs.length > 0 ? Math.max(...avgs) : 0,
     minAnnualAverage: avgs.length > 0 ? Math.min(...avgs) : 0,
-    studentResults: rawResults.sort((a, b) => {
-      if (a.position === 0 && b.position === 0) return a.fullName.localeCompare(b.fullName);
-      if (a.position === 0) return 1;
-      if (b.position === 0) return -1;
-      return a.position - b.position || b.annualAverage - a.annualAverage;
-    }),
+    studentResults: [...regularStudentResults, ...specialStudentResults],
+    regularStudentResults,
+    specialStudentResults,
   };
 }
 
@@ -1074,8 +1156,11 @@ export function computeStudentTranscript(
   > = {};
 
   const currentCls = db.classes.find((c) => c.id === student.classId);
-  const currentGradeRules =
-    db.gradeSettings[currentCls?.group || 'PRIMARY'] || db.gradeSettings.PRIMARY;
+  const currentGradeRules = getStudentGradeRules(
+    db,
+    currentCls?.group || 'PRIMARY',
+    student
+  );
 
   for (const sess of sessions) {
     for (const t of termsOrder) {
@@ -1103,7 +1188,7 @@ export function computeStudentTranscript(
         const cls = db.classes.find((c) => c.id === clsId);
         const group: ClassGroup = cls?.group || 'PRIMARY';
         const comps = db.scoreSettings[group] || db.scoreSettings.PRIMARY;
-        const rules = db.gradeSettings[group] || db.gradeSettings.PRIMARY;
+        const rules = getStudentGradeRules(db, group, student);
 
         const lines = sheets
           .map((sh) => {

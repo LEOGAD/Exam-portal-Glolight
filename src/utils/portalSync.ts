@@ -128,6 +128,7 @@ export interface StaffInviteBundle {
   classTeacherAllocations: PortalDatabase['classTeacherAllocations'];
   scoreSettings: PortalDatabase['scoreSettings'];
   gradeSettings: PortalDatabase['gradeSettings'];
+  specialGradeSettings?: PortalDatabase['specialGradeSettings'];
   staffSettings: PortalDatabase['staffSettings'];
   headSettings: PortalDatabase['headSettings'];
   scoreSheets?: PortalDatabase['scoreSheets'];
@@ -171,6 +172,7 @@ export async function buildStaffInviteUrl(
     classTeacherAllocations: db.classTeacherAllocations,
     scoreSettings: db.scoreSettings,
     gradeSettings: db.gradeSettings,
+    specialGradeSettings: db.specialGradeSettings,
     staffSettings: db.staffSettings,
     headSettings: db.headSettings,
   };
@@ -951,6 +953,13 @@ export function mergePortalDatabases(
       remote.gradeSettings,
       preferLocal
     ),
+    specialGradeSettings: pickField(
+      hasBase,
+      base?.specialGradeSettings,
+      local.specialGradeSettings,
+      remote.specialGradeSettings,
+      preferLocal
+    ),
     scoreSheets: mergeScoreSheetsMap(
       base ? base.scoreSheets : null,
       local.scoreSheets,
@@ -1062,6 +1071,7 @@ export function calculateDatabaseRichnessScore(
   let score = 0;
   score += (db.students?.length || 0) * 10;
   score += (db.students?.filter((s) => Boolean(s.passportUrl))?.length || 0) * 50;
+  score += (db.students?.filter((s) => Boolean(s.isSpecialStudent))?.length || 0) * 15;
   score +=
     (db.students?.filter((s) => s.excludedSubjectIds && s.excludedSubjectIds.length > 0)?.length || 0) * 25;
   score += (db.classes?.length || 0) * 20;

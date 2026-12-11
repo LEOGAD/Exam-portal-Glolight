@@ -103,6 +103,7 @@ export interface Student {
   subjectIds: string[];
   excludedSubjectIds?: string[];
   mode: 'Active' | 'Suspended';
+  isSpecialStudent?: boolean;
   resultSetting: StudentResultSetting;
   admittedAt: string;
 }
@@ -481,6 +482,7 @@ export interface PortalDatabase {
   classTeacherAllocations: ClassTeacherAllocation[];
   scoreSettings: Record<ClassGroup, ScoreComponentConfig[]>;
   gradeSettings: Record<ClassGroup, GradeRule[]>;
+  specialGradeSettings?: GradeRule[];
   scoreSheets: Record<string, SubjectScoreSheet>;
   extraSheets: Record<string, ExtraScoreSheet>;
   behaviours: Record<string, StudentBehaviourRecord>;

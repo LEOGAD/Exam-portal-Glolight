@@ -78,8 +78,10 @@ export const BroadsheetPage: React.FC = () => {
       'Grade',
       'Status',
     ];
-    const rows = summary.studentResults.map((res) => [
-      formatOrdinal(res.position),
+    const toRow = (res: (typeof summary.studentResults)[number], isSpec: boolean): (string | number)[] => [
+      isSpec || res.student.resultSetting.exemptFromPosition || res.position <= 0
+        ? '-'
+        : formatOrdinal(res.position),
       res.student.serialNumber,
       res.fullName,
       ...classSubjects.map((sub) => {
@@ -90,7 +92,15 @@ export const BroadsheetPage: React.FC = () => {
       res.average,
       res.subjectsWithScores > 0 ? res.overallGrade.grade : '-',
       res.subjectsWithScores === 0 ? 'NO SCORES' : res.passed ? 'PASS' : 'FAIL',
-    ]);
+    ];
+    const rows: (string | number)[][] = summary.regularStudentResults.map((res) =>
+      toRow(res, false)
+    );
+    if (summary.specialStudentResults.length > 0) {
+      rows.push([]);
+      rows.push(['SPECIAL STUDENTS (GRADED SEPARATELY — NO CLASS POSITION)']);
+      summary.specialStudentResults.forEach((res) => rows.push(toRow(res, true)));
+    }
     exportRowsToCsv(
       `broadsheet-${summary.schoolClass.name}-${session}-${term}.csv`,
       headers,
@@ -283,6 +293,11 @@ export const BroadsheetPage: React.FC = () => {
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
                   Students: {summary.totalStudents} · Class Avg: {summary.classAverage}% · Pass Avg: {summary.passAverage}% · Pass Rate: {summary.percentPass}%
+                  {summary.specialStudentsCount > 0 && (
+                    <span className="ml-1.5 text-indigo-700 font-semibold">
+                      · {summary.specialStudentsCount} Special Student(s) graded separately below
+                    </span>
+                  )}
                 </p>
               </div>
 
@@ -321,20 +336,22 @@ export const BroadsheetPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.studentResults.length === 0 ? (
+                    {summary.regularStudentResults.length === 0 ? (
                       <tr>
                         <td
                           colSpan={classSubjects.length + 7}
                           className="py-10 text-center text-slate-400"
                         >
-                          No students found for this class selection.
+                          No regular class students found for this class selection.
                         </td>
                       </tr>
                     ) : (
-                      summary.studentResults.map((res) => (
+                      summary.regularStudentResults.map((res) => (
                         <tr key={res.student.id} className="hover:bg-slate-50">
                           <td className="sticky left-0 bg-white border border-slate-200 px-2.5 py-2 font-bold text-teal-700">
-                            {formatOrdinal(res.position)}
+                            {res.student.resultSetting.exemptFromPosition || res.position <= 0
+                              ? '—'
+                              : formatOrdinal(res.position)}
                           </td>
                           <td className="sticky left-10 bg-white border border-slate-200 px-2.5 py-2 font-semibold text-slate-800 whitespace-nowrap">
                             {res.fullName}
@@ -347,11 +364,12 @@ export const BroadsheetPage: React.FC = () => {
                               (l) => l.subjectId === sub.id
                             );
                             const hasScore = line && line.grade !== '-';
+                            const isFailScore = hasScore && line.total < 40;
                             return (
                               <td
                                 key={sub.id}
                                 className={`border border-slate-200 px-2 py-2 text-center ${
-                                  hasScore && line.total < 40
+                                  isFailScore
                                     ? 'bg-rose-50 font-semibold text-rose-700'
                                     : ''
                                 }`}
@@ -401,6 +419,121 @@ export const BroadsheetPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+
+              {summary.specialStudentResults.length > 0 && (
+                <div className="mt-6 pt-5 border-t border-slate-200 space-y-3">
+                  <div>
+                    <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-indigo-800">
+                      Special Students — {summary.schoolClass.name} (Graded Separately · No Class Position)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Excluded from regular class rankings and class averages; evaluated individually on the Special Grading scale.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-[11px] tabular-nums">
+                      <thead>
+                        <tr className="bg-indigo-950 text-white">
+                          <th className="sticky left-0 z-10 bg-indigo-950 border border-indigo-800 px-2.5 py-2 text-left min-w-[160px]">
+                            Student Name
+                          </th>
+                          <th className="border border-indigo-800 px-2 py-2 text-left">Reg No</th>
+                          {classSubjects.map((sub) => (
+                            <th
+                              key={sub.id}
+                              title={sub.name}
+                              className="border border-indigo-800 px-2 py-2 text-center whitespace-nowrap"
+                            >
+                              {sub.shortForm}
+                            </th>
+                          ))}
+                          <th className="border border-indigo-800 px-2.5 py-2 text-right bg-indigo-900">
+                            Total
+                          </th>
+                          <th className="border border-indigo-800 px-2.5 py-2 text-right bg-indigo-900">
+                            Avg %
+                          </th>
+                          <th className="border border-indigo-800 px-2 py-2 text-center bg-indigo-900">
+                            Special Grade
+                          </th>
+                          <th className="border border-indigo-800 px-2 py-2 text-center bg-indigo-900">
+                            Verdict
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.specialStudentResults.map((res) => (
+                          <tr key={res.student.id} className="hover:bg-indigo-50/40">
+                            <td className="sticky left-0 bg-white border border-slate-200 px-2.5 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                              {res.fullName}
+                              <span className="ml-1.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-bold text-indigo-700">
+                                SPECIAL
+                              </span>
+                            </td>
+                            <td className="border border-slate-200 px-2 py-2 font-mono text-slate-500 whitespace-nowrap">
+                              {res.student.serialNumber}
+                            </td>
+                            {classSubjects.map((sub) => {
+                              const line = res.subjectLines.find(
+                                (l) => l.subjectId === sub.id
+                              );
+                              const hasScore = line && line.grade !== '-';
+                              const isFailScore = hasScore && line.grade === 'S6';
+                              return (
+                                <td
+                                  key={sub.id}
+                                  className={`border border-slate-200 px-2 py-2 text-center ${
+                                    isFailScore
+                                      ? 'bg-rose-50 font-semibold text-rose-700'
+                                      : ''
+                                  }`}
+                                >
+                                  {hasScore ? (
+                                    <div>
+                                      <span className="font-semibold">{line.total}</span>
+                                      <span className="ml-1 text-[9px] text-indigo-500">
+                                        {line.grade}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-300">—</span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                            <td className="border border-slate-200 bg-slate-50 px-2.5 py-2 text-right font-bold">
+                              {res.totalScore}
+                            </td>
+                            <td className="border border-slate-200 bg-slate-50 px-2.5 py-2 text-right font-bold text-slate-900">
+                              {res.average}%
+                            </td>
+                            <td className="border border-slate-200 bg-slate-50 px-2 py-2 text-center font-bold text-indigo-700">
+                              {res.subjectsWithScores > 0 ? res.overallGrade.grade : '-'}
+                            </td>
+                            <td className="border border-slate-200 bg-slate-50 px-2 py-2 text-center font-bold">
+                              <span
+                                className={
+                                  res.subjectsWithScores === 0
+                                    ? 'text-slate-400'
+                                    : res.passed
+                                      ? 'text-emerald-600'
+                                      : 'text-rose-600'
+                                }
+                              >
+                                {res.subjectsWithScores === 0
+                                  ? 'PENDING'
+                                  : res.passed
+                                    ? 'PASS'
+                                    : 'FAIL'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

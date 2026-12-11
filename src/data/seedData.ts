@@ -1,7 +1,16 @@
-import { PortalDatabase } from '../types/portal';
+import { GradeRule, PortalDatabase } from '../types/portal';
 import bundledDbRaw from './bundledPortalDb.json';
 
 const bundledDb = (bundledDbRaw || {}) as unknown as Partial<PortalDatabase>;
+
+export const DEFAULT_SPECIAL_GRADE_RULES: GradeRule[] = [
+  { id: 'gsp-1', min: 75, max: 100, grade: 'S1', remark: 'Commendable', point: 5.0 },
+  { id: 'gsp-2', min: 60, max: 74, grade: 'S2', remark: 'Very Good Effort', point: 4.5 },
+  { id: 'gsp-3', min: 45, max: 59, grade: 'S3', remark: 'Good Effort', point: 4.0 },
+  { id: 'gsp-4', min: 35, max: 44, grade: 'S4', remark: 'Satisfactory', point: 3.0 },
+  { id: 'gsp-5', min: 20, max: 34, grade: 'S5', remark: 'Developing', point: 2.0 },
+  { id: 'gsp-6', min: 0, max: 19, grade: 'S6', remark: 'Guided Support', point: 0.0 },
+];
 
 export const INITIAL_PORTAL_DATA: PortalDatabase = {
   adminUsername: bundledDb.adminUsername || 'admin',
@@ -126,6 +135,10 @@ export const INITIAL_PORTAL_DATA: PortalDatabase = {
       { id: 'gse-9', min: 0, max: 39, grade: 'F9', remark: 'Fail', point: 0.0 },
     ],
   },
+  specialGradeSettings:
+    Array.isArray(bundledDb.specialGradeSettings) && bundledDb.specialGradeSettings.length > 0
+      ? bundledDb.specialGradeSettings
+      : DEFAULT_SPECIAL_GRADE_RULES.map((r) => ({ ...r })),
   scoreSheets: bundledDb.scoreSheets || {},
   extraSheets: bundledDb.extraSheets || {},
   behaviours: bundledDb.behaviours || {},

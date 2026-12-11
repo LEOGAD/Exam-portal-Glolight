@@ -30,6 +30,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
   const [religion, setReligion] = useState<'CHRISTIANITY' | 'ISLAM' | 'OTHER' | ''>('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [isNewStudent, setIsNewStudent] = useState(true);
+  const [isSpecialStudent, setIsSpecialStudent] = useState(false);
   const [passportUrl, setPassportUrl] = useState('');
   const [medicalInfo, setMedicalInfo] = useState('');
   const [parentId, setParentId] = useState<string>('');
@@ -52,6 +53,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
       setReligion(editingStudent.religion);
       setDateOfBirth(editingStudent.dateOfBirth);
       setIsNewStudent(editingStudent.type === 'NEW');
+      setIsSpecialStudent(Boolean(editingStudent.isSpecialStudent));
       setPassportUrl(editingStudent.passportUrl);
       setMedicalInfo(editingStudent.medicalInfo);
       setParentId(editingStudent.parentId || '');
@@ -69,6 +71,7 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
       setReligion('');
       setDateOfBirth('');
       setIsNewStudent(true);
+      setIsSpecialStudent(false);
       setPassportUrl('');
       setMedicalInfo('');
       setParentId('');
@@ -147,10 +150,13 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
       subjectIds: selectedSubjects,
       excludedSubjectIds,
       mode: editingStudent?.mode || ('Active' as const),
-      resultSetting: editingStudent?.resultSetting || {
-        exemptFromPosition: false,
-        holdResult: false,
-        specialNote: '',
+      isSpecialStudent,
+      resultSetting: {
+        exemptFromPosition: isSpecialStudent
+          ? true
+          : Boolean(editingStudent?.resultSetting?.exemptFromPosition),
+        holdResult: Boolean(editingStudent?.resultSetting?.holdResult),
+        specialNote: editingStudent?.resultSetting?.specialNote || '',
       },
     };
 
@@ -369,6 +375,28 @@ export const AdmitStudentModal: React.FC<AdmitStudentModalProps> = ({
                     className="h-4 w-4 rounded border-slate-300 text-blue-600"
                   />
                   NEW STUDENT
+                </label>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-indigo-200/80 bg-indigo-50/50 px-4 py-2.5">
+                <label className="w-40 shrink-0 text-xs font-semibold text-slate-700">
+                  Special Student:
+                </label>
+                <label className="inline-flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isSpecialStudent}
+                    onChange={(e) => setIsSpecialStudent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>
+                    <span className="font-semibold text-indigo-900">
+                      Highlight as Special Student (Special Needs / Speech Support)
+                    </span>
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      Applies the Special Grading scale and omits class &amp; sub-class position from results.
+                    </span>
+                  </span>
                 </label>
               </div>
 

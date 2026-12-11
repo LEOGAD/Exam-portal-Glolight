@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { INITIAL_PORTAL_DATA } from '../data/seedData';
+import { DEFAULT_SPECIAL_GRADE_RULES, INITIAL_PORTAL_DATA } from '../data/seedData';
 import {
   AdmissionInquiry,
   AuthSession,
@@ -143,6 +143,7 @@ interface PortalContextValue {
   updateStudentSubjects: (studentId: string, subjectIds: string[]) => void;
   toggleStudentSubjectExclusion: (studentId: string, subjectId: string, offered: boolean) => void;
   updateStudentResultSetting: (studentId: string, setting: StudentResultSetting) => void;
+  toggleSpecialStudent: (studentId: string) => void;
   bulkPromoteStudents: (fromClassId: string, toClassId: string) => number;
 
   // Parents
@@ -235,6 +236,7 @@ interface PortalContextValue {
   unpublishClassResult: (sessionName: string, term: TermName, classId: string) => void;
   updateScoreSettings: (group: ClassGroup, components: ScoreComponentConfig[]) => void;
   updateGradeSettings: (group: ClassGroup, rules: GradeRule[]) => void;
+  updateSpecialGradeSettings: (rules: GradeRule[]) => void;
   updateStaffSettings: (settings: StaffPortalSettings) => void;
   updateHeadSettings: (settings: SchoolHeadSettings) => void;
 
@@ -304,15 +306,26 @@ function hydrateDatabase(
     students: (Array.isArray(rest.students) && rest.students.length > 0
       ? rest.students
       : INITIAL_PORTAL_DATA.students
-    ).map((s) => ({
-      ...s,
-      excludedSubjectIds: Array.isArray(s.excludedSubjectIds) ? s.excludedSubjectIds : [],
-      subjectIds: Array.isArray(s.subjectIds) ? s.subjectIds : [],
-      passportUrl: typeof s.passportUrl === 'string' ? s.passportUrl : '',
-      mode: s.mode || 'Active',
-      resultSetting:
-        s.resultSetting || { exemptFromPosition: false, holdResult: false, specialNote: '' },
-    })),
+    ).map((s) => {
+      const isSpecial = Boolean(s.isSpecialStudent);
+      return {
+        ...s,
+        excludedSubjectIds: Array.isArray(s.excludedSubjectIds) ? s.excludedSubjectIds : [],
+        subjectIds: Array.isArray(s.subjectIds) ? s.subjectIds : [],
+        passportUrl: typeof s.passportUrl === 'string' ? s.passportUrl : '',
+        mode: s.mode || 'Active',
+        isSpecialStudent: isSpecial,
+        resultSetting: {
+          exemptFromPosition: isSpecial ? true : Boolean(s.resultSetting?.exemptFromPosition),
+          holdResult: Boolean(s.resultSetting?.holdResult),
+          specialNote: s.resultSetting?.specialNote || '',
+        },
+      };
+    }),
+    specialGradeSettings:
+      Array.isArray(rest.specialGradeSettings) && rest.specialGradeSettings.length > 0
+        ? rest.specialGradeSettings
+        : DEFAULT_SPECIAL_GRADE_RULES.map((r) => ({ ...r })),
     staff:
       Array.isArray(rest.staff) && rest.staff.length > 0
         ? rest.staff
@@ -1340,6 +1353,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : prev.classTeacherAllocations,
           scoreSettings: invite.scoreSettings || prev.scoreSettings,
           gradeSettings: invite.gradeSettings || prev.gradeSettings,
+          specialGradeSettings: invite.specialGradeSettings || prev.specialGradeSettings,
           staffSettings: invite.staffSettings || prev.staffSettings,
           headSettings: invite.headSettings || prev.headSettings,
           scoreSheets:
@@ -1973,10 +1987,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return null;
     }
     const num = String(dbRef.current.students.length + 10).padStart(4, '0');
+    const isSpecial = Boolean(studentData.isSpecialStudent);
     const newStudent: Student = {
       ...studentData,
       id: `stu-${Date.now()}`,
       serialNumber: studentData.serialNumber.trim() || `S/26/${num}`,
+      isSpecialStudent: isSpecial,
+      resultSetting: {
+        exemptFromPosition: isSpecial
+          ? true
+          : Boolean(studentData.resultSetting?.exemptFromPosition),
+        holdResult: Boolean(studentData.resultSetting?.holdResult),
+        specialNote: studentData.resultSetting?.specialNote || '',
+      },
       admittedAt: new Date().toISOString().slice(0, 10),
     };
     setDb((prev) => ({
@@ -2013,7 +2036,29 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     setDb((prev) => ({
       ...prev,
-      students: prev.students.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+      students: prev.students.map((s) => {
+        if (s.id !== id) return s;
+        const nextIsSpecial =
+          patch.isSpecialStudent !== undefined ? Boolean(patch.isSpecialStudent) : Boolean(s.isSpecialStudent);
+        const baseResultSetting = patch.resultSetting
+          ? { ...s.resultSetting, ...patch.resultSetting }
+          : { ...s.resultSetting };
+        return {
+          ...s,
+          ...patch,
+          isSpecialStudent: nextIsSpecial,
+          resultSetting: {
+            ...baseResultSetting,
+            exemptFromPosition: nextIsSpecial
+              ? true
+              : patch.resultSetting !== undefined
+                ? Boolean(patch.resultSetting.exemptFromPosition)
+                : patch.isSpecialStudent === false
+                  ? false
+                  : Boolean(baseResultSetting.exemptFromPosition),
+          },
+        };
+      }),
     }));
     showToast('Student record updated');
   };
@@ -2190,9 +2235,47 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateStudentResultSetting = (studentId: string, resultSetting: StudentResultSetting) => {
     setDb((prev) => ({
       ...prev,
-      students: prev.students.map((s) => (s.id === studentId ? { ...s, resultSetting } : s)),
+      students: prev.students.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              resultSetting: {
+                ...resultSetting,
+                exemptFromPosition: s.isSpecialStudent ? true : Boolean(resultSetting.exemptFromPosition),
+              },
+            }
+          : s
+      ),
     }));
     showToast('Student result settings saved');
+  };
+
+  const toggleSpecialStudent = (studentId: string) => {
+    const existing = dbRef.current.students.find((s) => s.id === studentId);
+    if (!existing) return;
+    const nextVal = !existing.isSpecialStudent;
+    setDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              isSpecialStudent: nextVal,
+              resultSetting: {
+                ...s.resultSetting,
+                exemptFromPosition: nextVal,
+              },
+            }
+          : s
+      ),
+    }));
+    const fullName = getStudentFullName(existing);
+    showToast(
+      nextVal
+        ? `${fullName} highlighted as Special Student (special grading & no class/sub-class positioning)`
+        : `Removed Special Student highlight from ${fullName}`,
+      nextVal ? 'success' : 'info'
+    );
   };
 
   const bulkPromoteStudents = (fromClassId: string, toClassId: string): number => {
@@ -2880,6 +2963,25 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast(`Grade scale updated for ${group}`);
   };
 
+  const updateSpecialGradeSettings = (rules: GradeRule[]) => {
+    const generatedSpecialCls = dbRef.current.classes.find(
+      (c) =>
+        isClassGeneratedActive(c.id) &&
+        dbRef.current.students.some(
+          (s) => s.classId === c.id && s.mode === 'Active' && Boolean(s.isSpecialStudent)
+        )
+    );
+    if (generatedSpecialCls) {
+      blockIfClassGenerated(generatedSpecialCls.id);
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      specialGradeSettings: rules,
+    }));
+    showToast('Special Student grading scale updated');
+  };
+
   const updateStaffSettings = (staffSettings: StaffPortalSettings) => {
     setDb((prev) => ({ ...prev, staffSettings }));
     showToast('Staff permissions & settings saved');
@@ -3232,6 +3334,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateStudentSubjects,
         toggleStudentSubjectExclusion,
         updateStudentResultSetting,
+        toggleSpecialStudent,
         bulkPromoteStudents,
         admitParent,
         updateParent,
@@ -3267,6 +3370,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         unpublishClassResult,
         updateScoreSettings,
         updateGradeSettings,
+        updateSpecialGradeSettings,
         updateStaffSettings,
         updateHeadSettings,
         updateSchoolInfo,

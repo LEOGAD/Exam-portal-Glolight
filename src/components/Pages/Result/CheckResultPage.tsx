@@ -25,6 +25,7 @@ import {
   ComputedStudentResult,
   formatOrdinal,
   formatReportDate,
+  getSpecialGradeRules,
   getStudentFullName,
   getStudentHeadProfile,
   makeStudentTermKey,
@@ -253,10 +254,19 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
   const formattedNextTerm = formatReportDate(db.schoolInfo.nextTermBegins);
   const totalObtainable = studentResult.subjectsOffered * 100;
 
+  const isSpecial = Boolean(stu.isSpecialStudent);
+  const effectiveGradeRules = isSpecial ? getSpecialGradeRules(db) : gradeRules;
+
   const gradeColorCls = (grade: string) => {
     if (grade === '-') return 'text-slate-400';
-    if (grade.startsWith('F')) return 'text-red-600';
-    if (grade.startsWith('C') || grade.startsWith('D') || grade.startsWith('E')) {
+    if (grade.startsWith('F') || grade === 'S6') return 'text-red-600';
+    if (
+      grade.startsWith('C') ||
+      grade.startsWith('D') ||
+      grade.startsWith('E') ||
+      grade === 'S4' ||
+      grade === 'S5'
+    ) {
       return 'text-amber-600';
     }
     return 'text-emerald-600';
@@ -279,7 +289,7 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
       ? `${classSummary.schoolClass.name} (${stu.subclass})`
       : classSummary.schoolClass.name;
 
-  const totalTableCols = 1 + enabledComponents.length + 7;
+  const totalTableCols = 1 + enabledComponents.length + (isSpecial ? 3 : 7);
 
   return (
     <div className="report-sheet-page mx-auto max-w-[880px] rounded-xl border-2 border-slate-800 bg-white p-4 sm:p-7 shadow-sm text-black font-sans">
@@ -367,12 +377,25 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
               {totalObtainable.toFixed(2)}
             </td>
           </tr>
-          <tr>
-            <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">POSITION IN CLASS</td>
-            <td className="border border-black px-2.5 py-1.5 font-bold text-slate-950 tabular-nums">{classPosText}</td>
-            <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">POSITION IN SUBCLASS</td>
-            <td className="border border-black px-2.5 py-1.5 font-bold text-slate-950 tabular-nums">{subclassPosText}</td>
-          </tr>
+          {isSpecial ? (
+            <tr>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">GRADING SYSTEM</td>
+              <td className="border border-black px-2.5 py-1.5 font-bold text-slate-950 uppercase">SPECIAL GRADING (NO CLASS POSITION)</td>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">OVERALL GRADE</td>
+              <td className="border border-black px-2.5 py-1.5 font-bold text-slate-950">
+                {studentResult.subjectsWithScores > 0
+                  ? `${studentResult.overallGrade.grade} (${studentResult.overallGrade.remark})`
+                  : '—'}
+              </td>
+            </tr>
+          ) : (
+            <tr>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">POSITION IN CLASS</td>
+              <td className="border border-black px-2.5 py-1.5 font-bold text-slate-950 tabular-nums">{classPosText}</td>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">POSITION IN SUBCLASS</td>
+              <td className="border border-black px-2.5 py-1.5 font-bold text-slate-950 tabular-nums">{subclassPosText}</td>
+            </tr>
+          )}
         </tbody>
       </table>
 
@@ -395,18 +418,22 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
               <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
                 TOTAL (100)
               </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
-                MAX SCORE
-              </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
-                MIN SCORE
-              </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
-                CLASS AVG
-              </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase">
-                POSITION
-              </th>
+              {!isSpecial && (
+                <>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
+                    MAX SCORE
+                  </th>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
+                    MIN SCORE
+                  </th>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
+                    CLASS AVG
+                  </th>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase">
+                    POSITION
+                  </th>
+                </>
+              )}
               <th className="border border-black px-1.5 py-2 text-center font-bold uppercase">
                 GRADE
               </th>
@@ -444,18 +471,22 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
                     <td className="border border-black px-1.5 py-1.5 text-center font-bold">
                       {hasEntry ? line.total.toFixed(2) : '—'}
                     </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {line.highestScore > 0 || hasEntry ? line.highestScore.toFixed(2) : '—'}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {line.highestScore > 0 || hasEntry ? line.lowestScore.toFixed(2) : '—'}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {line.classAverage > 0 || hasEntry ? line.classAverage.toFixed(2) : '—'}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center font-semibold">
-                      {line.position ? formatOrdinal(line.position) : '—'}
-                    </td>
+                    {!isSpecial && (
+                      <>
+                        <td className="border border-black px-1.5 py-1.5 text-center">
+                          {line.highestScore > 0 || hasEntry ? line.highestScore.toFixed(2) : '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-1.5 text-center">
+                          {line.highestScore > 0 || hasEntry ? line.lowestScore.toFixed(2) : '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-1.5 text-center">
+                          {line.classAverage > 0 || hasEntry ? line.classAverage.toFixed(2) : '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-1.5 text-center font-semibold">
+                          {line.position ? formatOrdinal(line.position) : '—'}
+                        </td>
+                      </>
+                    )}
                     <td
                       className={`border border-black px-1.5 py-1.5 text-center font-bold ${gradeColorCls(
                         line.grade
@@ -474,9 +505,11 @@ const OfficialReportSheet: React.FC<OfficialReportSheetProps> = ({
           <tfoot>
             <tr className="bg-slate-50">
               <td colSpan={totalTableCols} className="border border-black px-2.5 py-2 text-[11px]">
-                <span className="font-bold mr-3">Grades Key:</span>
+                <span className="font-bold mr-3">
+                  {isSpecial ? 'Special Grades Key:' : 'Grades Key:'}
+                </span>
                 <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5 font-semibold">
-                  {gradeRules.map((g) => (
+                  {effectiveGradeRules.map((g) => (
                     <span key={g.id}>
                       {g.grade} [{g.min}–{g.max}]
                     </span>
@@ -1244,6 +1277,11 @@ export const TranscriptPage: React.FC = () => {
                 {transcript.totalTermsCompleted > 0
                   ? `${transcript.overallGrade.grade} (${transcript.overallGrade.remark})`
                   : '—'}
+                {student.isSpecialStudent && transcript.totalTermsCompleted > 0 && (
+                  <span className="ml-1.5 text-[11px] font-semibold text-indigo-700">
+                    (Special Grading)
+                  </span>
+                )}
               </p>
             </div>
           </div>

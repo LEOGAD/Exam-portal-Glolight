@@ -23,8 +23,10 @@ import {
   exportRowsToCsv,
   formatOrdinal,
   getStudentFullName,
+  getStudentGradeRules,
   hasScoreEntryValue,
   isClassResultGenerated,
+  isStudentPositionExempt,
   lookupGrade,
   makeSheetKey,
 } from '../../../utils/examEngine';
@@ -473,12 +475,6 @@ export const SubjectAssessPage: React.FC = () => {
     return db.scoreSettings[target.classGroup] || db.scoreSettings.PRIMARY;
   }, [inputTarget, viewTarget, db.scoreSettings]);
 
-  const targetGradeRules = useMemo(() => {
-    const target = inputTarget || viewTarget;
-    if (!target) return db.gradeSettings.PRIMARY;
-    return db.gradeSettings[target.classGroup] || db.gradeSettings.PRIMARY;
-  }, [inputTarget, viewTarget, db.gradeSettings]);
-
   const canStaffEdit = (row: AssessRow) => {
     if (row.isGenerated) return false;
     if (isAdmin) return true;
@@ -646,7 +642,10 @@ export const SubjectAssessPage: React.FC = () => {
       const entry = draftScores[stu.id] || EMPTY_ENTRY;
       const hasVal = hasScoreEntryValue(entry, targetComponents);
       const total = hasVal ? computeEntryTotal(entry, targetComponents) : 0;
-      const rule = lookupGrade(total, targetGradeRules);
+      const rule = lookupGrade(
+        total,
+        getStudentGradeRules(db, inputTarget.classGroup, stu)
+      );
       return [
         stu.serialNumber,
         getStudentFullName(stu),
@@ -678,13 +677,19 @@ export const SubjectAssessPage: React.FC = () => {
       const hasVal = hasScoreEntryValue(rawEntry, targetComponents);
       const entry = hasVal ? rawEntry : undefined;
       const total = entry ? computeEntryTotal(entry, targetComponents) : 0;
-      const grade = entry ? lookupGrade(total, targetGradeRules) : null;
+      const grade = entry
+        ? lookupGrade(total, getStudentGradeRules(db, viewTarget.classGroup, stu))
+        : null;
       return { stu, entry, total, grade };
     });
 
-    const scored = items.filter((i) => i.entry);
-    const totals = scored.map((i) => i.total);
-    const sorted = [...scored].sort((a, b) => b.total - a.total);
+    const regularItems = items.filter((i) => !i.stu.isSpecialStudent);
+    const specialItems = items.filter((i) => Boolean(i.stu.isSpecialStudent));
+
+    const regularScored = regularItems.filter((i) => i.entry);
+    const rankableScored = regularScored.filter((i) => !isStudentPositionExempt(i.stu));
+    const totals = regularScored.map((i) => i.total);
+    const sorted = [...rankableScored].sort((a, b) => b.total - a.total);
     const positions: Record<string, number> = {};
     let rank = 1;
     sorted.forEach((item, idx) => {
@@ -699,22 +704,24 @@ export const SubjectAssessPage: React.FC = () => {
 
     return {
       sheet,
-      items,
+      regularItems,
+      specialItems,
       positions,
       highest: totals.length ? Math.max(...totals) : 0,
       lowest: totals.length ? Math.min(...totals) : 0,
       average: avg,
-      passCount: scored.filter((i) => i.total >= 50).length,
-      scoredCount: scored.length,
+      passCount: regularScored.filter((i) => i.total >= 50).length,
+      scoredCount: regularScored.length,
     };
   }, [
     viewTarget,
     db.scoreSheets,
+    db.gradeSettings,
+    db.specialGradeSettings,
     activeSession,
     activeTerm,
     targetStudents,
     targetComponents,
-    targetGradeRules,
   ]);
 
   // By-Student offered vs removed subjects
@@ -767,7 +774,7 @@ export const SubjectAssessPage: React.FC = () => {
     ? db.scoreSettings[selectedStudentClass.group] || db.scoreSettings.PRIMARY
     : db.scoreSettings.PRIMARY;
   const studentGradeRules = selectedStudentClass
-    ? db.gradeSettings[selectedStudentClass.group] || db.gradeSettings.PRIMARY
+    ? getStudentGradeRules(db, selectedStudentClass.group, selectedStudent)
     : db.gradeSettings.PRIMARY;
 
   const studentAverageSummary = useMemo(() => {
@@ -1391,7 +1398,12 @@ export const SubjectAssessPage: React.FC = () => {
               </p>
             </div>
             {selectedStudent && (
-              <div className="flex items-center gap-3 text-xs tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs tabular-nums">
+                {selectedStudent.isSpecialStudent && (
+                  <div className="rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-bold text-indigo-700">
+                    Special Student · Special Grading
+                  </div>
+                )}
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
                   Total: <strong className="text-slate-900">{studentAverageSummary.total}</strong>
                 </div>
@@ -1565,7 +1577,7 @@ export const SubjectAssessPage: React.FC = () => {
                                   className={`font-bold ${
                                     !hasVal
                                       ? 'text-slate-400'
-                                      : rule.grade === 'F9'
+                                      : rule.point === 0 || rule.grade === 'F9' || rule.grade === 'S6'
                                         ? 'text-rose-600'
                                         : 'text-teal-700'
                                   }`}
@@ -1632,7 +1644,7 @@ export const SubjectAssessPage: React.FC = () => {
                                     Grade:{' '}
                                     <span
                                       className={
-                                        rule.grade === 'F9'
+                                        rule.point === 0 || rule.grade === 'F9' || rule.grade === 'S6'
                                           ? 'text-rose-600 font-bold'
                                           : 'text-teal-700 font-bold'
                                       }
@@ -1904,7 +1916,10 @@ export const SubjectAssessPage: React.FC = () => {
                           const hasVal = hasScoreEntryValue(rawEntry, targetComponents);
                           const entry = rawEntry || EMPTY_ENTRY;
                           const total = hasVal ? computeEntryTotal(entry, targetComponents) : 0;
-                          const rule = lookupGrade(total, targetGradeRules);
+                          const rule = lookupGrade(
+                            total,
+                            getStudentGradeRules(db, inputTarget.classGroup, stu)
+                          );
 
                           return (
                             <tr key={stu.id} className="hover:bg-slate-50/70">
@@ -1913,6 +1928,11 @@ export const SubjectAssessPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-3 font-semibold text-slate-800">
                                 {getStudentFullName(stu)}
+                                {stu.isSpecialStudent && (
+                                  <span className="ml-1.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-bold text-indigo-700">
+                                    SPECIAL
+                                  </span>
+                                )}
                               </td>
                               {targetComponents
                                 .filter((c) => c.enabled)
@@ -1954,7 +1974,7 @@ export const SubjectAssessPage: React.FC = () => {
                                   className={`font-bold ${
                                     !hasVal
                                       ? 'text-slate-400'
-                                      : rule.grade === 'F9'
+                                      : rule.point === 0 || rule.grade === 'F9' || rule.grade === 'S6'
                                         ? 'text-rose-600'
                                         : 'text-teal-700'
                                   }`}
@@ -2005,7 +2025,10 @@ export const SubjectAssessPage: React.FC = () => {
                       const hasVal = hasScoreEntryValue(rawEntry, targetComponents);
                       const entry = rawEntry || EMPTY_ENTRY;
                       const total = hasVal ? computeEntryTotal(entry, targetComponents) : 0;
-                      const rule = lookupGrade(total, targetGradeRules);
+                      const rule = lookupGrade(
+                        total,
+                        getStudentGradeRules(db, inputTarget.classGroup, stu)
+                      );
 
                       return (
                         <div
@@ -2023,6 +2046,11 @@ export const SubjectAssessPage: React.FC = () => {
                               </span>
                               <h4 className="font-display text-sm font-bold text-slate-800 truncate">
                                 {getStudentFullName(stu)}
+                                {stu.isSpecialStudent && (
+                                  <span className="ml-1.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-bold text-indigo-700 align-middle">
+                                    SPECIAL
+                                  </span>
+                                )}
                               </h4>
                             </div>
                             <div className="text-right shrink-0">
@@ -2034,7 +2062,7 @@ export const SubjectAssessPage: React.FC = () => {
                                   <>
                                     <span
                                       className={
-                                        rule.grade === 'F9'
+                                        rule.point === 0 || rule.grade === 'F9' || rule.grade === 'S6'
                                           ? 'text-rose-600 font-bold'
                                           : 'text-teal-700 font-bold'
                                       }
@@ -2232,7 +2260,7 @@ export const SubjectAssessPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs tabular-nums">
                   <thead>
@@ -2253,10 +2281,14 @@ export const SubjectAssessPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {viewStats.items.map(({ stu, entry, total, grade }) => (
+                    {viewStats.regularItems.map(({ stu, entry, total, grade }) => (
                       <tr key={stu.id}>
                         <td className="py-2.5 px-3 font-bold text-teal-700">
-                          {entry ? formatOrdinal(viewStats.positions[stu.id] || 0) : '-'}
+                          {entry
+                            ? isStudentPositionExempt(stu)
+                              ? '—'
+                              : formatOrdinal(viewStats.positions[stu.id] || 0)
+                            : '-'}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-500">
                           {stu.serialNumber}
@@ -2285,6 +2317,65 @@ export const SubjectAssessPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+
+              {viewStats.specialItems.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5">
+                  <p className="text-xs font-bold text-indigo-900">
+                    Special Students — Graded Separately ({viewStats.specialItems.length}, No Class Position)
+                  </p>
+                  <div className="overflow-x-auto bg-white rounded border border-indigo-100">
+                    <table className="w-full text-left border-collapse text-xs tabular-nums">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <th className="py-2 px-3">Reg No</th>
+                          <th className="py-2 px-3">Student Name</th>
+                          {targetComponents
+                            .filter((c) => c.enabled)
+                            .map((c) => (
+                              <th key={c.key} className="py-2 px-2 text-center">
+                                {c.label}
+                              </th>
+                            ))}
+                          <th className="py-2 px-3 text-center">Total</th>
+                          <th className="py-2 px-3 text-center">Special Grade</th>
+                          <th className="py-2 px-3">Remark</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {viewStats.specialItems.map(({ stu, entry, total, grade }) => (
+                          <tr key={stu.id}>
+                            <td className="py-2 px-3 font-mono text-slate-500">
+                              {stu.serialNumber}
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-slate-800 whitespace-nowrap">
+                              {getStudentFullName(stu)}
+                              <span className="ml-1.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-bold text-indigo-700">
+                                SPECIAL
+                              </span>
+                            </td>
+                            {targetComponents
+                              .filter((c) => c.enabled)
+                              .map((c) => (
+                                <td key={c.key} className="py-2 px-2 text-center">
+                                  {entry ? entry[c.key] : '-'}
+                                </td>
+                              ))}
+                            <td className="py-2 px-3 text-center font-bold">
+                              {entry ? total : '-'}
+                            </td>
+                            <td className="py-2 px-3 text-center font-bold text-indigo-700">
+                              {grade ? grade.grade : '-'}
+                            </td>
+                            <td className="py-2 px-3 text-slate-600">
+                              {grade ? grade.remark : 'NOT ENTERED'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">

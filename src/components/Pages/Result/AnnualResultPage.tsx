@@ -17,6 +17,7 @@ import {
   exportRowsToCsv,
   formatOrdinal,
   formatReportDate,
+  getSpecialGradeRules,
   getStudentFullName,
   getStudentHeadProfile,
   makeStudentTermKey,
@@ -98,10 +99,19 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
     stu.gender === 'FEMALE' ? 'Female' : stu.gender === 'MALE' ? 'Male' : stu.gender;
   const formattedNextTerm = formatReportDate(db.schoolInfo.nextTermBegins);
 
+  const isSpecial = Boolean(stu.isSpecialStudent);
+  const effectiveGradeRules = isSpecial ? getSpecialGradeRules(db) : gradeRules;
+
   const gradeColorCls = (grade: string) => {
     if (grade === '-') return 'text-slate-400';
-    if (grade.startsWith('F')) return 'text-red-600';
-    if (grade.startsWith('C') || grade.startsWith('D') || grade.startsWith('E')) {
+    if (grade.startsWith('F') || grade === 'S6') return 'text-red-600';
+    if (
+      grade.startsWith('C') ||
+      grade.startsWith('D') ||
+      grade.startsWith('E') ||
+      grade === 'S4' ||
+      grade === 'S5'
+    ) {
       return 'text-amber-600';
     }
     return 'text-emerald-600';
@@ -126,9 +136,13 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
     ? `PROVISIONAL (${annualSummary.generatedTerms.length}/3 TERMS)`
     : studentResult.subjectsWithScores === 0
       ? 'PENDING'
-      : studentResult.promoted
-        ? `PROMOTED (PASS AVG ${annualSummary.schoolClass.promotionalAverage}%)`
-        : `NOT PROMOTED (BELOW ${annualSummary.schoolClass.promotionalAverage}%)`;
+      : isSpecial
+        ? studentResult.promoted
+          ? 'PROMOTED (SPECIAL GRADING)'
+          : 'NOT PROMOTED (SPECIAL GRADING)'
+        : studentResult.promoted
+          ? `PROMOTED (PASS AVG ${annualSummary.schoolClass.promotionalAverage}%)`
+          : `NOT PROMOTED (BELOW ${annualSummary.schoolClass.promotionalAverage}%)`;
 
   return (
     <div className="report-sheet-page mx-auto max-w-[900px] rounded-xl border-2 border-slate-800 bg-white p-4 sm:p-7 shadow-sm text-black font-sans">
@@ -224,16 +238,35 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
               {studentResult.annualAverage.toFixed(2)}% ({studentResult.overallGrade.grade})
             </td>
           </tr>
-          <tr>
-            <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
-              POSITION IN CLASS
-            </td>
-            <td className="border border-black px-2.5 py-1.5 font-bold tabular-nums">{classPosText}</td>
-            <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
-              POSITION IN SUBCLASS
-            </td>
-            <td className="border border-black px-2.5 py-1.5 font-bold tabular-nums">{subclassPosText}</td>
-          </tr>
+          {isSpecial ? (
+            <tr>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
+                GRADING SYSTEM
+              </td>
+              <td className="border border-black px-2.5 py-1.5 font-bold uppercase">
+                SPECIAL GRADING (NO CLASS POSITION)
+              </td>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
+                OVERALL GRADE
+              </td>
+              <td className="border border-black px-2.5 py-1.5 font-bold">
+                {studentResult.subjectsWithScores > 0
+                  ? `${studentResult.overallGrade.grade} (${studentResult.overallGrade.remark})`
+                  : '—'}
+              </td>
+            </tr>
+          ) : (
+            <tr>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
+                POSITION IN CLASS
+              </td>
+              <td className="border border-black px-2.5 py-1.5 font-bold tabular-nums">{classPosText}</td>
+              <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
+                POSITION IN SUBCLASS
+              </td>
+              <td className="border border-black px-2.5 py-1.5 font-bold tabular-nums">{subclassPosText}</td>
+            </tr>
+          )}
           <tr>
             <td className="border border-black bg-slate-100 px-2.5 py-1.5 font-bold uppercase">
               PROMOTION VERDICT
@@ -280,18 +313,22 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
               <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
                 ANNUAL AVG
               </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
-                MAX AVG
-              </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
-                MIN AVG
-              </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
-                CLASS AVG
-              </th>
-              <th className="border border-black px-1.5 py-2 text-center font-bold uppercase">
-                POS
-              </th>
+              {!isSpecial && (
+                <>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
+                    MAX AVG
+                  </th>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
+                    MIN AVG
+                  </th>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase whitespace-nowrap">
+                    CLASS AVG
+                  </th>
+                  <th className="border border-black px-1.5 py-2 text-center font-bold uppercase">
+                    POS
+                  </th>
+                </>
+              )}
               <th className="border border-black px-1.5 py-2 text-center font-bold uppercase">
                 GRADE
               </th>
@@ -303,7 +340,7 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
           <tbody>
             {studentResult.subjectLines.length === 0 ? (
               <tr>
-                <td colSpan={12} className="border border-black px-3 py-4 text-center text-slate-500">
+                <td colSpan={isSpecial ? 8 : 12} className="border border-black px-3 py-4 text-center text-slate-500">
                   No subjects allocated to this student.
                 </td>
               </tr>
@@ -333,18 +370,22 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
                     <td className="border border-black px-1.5 py-1.5 text-center font-bold text-slate-950">
                       {hasEntry ? line.annualAverage.toFixed(2) : '—'}
                     </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {line.highestScore > 0 || hasEntry ? line.highestScore.toFixed(1) : '—'}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {line.highestScore > 0 || hasEntry ? line.lowestScore.toFixed(1) : '—'}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {line.classAverage > 0 || hasEntry ? line.classAverage.toFixed(1) : '—'}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center font-semibold">
-                      {line.position ? formatOrdinal(line.position) : '—'}
-                    </td>
+                    {!isSpecial && (
+                      <>
+                        <td className="border border-black px-1.5 py-1.5 text-center">
+                          {line.highestScore > 0 || hasEntry ? line.highestScore.toFixed(1) : '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-1.5 text-center">
+                          {line.highestScore > 0 || hasEntry ? line.lowestScore.toFixed(1) : '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-1.5 text-center">
+                          {line.classAverage > 0 || hasEntry ? line.classAverage.toFixed(1) : '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-1.5 text-center font-semibold">
+                          {line.position ? formatOrdinal(line.position) : '—'}
+                        </td>
+                      </>
+                    )}
                     <td
                       className={`border border-black px-1.5 py-1.5 text-center font-bold ${gradeColorCls(
                         line.grade
@@ -360,10 +401,12 @@ const OfficialAnnualReportSheet: React.FC<OfficialAnnualReportSheetProps> = ({
           </tbody>
           <tfoot>
             <tr className="bg-slate-50">
-              <td colSpan={12} className="border border-black px-2.5 py-2 text-[11px]">
-                <span className="font-bold mr-3">Grades Key:</span>
+              <td colSpan={isSpecial ? 8 : 12} className="border border-black px-2.5 py-2 text-[11px]">
+                <span className="font-bold mr-3">
+                  {isSpecial ? 'Special Grades Key:' : 'Grades Key:'}
+                </span>
                 <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5 font-semibold">
-                  {gradeRules.map((g) => (
+                  {effectiveGradeRules.map((g) => (
                     <span key={g.id}>
                       {g.grade} [{g.min}–{g.max}]
                     </span>
@@ -527,8 +570,8 @@ export const AnnualResultPage: React.FC = () => {
       'Grade',
       'Status',
     ];
-    const rows = annualSummary.studentResults.map((r) => [
-      r.position || '-',
+    const toRow = (r: AnnualStudentResult, isSpec: boolean): (string | number)[] => [
+      isSpec || r.student.resultSetting.exemptFromPosition || !r.position ? '-' : r.position,
       r.student.serialNumber,
       r.fullName,
       r.student.subclass,
@@ -540,9 +583,21 @@ export const AnnualResultPage: React.FC = () => {
       !annualSummary.allThreeTermsGenerated
         ? 'PROVISIONAL'
         : r.promoted
-          ? 'PROMOTED'
-          : 'NOT PROMOTED',
-    ]);
+          ? isSpec
+            ? 'PROMOTED (SPECIAL)'
+            : 'PROMOTED'
+          : isSpec
+            ? 'NOT PROMOTED (SPECIAL)'
+            : 'NOT PROMOTED',
+    ];
+    const rows: (string | number)[][] = annualSummary.regularStudentResults.map((r) =>
+      toRow(r, false)
+    );
+    if (annualSummary.specialStudentResults.length > 0) {
+      rows.push([]);
+      rows.push(['SPECIAL STUDENTS (GRADED SEPARATELY — NO CLASS POSITION)']);
+      annualSummary.specialStudentResults.forEach((r) => rows.push(toRow(r, true)));
+    }
     exportRowsToCsv(
       `annual_result_${annualSummary.schoolClass.name}_${session.replace('/', '-')}.csv`,
       headers,

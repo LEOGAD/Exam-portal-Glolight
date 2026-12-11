@@ -202,6 +202,11 @@ export const GenerateResultPage: React.FC = () => {
                       Subjects: <strong>{item.completedSubjects}/{item.totalSubjects}</strong> · Class Avg:{' '}
                       <strong>{item.classAverage}%</strong>
                     </p>
+                    {item.specialStudentsCount > 0 && (
+                      <p className="text-[10.5px] font-semibold text-indigo-700">
+                        +{item.specialStudentsCount} Special Student(s) graded separately
+                      </p>
+                    )}
                   </div>
                   <span
                     className={`inline-block rounded px-2 py-0.5 text-[10.5px] font-bold text-white shrink-0 ${
@@ -335,7 +340,12 @@ export const GenerateResultPage: React.FC = () => {
                   return (
                   <tr key={item.schoolClass.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-2 text-left font-medium text-slate-700">
-                      {item.schoolClass.name}
+                      <div>{item.schoolClass.name}</div>
+                      {item.specialStudentsCount > 0 && (
+                        <div className="text-[10px] font-semibold text-indigo-700">
+                          +{item.specialStudentsCount} Special (separate)
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-2 text-slate-700">{item.totalPass}</td>
                     <td className="py-3 px-2 text-slate-700">{item.totalFail}</td>
@@ -474,8 +484,8 @@ export const GenerateResultPage: React.FC = () => {
                 </h3>
                 <p className="text-xs text-slate-500 tabular-nums">
                   {viewSummary.isGenerated
-                    ? `Students: ${viewSummary.totalStudents} · Class Avg: ${viewSummary.classAverage}% · Pass Rate: ${viewSummary.percentPass}%`
-                    : `Students: ${viewSummary.totalStudents} · Submitted Subjects: ${viewSummary.completedSubjects} / ${viewSummary.totalSubjects}`}
+                    ? `Class Students: ${viewSummary.totalStudents} · Class Avg: ${viewSummary.classAverage}% · Pass Rate: ${viewSummary.percentPass}%${viewSummary.specialStudentsCount > 0 ? ` · +${viewSummary.specialStudentsCount} Special (Graded Separately)` : ''}`
+                    : `Class Students: ${viewSummary.totalStudents}${viewSummary.specialStudentsCount > 0 ? ` (+${viewSummary.specialStudentsCount} Special)` : ''} · Submitted Subjects: ${viewSummary.completedSubjects} / ${viewSummary.totalSubjects}`}
                 </p>
               </div>
               <button
@@ -616,65 +626,143 @@ export const GenerateResultPage: React.FC = () => {
                   No active students enrolled in this class yet.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
-                      <th className="py-2.5 px-3">Pos</th>
-                      <th className="py-2.5 px-3">Reg No</th>
-                      <th className="py-2.5 px-3">Student Name</th>
-                      <th className="py-2.5 px-3 text-right">Subjects Scored</th>
-                      <th className="py-2.5 px-3 text-right">Total Score</th>
-                      <th className="py-2.5 px-3 text-right">Average %</th>
-                      <th className="py-2.5 px-3 text-center">Grade</th>
-                      <th className="py-2.5 px-3 text-center">Verdict</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 tabular-nums">
-                    {viewSummary.studentResults.map((res) => (
-                      <tr key={res.student.id}>
-                        <td className="py-2.5 px-3 font-bold text-teal-700">
-                          {formatOrdinal(res.position)}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-500">
-                          {res.student.serialNumber}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-800">
-                          {res.fullName}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {res.subjectsWithScores} / {res.subjectsOffered}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-semibold">
-                          {res.totalScore}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-bold">
-                          {res.average}%
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-bold">
-                          {res.subjectsWithScores > 0 ? res.overallGrade.grade : '-'}
-                        </td>
-                        <td className="py-2.5 px-3 text-center">
-                          <span
-                            className={`font-semibold ${
-                              res.subjectsWithScores === 0
-                                ? 'text-slate-400'
-                                : res.passed
-                                  ? 'text-emerald-600'
-                                  : 'text-rose-600'
-                            }`}
-                          >
-                            {res.subjectsWithScores === 0
-                              ? 'NO SCORES'
-                              : res.passed
-                                ? 'PASS'
-                                : 'FAIL'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="space-y-6">
+                  {viewSummary.regularStudentResults.length > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-y border-slate-200 bg-slate-50 text-slate-600">
+                            <th className="py-2.5 px-3">Pos</th>
+                            <th className="py-2.5 px-3">Reg No</th>
+                            <th className="py-2.5 px-3">Student Name</th>
+                            <th className="py-2.5 px-3 text-right">Subjects Scored</th>
+                            <th className="py-2.5 px-3 text-right">Total Score</th>
+                            <th className="py-2.5 px-3 text-right">Average %</th>
+                            <th className="py-2.5 px-3 text-center">Grade</th>
+                            <th className="py-2.5 px-3 text-center">Verdict</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 tabular-nums">
+                          {viewSummary.regularStudentResults.map((res) => (
+                            <tr key={res.student.id}>
+                              <td className="py-2.5 px-3 font-bold text-teal-700">
+                                {res.student.resultSetting.exemptFromPosition || res.position <= 0
+                                  ? '—'
+                                  : formatOrdinal(res.position)}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-slate-500">
+                                {res.student.serialNumber}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-800">
+                                {res.fullName}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {res.subjectsWithScores} / {res.subjectsOffered}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-semibold">
+                                {res.totalScore}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold">
+                                {res.average}%
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold">
+                                {res.subjectsWithScores > 0 ? res.overallGrade.grade : '-'}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span
+                                  className={`font-semibold ${
+                                    res.subjectsWithScores === 0
+                                      ? 'text-slate-400'
+                                      : res.passed
+                                        ? 'text-emerald-600'
+                                        : 'text-rose-600'
+                                  }`}
+                                >
+                                  {res.subjectsWithScores === 0
+                                    ? 'NO SCORES'
+                                    : res.passed
+                                      ? 'PASS'
+                                      : 'FAIL'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {viewSummary.specialStudentResults.length > 0 && (
+                    <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5">
+                      <div>
+                        <h4 className="font-display text-xs font-bold uppercase tracking-wide text-indigo-900">
+                          Special Students — Graded Separately ({viewSummary.specialStudentResults.length})
+                        </h4>
+                        <p className="text-[11px] text-indigo-700">
+                          Included in {viewSummary.schoolClass.name}, excluded from class result rankings and averages, with no position.
+                        </p>
+                      </div>
+                      <div className="overflow-x-auto bg-white rounded border border-indigo-100">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                              <th className="py-2 px-3">Reg No</th>
+                              <th className="py-2 px-3">Student Name</th>
+                              <th className="py-2 px-3 text-right">Subjects Scored</th>
+                              <th className="py-2 px-3 text-right">Total Score</th>
+                              <th className="py-2 px-3 text-right">Average %</th>
+                              <th className="py-2 px-3 text-center">Special Grade</th>
+                              <th className="py-2 px-3 text-center">Verdict</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 tabular-nums">
+                            {viewSummary.specialStudentResults.map((res) => (
+                              <tr key={res.student.id}>
+                                <td className="py-2 px-3 font-mono text-slate-500">
+                                  {res.student.serialNumber}
+                                </td>
+                                <td className="py-2 px-3 font-semibold text-slate-800">
+                                  {res.fullName}
+                                  <span className="ml-1.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-bold text-indigo-700">
+                                    SPECIAL
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 text-right">
+                                  {res.subjectsWithScores} / {res.subjectsOffered}
+                                </td>
+                                <td className="py-2 px-3 text-right font-semibold">
+                                  {res.totalScore}
+                                </td>
+                                <td className="py-2 px-3 text-right font-bold">
+                                  {res.average}%
+                                </td>
+                                <td className="py-2 px-3 text-center font-bold text-indigo-700">
+                                  {res.subjectsWithScores > 0 ? res.overallGrade.grade : '-'}
+                                </td>
+                                <td className="py-2 px-3 text-center">
+                                  <span
+                                    className={`font-semibold ${
+                                      res.subjectsWithScores === 0
+                                        ? 'text-slate-400'
+                                        : res.passed
+                                          ? 'text-emerald-600'
+                                          : 'text-rose-600'
+                                    }`}
+                                  >
+                                    {res.subjectsWithScores === 0
+                                      ? 'NO SCORES'
+                                      : res.passed
+                                        ? 'PASS'
+                                        : 'FAIL'}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

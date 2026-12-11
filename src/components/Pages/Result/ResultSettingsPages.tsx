@@ -13,6 +13,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { DEFAULT_SPECIAL_GRADE_RULES } from '../../../data/seedData';
 import { usePortal } from '../../../context/PortalContext';
 import {
   ClassGroup,
@@ -24,6 +25,7 @@ import {
 import {
   computeClassResults,
   DEFAULT_CLASS_TEACHER_REMARK_BRACKETS,
+  getSpecialGradeRules,
   getStudentFullName,
   isClassResultGenerated,
   makeSheetKey,
@@ -33,31 +35,46 @@ import {
 } from '../../../utils/examEngine';
 import { readResizedImageDataUrl } from '../../../utils/portalSync';
 
+type GradeTab = ClassGroup | 'SPECIAL';
+
 /* 1. GRADE SETTING PAGE */
 export const GradeSettingPage: React.FC = () => {
-  const { db, updateGradeSettings, setActivePage } = usePortal();
-  const [group, setGroup] = useState<ClassGroup>('PRIMARY');
+  const { db, updateGradeSettings, updateSpecialGradeSettings, setActivePage } = usePortal();
+  const [group, setGroup] = useState<GradeTab>('PRIMARY');
   const [rules, setRules] = useState<GradeRule[]>(db.gradeSettings.PRIMARY);
 
   const generatedClassesInGroup = useMemo(
     () =>
-      db.classes.filter(
-        (c) =>
-          c.group === group &&
-          isClassResultGenerated(
-            db,
-            db.schoolInfo.activeSession,
-            db.schoolInfo.activeTerm,
-            c.id
+      group === 'SPECIAL'
+        ? db.classes.filter(
+            (c) =>
+              isClassResultGenerated(
+                db,
+                db.schoolInfo.activeSession,
+                db.schoolInfo.activeTerm,
+                c.id
+              ) &&
+              db.students.some(
+                (s) => s.classId === c.id && s.mode === 'Active' && Boolean(s.isSpecialStudent)
+              )
           )
-      ),
+        : db.classes.filter(
+            (c) =>
+              c.group === group &&
+              isClassResultGenerated(
+                db,
+                db.schoolInfo.activeSession,
+                db.schoolInfo.activeTerm,
+                c.id
+              )
+          ),
     [db, group]
   );
   const isGroupLocked = generatedClassesInGroup.length > 0;
 
-  const handleGroupChange = (g: ClassGroup) => {
+  const handleGroupChange = (g: GradeTab) => {
     setGroup(g);
-    setRules(db.gradeSettings[g]);
+    setRules(g === 'SPECIAL' ? getSpecialGradeRules(db) : db.gradeSettings[g]);
   };
 
   return (
@@ -65,7 +82,7 @@ export const GradeSettingPage: React.FC = () => {
       <div>
         <h1 className="font-display text-xl font-bold text-slate-800">Grade Setting</h1>
         <p className="mt-0.5 text-xs text-slate-500">
-          Configure grading scales, remarks, and GPA points per class group.
+          Configure grading scales, remarks, and GPA points per class group and for Special Students.
         </p>
       </div>
 
@@ -75,7 +92,8 @@ export const GradeSettingPage: React.FC = () => {
             <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
             <div>
               <p className="font-bold">
-                Grading Scale Locked for {group} ({db.schoolInfo.activeSession} {db.schoolInfo.activeTerm})
+                Grading Scale Locked for {group === 'SPECIAL' ? 'SPECIAL STUDENTS' : group} (
+                {db.schoolInfo.activeSession} {db.schoolInfo.activeTerm})
               </p>
               <p className="text-amber-800 mt-0.5">
                 Generated class(es): {generatedClassesInGroup.map((c) => c.name).join(', ')}. Re-open (ungenerate) those results first to modify this grade scale.
@@ -95,21 +113,39 @@ export const GradeSettingPage: React.FC = () => {
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 text-xs">
-            {(['NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'SECONDARY'] as ClassGroup[]).map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => handleGroupChange(g)}
-                className={`rounded-md px-4 py-1.5 font-semibold cursor-pointer ${
-                  group === g ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                {g}
-              </button>
-            ))}
+            {(['NURSERY', 'PRIMARY', 'JUNIOR', 'SENIOR', 'SECONDARY', 'SPECIAL'] as GradeTab[]).map(
+              (g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => handleGroupChange(g)}
+                  className={`rounded-md px-4 py-1.5 font-semibold cursor-pointer ${
+                    group === g
+                      ? g === 'SPECIAL'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'bg-white text-slate-900 shadow-xs'
+                      : g === 'SPECIAL'
+                        ? 'text-indigo-700 hover:bg-indigo-50'
+                        : 'text-slate-600'
+                  }`}
+                >
+                  {g === 'SPECIAL' ? 'SPECIAL STUDENTS' : g}
+                </button>
+              )
+            )}
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {group === 'SPECIAL' && (
+              <button
+                type="button"
+                disabled={isGroupLocked}
+                onClick={() => setRules(DEFAULT_SPECIAL_GRADE_RULES.map((r) => ({ ...r })))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
+              </button>
+            )}
             <button
               type="button"
               disabled={isGroupLocked}
@@ -120,7 +156,7 @@ export const GradeSettingPage: React.FC = () => {
                     id: `g-${Date.now()}`,
                     min: 0,
                     max: 0,
-                    grade: 'P',
+                    grade: group === 'SPECIAL' ? 'S' : 'P',
                     remark: 'PASS',
                     point: 1.0,
                   },
@@ -133,13 +169,23 @@ export const GradeSettingPage: React.FC = () => {
             <button
               type="button"
               disabled={isGroupLocked}
-              onClick={() => updateGradeSettings(group, rules)}
+              onClick={() =>
+                group === 'SPECIAL'
+                  ? updateSpecialGradeSettings(rules)
+                  : updateGradeSettings(group, rules)
+              }
               className="rounded-lg bg-[#20C997] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               Save Grade Scale
             </button>
           </div>
         </div>
+
+        {group === 'SPECIAL' && (
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-950">
+            <strong>Special Grading Scale:</strong> Automatically applies to every student highlighted as a Special Student across all classes. Special Students also have class and sub-class positioning omitted from their results.
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs tabular-nums">
@@ -2331,6 +2377,11 @@ export const RemarkResultPage: React.FC = () => {
                       {getStudentFullName(stu)}{' '}
                       <span className="font-mono text-slate-400">({stu.serialNumber})</span>
                     </strong>
+                    {stu.isSpecialStudent && (
+                      <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-indigo-700">
+                        SPECIAL STUDENT
+                      </span>
+                    )}
                     {subsScored > 0 && (
                       <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 tabular-nums">
                         Avg: {avg}%

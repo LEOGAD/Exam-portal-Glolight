@@ -199,6 +199,17 @@ interface PortalContextValue {
     status: 'Draft' | 'Submitted',
     options?: { silent?: boolean }
   ) => void;
+  bulkApplyUploadedScores: (
+    sessionName: string,
+    term: TermName,
+    items: {
+      classId: string;
+      subjectId: string;
+      studentId: string;
+      entry: Partial<StudentScoreEntry>;
+    }[],
+    status: 'Draft' | 'Submitted'
+  ) => { appliedCount: number; sheetsUpdated: number; skippedLockedCount: number };
   saveExtraScores: (
     sessionName: string,
     term: TermName,
@@ -2758,6 +2769,109 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  const bulkApplyUploadedScores = (
+    sessionName: string,
+    term: TermName,
+    items: {
+      classId: string;
+      subjectId: string;
+      studentId: string;
+      entry: Partial<StudentScoreEntry>;
+    }[],
+    status: 'Draft' | 'Submitted'
+  ): { appliedCount: number; sheetsUpdated: number; skippedLockedCount: number } => {
+    if (items.length === 0) {
+      return { appliedCount: 0, sheetsUpdated: 0, skippedLockedCount: 0 };
+    }
+
+    let appliedCount = 0;
+    let skippedLockedCount = 0;
+    const touchedSheetKeys = new Set<string>();
+
+    setDb((prev) => {
+      const nextSheets = { ...prev.scoreSheets };
+
+      for (const item of items) {
+        const genKey = makeClassTermKey(sessionName, term, item.classId);
+        if (prev.generatedResults[genKey]?.status === 'Ready') {
+          skippedLockedCount++;
+          continue;
+        }
+
+        const cls = prev.classes.find((c) => c.id === item.classId);
+        const comps = (cls && prev.scoreSettings[cls.group]) || prev.scoreSettings.PRIMARY;
+        const compMap = new Map(comps.map((c) => [c.key, c]));
+
+        const key = makeSheetKey(sessionName, term, item.classId, item.subjectId);
+        const existing = nextSheets[key];
+        const nextStatus =
+          existing?.status === 'Submitted' && status === 'Draft' ? 'Submitted' : status;
+        const nextScores = { ...(existing?.scores || {}) };
+        const prevEntry = nextScores[item.studentId] || { ca1: 0, ca2: 0, ca3: 0, exam: 0 };
+
+        const clamp = (k: 'ca1' | 'ca2' | 'ca3' | 'exam', incoming: number | undefined) => {
+          if (incoming === undefined) return prevEntry[k] || 0;
+          const cfg = compMap.get(k);
+          if (!cfg || !cfg.enabled) return prevEntry[k] || 0;
+          return Math.min(cfg.max, Math.max(0, incoming));
+        };
+
+        const merged: StudentScoreEntry = {
+          ca1: clamp('ca1', item.entry.ca1),
+          ca2: clamp('ca2', item.entry.ca2),
+          ca3: clamp('ca3', item.entry.ca3),
+          exam: clamp('exam', item.entry.exam),
+        };
+
+        const hasVal =
+          Number(merged.ca1 || 0) > 0 ||
+          Number(merged.ca2 || 0) > 0 ||
+          Number(merged.ca3 || 0) > 0 ||
+          Number(merged.exam || 0) > 0;
+
+        if (hasVal) {
+          nextScores[item.studentId] = merged;
+        } else {
+          delete nextScores[item.studentId];
+        }
+
+        nextSheets[key] = {
+          key,
+          session: sessionName,
+          term,
+          classId: item.classId,
+          subjectId: item.subjectId,
+          status: nextStatus,
+          updatedBy: session?.displayName || 'ADMINISTRATOR',
+          updatedAt: new Date().toISOString(),
+          scores: nextScores,
+        };
+        touchedSheetKeys.add(key);
+        appliedCount++;
+      }
+
+      if (appliedCount === 0) return prev;
+      return {
+        ...prev,
+        scoreSheets: nextSheets,
+      };
+    });
+
+    if (appliedCount > 0) {
+      showToast(
+        `Uploaded scores for ${appliedCount} record(s) across ${touchedSheetKeys.size} subject sheet(s)`
+      );
+    } else if (skippedLockedCount > 0) {
+      showToast('No scores uploaded because the target class result is generated (Locked).', 'error');
+    }
+
+    return {
+      appliedCount,
+      sheetsUpdated: touchedSheetKeys.size,
+      skippedLockedCount,
+    };
+  };
+
   const saveExtraScores = (
     sessionName: string,
     term: TermName,
@@ -3362,6 +3476,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteSubject,
         saveSubjectScores,
         saveSingleStudentScores,
+        bulkApplyUploadedScores,
         saveExtraScores,
         saveStudentBehaviour,
         saveBulkBehaviours,

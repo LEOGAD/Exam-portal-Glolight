@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart2,
   BookOpen,
+  Camera,
   Check,
   CheckCircle2,
   Download,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePortal } from '../../../context/PortalContext';
+import { UploadScoresModal } from '../../Modals/UploadScoresModal';
 import { ClassGroup, StudentScoreEntry } from '../../../types/portal';
 import {
   computeEntryTotal,
@@ -81,6 +83,12 @@ export const SubjectAssessPage: React.FC = () => {
   const [modalSavedTime, setModalSavedTime] = useState('');
   const [modalStudentSearch, setModalStudentSearch] = useState('');
   const [viewTarget, setViewTarget] = useState<AssessRow | null>(null);
+  const [photoUploadTarget, setPhotoUploadTarget] = useState<{
+    studentId: string;
+    classId: string;
+    fromSheetModal?: boolean;
+  } | null>(null);
+  const [studentListSearch, setStudentListSearch] = useState('');
 
   const availableClasses = useMemo(() => {
     if (isAdmin) return db.classes;
@@ -168,6 +176,14 @@ export const SubjectAssessPage: React.FC = () => {
   const isSelectedStudentClassGenerated = selectedStudentClass
     ? isClassResultGenerated(db, activeSession, activeTerm, selectedStudentClass.id)
     : false;
+  const isSelectedStudentClassTeacher = Boolean(
+    isAdmin ||
+      (selectedStudentClass &&
+        currentStaff &&
+        db.classTeacherAllocations.some(
+          (ct) => ct.classId === selectedStudentClass.id && ct.staffId === currentStaff.id
+        ))
+  );
 
   // Load saved scores when student changes and sync untouched subjects when remote updates arrive
   useEffect(() => {
@@ -1051,37 +1067,35 @@ export const SubjectAssessPage: React.FC = () => {
         </div>
 
         {/* Mode Switcher */}
-        {isAdmin && (
-          <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => {
-                if (studentDirty) flushStudentAutoSave();
-                setEntryMode('by-subject');
-              }}
-              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                entryMode === 'by-subject'
-                  ? 'bg-[#52C4A9] text-white'
-                  : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              By Subject
-            </button>
-            <button
-              type="button"
-              onClick={() => setEntryMode('by-student')}
-              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                entryMode === 'by-student'
-                  ? 'bg-[#52C4A9] text-white'
-                  : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Per Student
-            </button>
-          </div>
-        )}
+        <div className="inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => {
+              if (studentDirty) flushStudentAutoSave();
+              setEntryMode('by-subject');
+            }}
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              entryMode === 'by-subject'
+                ? 'bg-[#52C4A9] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            By Subject
+          </button>
+          <button
+            type="button"
+            onClick={() => setEntryMode('by-student')}
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              entryMode === 'by-student'
+                ? 'bg-[#52C4A9] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Per Student
+          </button>
+        </div>
       </div>
 
       {entryMode === 'by-subject' ? (
@@ -1397,8 +1411,27 @@ export const SubjectAssessPage: React.FC = () => {
                 Input scores across all subjects for an individual student, or remove any subject that student is not offering.
               </p>
             </div>
-            {selectedStudent && (
+            {selectedStudent && selectedStudentClass && (
               <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs tabular-nums">
+                <button
+                  type="button"
+                  disabled={
+                    isSelectedStudentClassGenerated ||
+                    (!isAdmin && db.staffSettings.scoreEntryLocked) ||
+                    studentSubjectSplit.offered.length === 0
+                  }
+                  onClick={() => {
+                    if (studentDirty) flushStudentAutoSave();
+                    setPhotoUploadTarget({
+                      studentId: selectedStudent.id,
+                      classId: selectedStudentClass.id,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#20C997] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Upload Student Score Sheet
+                </button>
                 {selectedStudent.isSpecialStudent && (
                   <div className="rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-bold text-indigo-700">
                     Special Student · Special Grading
@@ -1424,6 +1457,7 @@ export const SubjectAssessPage: React.FC = () => {
                 onChange={(e) => {
                   if (studentDirty) flushStudentAutoSave();
                   setSelectedStudentClassId(e.target.value);
+                  setStudentListSearch('');
                 }}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 focus:border-teal-500 focus:outline-none"
               >
@@ -1467,6 +1501,129 @@ export const SubjectAssessPage: React.FC = () => {
               </select>
             </div>
           </div>
+
+          {/* Per-Student Photo Upload Directory for Selected Class */}
+          {selectedStudentClass && studentsInSelectedClass.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                    Students in {selectedStudentClass.name} — Snap / Upload Full Score Photo
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Upload a picture of any student&apos;s full score sheet to automatically detect all their subjects and fill their scores.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    value={studentListSearch}
+                    onChange={(e) => setStudentListSearch(e.target.value)}
+                    placeholder="Find student..."
+                    className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                    <tr>
+                      <th className="py-2 px-3">Reg No</th>
+                      <th className="py-2 px-3">Student Name</th>
+                      <th className="py-2 px-3 text-center">Subjects Scored</th>
+                      <th className="py-2 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    {studentsInSelectedClass
+                      .filter((stu) => {
+                        const q = studentListSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          getStudentFullName(stu).toLowerCase().includes(q) ||
+                          stu.serialNumber.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((stu) => {
+                        const isCt = isSelectedStudentClassTeacher;
+                        const visibleSubs = selectedStudentClass.subjectIds.filter((sid) => {
+                          if (!doesStudentOfferSubject(stu, selectedStudentClass, sid)) return false;
+                          if (isAdmin || isCt) return true;
+                          const alloc = db.subjectAllocations.find(
+                            (a) => a.classId === selectedStudentClass.id && a.subjectId === sid
+                          );
+                          return Boolean(currentStaff && alloc?.staffId === currentStaff.id);
+                        });
+                        const scoredSubs = visibleSubs.filter((sid) => {
+                          const sheet =
+                            db.scoreSheets[
+                              makeSheetKey(activeSession, activeTerm, selectedStudentClass.id, sid)
+                            ];
+                          return hasScoreEntryValue(sheet?.scores?.[stu.id], studentComponents);
+                        }).length;
+                        const isCurrent = stu.id === selectedStudentId;
+
+                        return (
+                          <tr
+                            key={stu.id}
+                            className={isCurrent ? 'bg-teal-50/50' : 'hover:bg-slate-50/70'}
+                          >
+                            <td className="py-2 px-3 font-mono text-[11px] text-slate-500">
+                              {stu.serialNumber}
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-slate-800">
+                              {getStudentFullName(stu)}
+                            </td>
+                            <td className="py-2 px-3 text-center font-mono text-slate-600">
+                              {scoredSubs} / {visibleSubs.length}
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isSelectedStudentClassGenerated ||
+                                    (!isAdmin && db.staffSettings.scoreEntryLocked) ||
+                                    visibleSubs.length === 0
+                                  }
+                                  onClick={() => {
+                                    if (studentDirty) flushStudentAutoSave();
+                                    setSelectedStudentId(stu.id);
+                                    setPhotoUploadTarget({
+                                      studentId: stu.id,
+                                      classId: selectedStudentClass.id,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded bg-[#20C997] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#17b083] disabled:opacity-40 cursor-pointer"
+                                >
+                                  <Camera className="h-3 w-3" />
+                                  Upload Photo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (studentDirty) flushStudentAutoSave();
+                                    setSelectedStudentId(stu.id);
+                                  }}
+                                  className={`rounded border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                    isCurrent
+                                      ? 'border-teal-600 bg-teal-600 text-white'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {isCurrent ? 'Selected' : 'View Scores'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {isSelectedStudentClassGenerated && selectedStudentClass && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
@@ -1591,7 +1748,10 @@ export const SubjectAssessPage: React.FC = () => {
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">
                                 <button
                                   type="button"
-                                  disabled={isSelectedStudentClassGenerated}
+                                  disabled={
+                                    isSelectedStudentClassGenerated ||
+                                    (!isAdmin && !isSelectedStudentClassTeacher)
+                                  }
                                   onClick={() =>
                                     toggleStudentSubjectExclusion(
                                       selectedStudent.id,
@@ -1907,7 +2067,7 @@ export const SubjectAssessPage: React.FC = () => {
                           <th className="py-2.5 px-3 text-center">Total (100)</th>
                           <th className="py-2.5 px-3 text-center">Grade</th>
                           <th className="py-2.5 px-3">Remark</th>
-                          <th className="py-2.5 px-3 text-right">Subject Opt-Out</th>
+                          <th className="py-2.5 px-3 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 tabular-nums">
@@ -1986,30 +2146,47 @@ export const SubjectAssessPage: React.FC = () => {
                                 {hasVal ? rule.remark : 'NOT ENTERED'}
                               </td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    toggleStudentSubjectExclusion(
-                                      stu.id,
-                                      inputTarget.subjectId,
-                                      false
-                                    );
-                                    editedStudentIdsRef.current.add(stu.id);
-                                    sessionEditedStudentIdsRef.current.add(stu.id);
-                                    setDraftScores((prev) => {
-                                      const next = { ...prev };
-                                      delete next[stu.id];
-                                      return next;
-                                    });
-                                    setModalDirty(true);
-                                    setModalAutoSaveStatus('saving');
-                                  }}
-                                  title="Remove this subject from this student only (other students in class keep it)"
-                                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
-                                >
-                                  <UserMinus className="h-3 w-3" />
-                                  Not Offering
-                                </button>
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPhotoUploadTarget({
+                                        studentId: stu.id,
+                                        classId: inputTarget.classId,
+                                        fromSheetModal: true,
+                                      })
+                                    }
+                                    title={`Snap or upload full score sheet for ${getStudentFullName(stu)} (all subjects)`}
+                                    className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-100 cursor-pointer"
+                                  >
+                                    <Camera className="h-3 w-3" />
+                                    Snap Photo
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      toggleStudentSubjectExclusion(
+                                        stu.id,
+                                        inputTarget.subjectId,
+                                        false
+                                      );
+                                      editedStudentIdsRef.current.add(stu.id);
+                                      sessionEditedStudentIdsRef.current.add(stu.id);
+                                      setDraftScores((prev) => {
+                                        const next = { ...prev };
+                                        delete next[stu.id];
+                                        return next;
+                                      });
+                                      setModalDirty(true);
+                                      setModalAutoSaveStatus('saving');
+                                    }}
+                                    title="Remove this subject from this student only (other students in class keep it)"
+                                    className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                  >
+                                    <UserMinus className="h-3 w-3" />
+                                    Not Offering
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -2115,7 +2292,21 @@ export const SubjectAssessPage: React.FC = () => {
                                 </div>
                               ))}
                           </div>
-                          <div className="flex justify-end pt-1">
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPhotoUploadTarget({
+                                  studentId: stu.id,
+                                  classId: inputTarget.classId,
+                                  fromSheetModal: true,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100 cursor-pointer"
+                            >
+                              <Camera className="h-3.5 w-3.5" />
+                              Snap Photo
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -2402,6 +2593,45 @@ export const SubjectAssessPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      {/* Per-Student Snap / Upload Score Photo Modal */}
+      {photoUploadTarget && (
+        <UploadScoresModal
+          isOpen={true}
+          onClose={() => setPhotoUploadTarget(null)}
+          studentId={photoUploadTarget.studentId}
+          classId={photoUploadTarget.classId}
+          onScoresApplied={
+            photoUploadTarget.fromSheetModal && inputTarget
+              ? (appliedBySubject) => {
+                  const patchMap = appliedBySubject[inputTarget.subjectId];
+                  if (!patchMap) return;
+                  setModalCellInputs((prev) => {
+                    const next = { ...prev };
+                    for (const stuId of Object.keys(patchMap)) {
+                      for (const key of ['ca1', 'ca2', 'ca3', 'exam'] as const) {
+                        delete next[`${stuId}::${key}`];
+                      }
+                    }
+                    return next;
+                  });
+                  setDraftScores((prev) => {
+                    const next = { ...prev };
+                    for (const [stuId, patch] of Object.entries(patchMap)) {
+                      const base = next[stuId] || { ...EMPTY_ENTRY };
+                      next[stuId] = {
+                        ca1: patch.ca1 !== undefined ? patch.ca1 : base.ca1,
+                        ca2: patch.ca2 !== undefined ? patch.ca2 : base.ca2,
+                        ca3: patch.ca3 !== undefined ? patch.ca3 : base.ca3,
+                        exam: patch.exam !== undefined ? patch.exam : base.exam,
+                      };
+                    }
+                    return next;
+                  });
+                }
+              : undefined
+          }
+        />
       )}
     </div>
   );

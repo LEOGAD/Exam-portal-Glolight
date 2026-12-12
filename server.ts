@@ -6,6 +6,7 @@ import zlib from 'zlib';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { GoogleGenAI, Type } from '@google/genai';
 
 const gzipAsync = promisify(zlib.gzip);
 const __filename = fileURLToPath(import.meta.url);
@@ -1215,6 +1216,192 @@ NOTIFY pgrst, 'reload schema';`;
         // Ignore fallback failure
       }
       res.status(204).end();
+    }
+  });
+
+  app.post('/api/scores/extract-from-image', async (req, res) => {
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.PORTAL_GEMINI_KEY ||
+      process.env.GOOGLE_AI_KEY ||
+      process.env.API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      ''
+    ).trim();
+    if (!apiKey) {
+      res.status(503).json({
+        ok: false,
+        error:
+          'Photo score reading requires a Gemini API key. Add a secret named PORTAL_GEMINI_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      images?: { mimeType?: string; data?: string }[];
+      context?: {
+        className?: string;
+        subjectName?: string;
+        studentName?: string;
+        regNo?: string;
+        components?: { key: string; label: string; max: number; enabled: boolean }[];
+        knownStudents?: { serialNumber: string; fullName: string }[];
+        knownSubjects?: { name: string; shortForm: string }[];
+      };
+    } | null;
+
+    const images = Array.isArray(body?.images)
+      ? body!.images.filter(
+          (img) =>
+            img &&
+            typeof img.data === 'string' &&
+            img.data.trim().length > 0 &&
+            typeof img.mimeType === 'string'
+        )
+      : [];
+
+    if (images.length === 0) {
+      res.status(400).json({ ok: false, error: 'Please attach at least one score photo.' });
+      return;
+    }
+
+    const ctx = body?.context || {};
+    const enabledComps = (ctx.components || []).filter((c) => c.enabled);
+    const compDesc =
+      enabledComps.length > 0
+        ? enabledComps.map((c) => `${c.key} = "${c.label}" (max ${c.max})`).join(', ')
+        : 'ca1 (max 20), ca2 (max 20), exam (max 60)';
+
+    const studentRosterHint =
+      Array.isArray(ctx.knownStudents) && ctx.knownStudents.length > 0
+        ? `Known students in this class:\n${ctx.knownStudents
+            .slice(0, 120)
+            .map((s) => `- ${s.serialNumber}: ${s.fullName}`)
+            .join('\n')}`
+        : '';
+
+    const subjectRosterHint =
+      Array.isArray(ctx.knownSubjects) && ctx.knownSubjects.length > 0
+        ? `Known subjects: ${ctx.knownSubjects.map((s) => `${s.name} (${s.shortForm})`).join(', ')}`
+        : '';
+
+    const scopeHints = [
+      ctx.className ? `Expected Class: ${ctx.className}` : '',
+      ctx.subjectName ? `Expected Subject: ${ctx.subjectName}` : '',
+      ctx.studentName
+        ? `Expected Student: ${ctx.studentName}${ctx.regNo ? ` (${ctx.regNo})` : ''}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const promptText = [
+      'You are an academic score-sheet OCR assistant for a school exam portal.',
+      'Carefully inspect the attached photo(s) of a student report card, full score sheet, exam record, or handwritten/printed mark sheet.',
+      'Extract every visible subject score entry for this student accurately. Do NOT invent or guess scores that are not visibly written in the image.',
+      `Score component mapping for this school: ${compDesc}.`,
+      scopeHints ? `Context: ${scopeHints}.` : '',
+      subjectRosterHint,
+      studentRosterHint,
+      'Rules:',
+      '1. Output ONE entry per subject row visible in the image, setting `subjectName` to the closest match from Known subjects above.',
+      '2. Set `studentName` and `regNo` to the Expected Student if shown or implied by the sheet.',
+      '3. Map each score column carefully (e.g., 1st CA / Test 1 -> ca1, 2nd CA / Test 2 -> ca2, 3rd CA -> ca3, Exam -> exam). If only one unsplit score is written without CA breakdown, put it in `exam` unless clearly labeled as CA/Test.',
+      '4. If a score shows a fraction like "18/20", extract only the numerator 18.',
+      '5. Leave unshown score components as null.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const imageParts = images.slice(0, 6).map((img) => ({
+        inlineData: {
+          mimeType: img.mimeType || 'image/jpeg',
+          data: img.data!,
+        },
+      }));
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [...imageParts, { text: promptText }],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedClass: { type: Type.STRING, nullable: true },
+              detectedSubject: { type: Type.STRING, nullable: true },
+              entries: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    regNo: { type: Type.STRING, nullable: true },
+                    studentName: { type: Type.STRING, nullable: true },
+                    className: { type: Type.STRING, nullable: true },
+                    subjectName: { type: Type.STRING, nullable: true },
+                    ca1: { type: Type.NUMBER, nullable: true },
+                    ca2: { type: Type.NUMBER, nullable: true },
+                    ca3: { type: Type.NUMBER, nullable: true },
+                    exam: { type: Type.NUMBER, nullable: true },
+                    note: { type: Type.STRING, nullable: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const rawJson = (response.text || '{}').trim();
+      const parsed = JSON.parse(rawJson) as {
+        detectedClass?: string | null;
+        detectedSubject?: string | null;
+        entries?: {
+          regNo?: string | null;
+          studentName?: string | null;
+          className?: string | null;
+          subjectName?: string | null;
+          ca1?: number | null;
+          ca2?: number | null;
+          ca3?: number | null;
+          exam?: number | null;
+          note?: string | null;
+        }[];
+      };
+
+      res.json({
+        ok: true,
+        detectedClass: parsed.detectedClass || null,
+        detectedSubject: parsed.detectedSubject || null,
+        entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to extract scores from photo.';
+      const statusCode =
+        msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
+          ? 403
+          : msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+            ? 429
+            : 500;
+      const friendlyError =
+        statusCode === 403
+          ? 'Gemini API key permission error. Please check your API key in Settings > Secrets.'
+          : statusCode === 429
+            ? 'Rate limit reached while reading photo scores. Please wait a moment and try again.'
+            : msg;
+      res.status(statusCode).json({ ok: false, error: friendlyError });
     }
   });
 

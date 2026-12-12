@@ -157,7 +157,7 @@ export async function extractScoresFromPhotosApi(params: {
     }),
   });
 
-  const data = (await res.json()) as {
+  interface ExtractApiResponse {
     ok?: boolean;
     error?: string;
     detectedClass?: string | null;
@@ -173,7 +173,33 @@ export async function extractScoresFromPhotosApi(params: {
       exam?: number | null;
       note?: string | null;
     }[];
-  };
+  }
+
+  const rawText = await res.text();
+  let parsedData: ExtractApiResponse | null = null;
+  if (rawText) {
+    try {
+      parsedData = JSON.parse(rawText) as ExtractApiResponse;
+    } catch {
+      parsedData = null;
+    }
+  }
+  const data: ExtractApiResponse | null = parsedData;
+
+  if (!data) {
+    const trimmed = rawText.trim();
+    const isNotFound =
+      res.status === 404 ||
+      trimmed.toLowerCase().includes('page could not be found') ||
+      trimmed.toLowerCase().includes('cannot post') ||
+      trimmed.startsWith('<');
+    return {
+      ok: false,
+      error: isNotFound
+        ? 'Photo score API (/api/scores/extract-from-image) was not found on this deployment. Push the latest update with the /api/scores/extract-from-image route and set PORTAL_GEMINI_KEY (or GEMINI_API_KEY) in your hosting Environment Variables.'
+        : `Server returned a non-JSON response (HTTP ${res.status}): ${trimmed.slice(0, 140)}`,
+    };
+  }
 
   if (!res.ok || !data.ok) {
     return {
